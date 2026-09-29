@@ -1,11 +1,19 @@
 import { describe, it, expect } from 'vitest'
 
 import { mount } from '@vue/test-utils'
+import { createRouter, createMemoryHistory } from 'vue-router'
 import App from '../App.vue'
+import { routes } from '../router'
 
 describe('App', () => {
-  it('mounts renders properly', () => {
-    const wrapper = mount(App)
-    expect(wrapper.text()).toContain('You did it!')
+  it('renders the overview page at /', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    router.push('/')
+    await router.isReady()
+
+    const wrapper = mount(App, { global: { plugins: [router] } })
+
+    // '/' 重定向到 /overview，断言页面标题而不是侧边栏菜单文字
+    expect(wrapper.find('h1').text()).toBe('项目总览')
   })
 })

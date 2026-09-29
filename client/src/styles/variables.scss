@@ -1,0 +1,36 @@
+// 全局样式变量（仅变量，不产出 CSS）
+$sidebar-width: 240px;
+$topbar-height: 60px;
+$content-padding: 24px;
+$breakpoint-mobile: 768px;
+
+// 注意：$sidebar-bg / $border-color 与下方 $color-bg-sidebar / $color-border
+// 值完全相同，是历史遗留的重复定义，建议二选一后删除另一种
+$sidebar-bg: #f7f8fa;
+$border-color: #eeeeee;
+
+// 主色
+$color-primary: #145B9C;
+$color-primary-light: #ecf3ff;
+
+// 文字
+$color-text-primary: #1f2329;
+$color-text-regular: #4e5969;
+$color-text-secondary: #86909c;
+$color-text-disabled: #c9cdd4;
+
+// 背景与边框
+$color-bg-page: #ffffff;
+$color-bg-sidebar: #f7f8fa;
+$color-border: #eeeeee;
+$color-hover-bg: #f2f3f5;
+
+// 状态色
+$color-success: #1a7f4b;
+$color-warning: #d97706;
+$color-danger: #d92d20;
+$color-info: #86909c;
+
+// 仓库小方块
+$color-repo-dot: #1a7f4b;
+

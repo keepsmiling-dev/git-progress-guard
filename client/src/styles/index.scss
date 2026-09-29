@@ -1,0 +1,21 @@
+@use './variables' as *;
+
+// 项目此前没有任何全局样式。默认的 body margin: 8px 会让 height: 100vh
+// 的布局多出 16px，产生常驻纵向滚动条，这里补最小重置
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+// 页面占位标题，各 view 统一复用
+.page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #1f2329;
+}
