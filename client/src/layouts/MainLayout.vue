@@ -114,7 +114,7 @@ const today = new Date().toLocaleDateString('zh-CN')
   display: flex;
   height: 100vh;
   overflow: hidden;
-  color:#E4EEF8  
+  color: #E4EEF8;
 }
 
 /* ---------- 左侧栏 ---------- */
@@ -124,26 +124,26 @@ const today = new Date().toLocaleDateString('zh-CN')
   flex-direction: column;
   background: $color-bg-sidebar;
   border-right: 1px solid $color-border;
-}
 
-.sidebar-header {
-  display: flex;
-  align-items: center;
-  flex: 0 0 $topbar-height;
-  padding: 0 $content-padding;
-  font-size: 16px;
-  font-weight: 600;
-  color: $color-text-primary;
-  border-bottom: 1px solid $color-border;
-}
+  &-header {
+    display: flex;
+    align-items: center;
+    flex: 0 0 $topbar-height;
+    padding: 0 $content-padding;
+    font-size: 16px;
+    font-weight: 600;
+    color: $color-text-primary;
+    border-bottom: 1px solid $color-border;
+  }
 
-.sidebar-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  /* 唯一的滚动容器：视口过矮时整块 body 滚动，footer 固定贴底不被挤掉 */
-  overflow-y: auto;
+  &-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    /* 唯一的滚动容器：视口过矮时整块 body 滚动，footer 固定贴底不被挤掉 */
+    overflow-y: auto;
+  }
 }
 
 /* 分组标题：工作空间 / 仓库 */
@@ -158,45 +158,49 @@ const today = new Date().toLocaleDateString('zh-CN')
   flex: 0 0 auto;
   flex-direction: column;
   padding-bottom: 8px;
-}
 
-.menu-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节） */
-  height: 44px;
-  /* 左右各留 8px 给高亮块，内边距补齐后文字仍对齐到 $content-padding */
-  margin: 0 8px;
-  padding: 0 ($content-padding - 8px);
-  color: $color-text-regular;
-  text-decoration: none;
-  border-radius: 6px;
+  &-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节） */
+    height: 44px;
+    /* 左右各留 8px 给高亮块，内边距补齐后文字仍对齐到 $content-padding */
+    margin: 0 8px;
+    padding: 0 ($content-padding - 8px);
+    color: $color-text-regular;
+    text-decoration: none;
+    border-radius: 6px;
 
-  &:hover {
-    background: $color-hover-bg;
-  }
+    &:hover {
+      background: $color-hover-bg;
+    }
 
-  /* vue-router 自动添加，命中当前路由 */
-  &.router-link-active {
-    color: $color-primary;
-    font-weight: 600;
-    background: $color-primary-light;
-
-    /* 图标显式跟随主色。.van-icon 本身不设 color，靠 currentColor 继承
-       也已经是主色；这里写明是为了不依赖 Vant 内部实现细节 */
-    .menu-item-icon {
+    // vue-router 自动添加，命中当前路由
+    &.router-link-active {
       color: $color-primary;
+      font-weight: 600;
+      background: $color-primary-light;
+
+      // 图标显式跟随主色。这里必须写全类名，不能写成 &-icon：
+      // 此处的 & 是 .menu-item.router-link-active，拼接会得到
+      // .menu-item.router-link-active-icon。
+      // .van-icon 本身不设 color，靠 currentColor 继承也已经是主色；
+      // 这里写明是为了不依赖 Vant 内部实现细节
+      .menu-item-icon {
+        color: $color-primary;
+      }
+    }
+
+    // 图标基础色与文字保持一致；& 在此层是 .menu-item，
+    // &-icon 拼出的正是 .menu-item-icon。高亮态由上面的
+    // .menu-item.router-link-active .menu-item-icon 覆盖
+    &-icon {
+      flex: 0 0 auto;
+      font-size: 16px;
+      color: $color-text-regular;
     }
   }
-}
-
-/* 图标基础色与文字保持一致；高亮态由上面的
-   .menu-item.router-link-active .menu-item-icon 覆盖 */
-.menu-item-icon {
-  flex: 0 0 auto;
-  font-size: 16px;
-  color: $color-text-regular;
 }
 
 /* 工作空间与仓库之间的分割线，两端内缩不顶到侧栏边缘 */
@@ -218,13 +222,15 @@ const today = new Date().toLocaleDateString('zh-CN')
   line-height: 44px;
   color: $color-text-regular;
   cursor: pointer;
+
+  // 选中项文字变主色。小方块用 background 上色，不随 color 变化
+  &--active {
+    color: $color-primary;
+  }
 }
 
-/* 选中项文字变主色。小方块用 background 上色，不随 color 变化 */
-.repo-item--active {
-  color: $color-primary;
-}
-
+/* 不能用 &-dot 挂在 .repo-item 下：& 会拼成 .repo-item-dot，
+   与 .repo-dot 不是同一个选择器，所以保持独立类名 */
 .repo-dot {
   flex: 0 0 auto;
   width: 8px;
@@ -241,19 +247,21 @@ const today = new Date().toLocaleDateString('zh-CN')
   flex: 0 0 auto;
   padding: 12px $content-padding;
   font-size: 12px;
-}
 
-.user-name {
-  color: $color-text-primary;
-  font-weight: 600;
-}
+  // 类名是 .user-* 而非 .user-bar-*，拼不出 &-name，只能后代嵌套。
+  // 这三个都是 .user-bar 的直接子元素，视觉效果不变
+  .user-name {
+    color: $color-text-primary;
+    font-weight: 600;
+  }
 
-.user-sep {
-  color: $color-text-disabled;
-}
+  .user-sep {
+    color: $color-text-disabled;
+  }
 
-.user-workspace {
-  color: $color-text-secondary;
+  .user-workspace {
+    color: $color-text-secondary;
+  }
 }
 
 /* ---------- 右侧内容区 ---------- */
@@ -271,6 +279,17 @@ const today = new Date().toLocaleDateString('zh-CN')
   flex: 0 0 $topbar-height;
   padding: 0 $content-padding;
   border-bottom: 1px solid $color-border;
+
+  &-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  &-meta {
+    font-size: 13px;
+    color: $color-text-secondary;
+  }
 }
 
 .breadcrumb {
@@ -278,33 +297,22 @@ const today = new Date().toLocaleDateString('zh-CN')
   align-items: center;
   gap: 8px;
   font-size: 14px;
-}
 
-/* 根节点「工作空间」 */
-.breadcrumb-root {
-  color: $color-text-secondary;
-}
+  // 根节点「工作空间」
+  &-root {
+    color: $color-text-secondary;
+  }
 
-/* 分隔符 */
-.breadcrumb-sep {
-  color: $color-text-disabled;
-}
+  // 分隔符
+  &-sep {
+    color: $color-text-disabled;
+  }
 
-/* 当前页面名 */
-.breadcrumb-current {
-  color: $color-text-primary;
-  font-weight: 600;
-}
-
-.topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.topbar-meta {
-  font-size: 13px;
-  color: $color-text-secondary;
+  // 当前页面名
+  &-current {
+    color: $color-text-primary;
+    font-weight: 600;
+  }
 }
 
 .avatar {
@@ -323,6 +331,28 @@ const today = new Date().toLocaleDateString('zh-CN')
   flex: 1;
   min-height: 0;
   padding: $content-padding;
-  overflow: auto;
+  /* 唯一的滚动容器：内容区内部放不下时（.content-inner 撑到
+     $content-min-height）由这里滚，.layout 与 body 都不滚 */
+  overflow-y: auto;
+}
+
+/* ---------- 窄屏（≤ $breakpoint-lg）：放弃固定视口，改为整页滚动 ---------- */
+/* 仅窄屏这条还保留「整页滚动」。窄屏下两栏改为上下堆叠、高度由内容撑开，
+   内容总高通常超过一屏，交给浏览器窗口滚比挤在一个小滚动区里好用 */
+/* 必须同时放松 .layout。它现在是 height: 100vh + overflow: hidden，
+   只把 .content 改成 height: auto 的话，多出来的内容会被 .layout 裁掉，
+   页面照样滚不动 */
+@media (max-width: $breakpoint-lg) {
+  .layout {
+    /* 不再锁死视口高度，文档有多高就多高，滚动交给浏览器窗口 */
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  .content {
+    /* 高度交由内容决定 */
+    height: auto;
+  }
 }
 </style>

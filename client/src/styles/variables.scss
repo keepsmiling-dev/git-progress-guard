@@ -3,10 +3,16 @@ $sidebar-width: 240px;
 $topbar-height: 60px;
 $content-padding: 24px;
 $breakpoint-mobile: 768px;
+// 窄屏断点：总览页在此宽度及以下放弃「固定视口 + 卡片内滚动」，改为整页滚动
+$breakpoint-lg: 1200px;
+// 内容区最小高度。视口比它矮时，内容区自己内部滚动，
+// 而不是把卡片压扁；页面（侧栏、顶栏）保持不动
+$content-min-height: 700px;
+// 总览页四张卡片的高度下限。低于这个高度内容就看不清了，
+// 压不下时宁可让内容区滚动
+$card-min-height: 500px;
 
 // 注意：$sidebar-bg / $border-color 与下方 $color-bg-sidebar / $color-border
-// 值完全相同，是历史遗留的重复定义，建议二选一后删除另一种
-$sidebar-bg: #f7f8fa;
 $border-color: #eeeeee;
 
 // 主色

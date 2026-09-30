@@ -1,5 +1,9 @@
 <template>
-  <div class="overview">
+  <!-- 这一层同时承担两个角色：
+       height: 100% → 视口够高时正好填满 .content，两栏能拿到剩余空间；
+       min-height: 700px → 视口不够高时顶到 700px，改由 .content 内部滚动，
+       而不是把卡片压扁（见 style 里的 .content-inner） -->
+  <div class="content-inner">
     <!-- 标题区 -->
     <header class="page-header">
       <!-- 第一行：左标题、右按钮，两端对齐 -->
@@ -46,17 +50,28 @@
 <style scoped lang="scss">
 @use '@/styles/variables' as *;
 
+// 右栏两张卡片的高度下限，按 180:260 比例设置。
+// 只在本页使用，不放进全局 variables
+$project-card-min-height:240px;
+$review-card-min-height:160px;
+$todo-card-min-height: 100px;
+$milestone-card-min-height: 145px;
+
 /* 注意：这里不写 padding。外层的 .content（MainLayout）已经有
    $content-padding 的 24px 内边距，本组件再加一次会变成 48px，
    与设计稿不符。页面级内边距统一由 .content 提供 */
-.overview {
+.content-inner {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  /* 撑满 .content 的内容盒高度，外层因此不产生滚动，
-     滚动只发生在卡片内部 */
+  width: 100%;
+  /* 撑满 .content 的内容盒高度：视口够高时正好填满，不留富余，
+     .content 因此不产生滚动条，两栏靠 flex 拿走剩余高度 */
   height: 100%;
-  min-height: 0;
+  /* 高度保底。视口矮到 .content 不足 700px 时，min-height 会压过
+     height: 100%，这一层被顶到 700px，溢出部分交给 .content 内部滚动，
+     卡片不会被压扁。不用写媒体查询：min-height 自动兜住 */
+  min-height: $content-min-height;
 }
 
 /* ---------- 标题区 ---------- */
@@ -64,7 +79,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  /* 标题区与两栏区之间要 24px：.overview 的 16px gap 再加这里 8px */
+  /* 标题区与两栏区之间要 24px：.content-inner 的 16px gap 再加这里 8px */
   margin-bottom: 8px;
 
   &-row {
@@ -133,11 +148,14 @@
   gap: 16px;
   /* 可取走标题区、说明、热力图之外的高度，但设上限。
      不设 max-height 时它会撑满全部剩余空间，两栏显得过高。
-     上限 48vh：比设计稿比例再收一点，窗口变矮时仍会被压缩
-     （min-height: 0），窗口变高时也不会超过这个高度 */
+     上限 48vh：比设计稿比例再收一点，窗口变高时也不会超过这个高度 */
   flex: 1;
-  min-height: 0;
+  /* 这里刻意不写 min-height: 0。写了的话两栏区能被一直压到 0，
+     卡片撞到 $card-min-height 下限后无处可去，只能溢出并压住
+     下面的说明和热力图。留默认的 auto：两栏区不矮于卡片下限之和，
+     压不下时整个内容区变高，交给 .content 滚动 */
   max-height: 48vh;
+  min-height: $card-min-height;
 
   /* 两栏都参与 flex 分配，比例 7 : 4.5（约 700 : 450） */
   .left-column {
@@ -151,17 +169,19 @@
     // 左栏两张卡片按 6:4 分配高度。
     // 注意右栏已改成 180:260，两栏内部的卡片边界不再对齐，
     // 只有整栏高度相等（由 .two-columns 的 align-items: stretch 保证）。
-    // min-height: 0 是关键：不加的话卡片的自动最小高度等于内容
-    // 高度，内容一多就会把卡片顶高，overflow-y: auto 直接失效
+    // min-height 用 $card-min-height 而不是 0：0 时窗口一变矮卡片就
+    // 被压成一条，内容看不清。给个下限后，高度先由比例分配，
+    // 分到下限为止，剩下的部分交给 .content 滚动
     .project-card {
       flex: 6;
-      min-height: 0;
+      // min-height: $card-min-height;
+      // 卡内内容仍放不下时自己滚
       overflow-y: auto;
     }
 
     .review-card {
       flex: 4;
-      min-height: 0;
+      // min-height: $card-min-height;
       overflow-y: auto;
     }
   }
@@ -178,13 +198,15 @@
 
     .todo-card {
       flex: 180;
-      min-height: 0;
+      // min-height: $todo-card-min-height;
+      // min-height: $card-min-height;
       overflow-y: auto;
     }
 
     .milestone-card {
       flex: 260;
-      min-height: 0;
+      // min-height: $milestone-card-min-height;
+      // min-height: $card-min-height;
       overflow-y: auto;
     }
   }
@@ -220,5 +242,44 @@
   font-size: 13px;
   color: $color-text-secondary;
   border-left: 2px solid $color-border;
+}
+
+/* ---------- 窄屏（≤ $breakpoint-lg）：放弃「两栏等高 + 卡片内滚动」 ---------- */
+/* 默认是「固定视口 + 两栏等高 + 卡片内滚动」的仪表盘形态。窄屏下两栏
+   并排会把卡片压得又窄又扁，改成上下堆叠、高度由内容撑开，
+   滚动交给整个页面（.layout / .content 的配合见 MainLayout）。
+   这些选择器与默认规则的优先级相同，靠源码顺序在后覆盖 */
+@media (max-width: $breakpoint-lg) {
+  /* 高度交还内容，并取消 700px 保底：整页滚动，内容高一点没关系 */
+  .content-inner {
+    height: auto;
+    min-height: 0;
+  }
+
+  .two-columns {
+    /* 放弃「可伸缩 + 高度上限」与等高两栏 */
+    flex: none;
+    max-height: none;
+    flex-direction: column;
+
+    .left-column,
+    .right-column {
+      /* 去掉 7 : 4.5 的宽度比例，各自占满整行 */
+      flex: none;
+      width: 100%;
+    }
+
+    // 四张卡片去掉 6:4 / 180:260 的高度比例，改由内容撑高。
+    // 下限沿用默认的 $card-min-height，不再单独覆盖
+    .left-column .project-card,
+    .left-column .review-card,
+    .right-column .todo-card,
+    .right-column .milestone-card {
+      flex: none;
+      height: auto;
+      /* 不再内部滚动 */
+      overflow: visible;
+    }
+  }
 }
 </style>
