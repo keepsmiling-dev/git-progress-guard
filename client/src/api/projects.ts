@@ -13,18 +13,24 @@ export interface Project {
   repo_path: string
   branch: string
   timezone: string
+  /* 选填说明。后端存的是 SQLite 的 NULL，所以是 string | null，
+     不是可选属性——这一列每个项目都有，只是值可能是空 */
+  description: string | null
   enabled: number
   created_at: string
   updated_at: string
 }
 
 /* 只有 name 和 repoPath 必填。branch / timezone 省略时后端补默认值
-   （main / Asia/Shanghai），所以前端不填也行，不用传空串占位 */
+   （main / Asia/Shanghai），所以前端不填也行，不用传空串占位。
+   description 同样是选填：省略和后端把空串转成 NULL 的结果一样，
+   都存 NULL */
 export interface CreateProjectInput {
   name: string
   repoPath: string
   branch?: string
   timezone?: string
+  description?: string
 }
 
 /* 后端出错返回 { error: "..." }，但网关错误等情况可能返回 HTML，

@@ -7,6 +7,9 @@ export interface Project {
   repo_path: string
   branch: string
   timezone: string
+  /* 选填说明。SQLite 里没填就是 NULL，所以是 string | null，不是可选属性——
+     「字段存在、值是空」和「字段不存在」在这里是两件不同的事 */
+  description: string | null
   enabled: number
   created_at: string
   updated_at: string
@@ -17,8 +20,8 @@ const router = Router()
 const selectAll = db.prepare('SELECT * FROM projects ORDER BY id ASC')
 const selectById = db.prepare('SELECT * FROM projects WHERE id = ?')
 const insertProject = db.prepare(`
-  INSERT INTO projects (name, repo_path, branch, timezone)
-  VALUES (@name, @repoPath, @branch, @timezone)
+  INSERT INTO projects (name, repo_path, branch, timezone, description)
+  VALUES (@name, @repoPath, @branch, @timezone, @description)
 `)
 
 // better-sqlite3 抛出的错误带 code 字段，唯一约束冲突是客户端问题
@@ -65,8 +68,16 @@ router.post('/', (req, res) => {
       ? body.timezone.trim()
       : 'Asia/Shanghai'
 
+  /* 和 name / repoPath 的写法不一样：那两个是必填，空就报错；
+     这个是选填，所以空着不报错，转成 null 存进去。
+     没走同一套 ? : '默认值' 是因为它的「默认值」就是 NULL */
+  const description =
+    typeof body.description === 'string' && body.description.trim()
+      ? body.description.trim()
+      : null
+
   try {
-    const info = insertProject.run({ name, repoPath, branch, timezone })
+    const info = insertProject.run({ name, repoPath, branch, timezone, description })
     const project = selectById.get(Number(info.lastInsertRowid)) as Project
     res.status(201).json(project)
   } catch (err) {

@@ -14,6 +14,9 @@ db.exec(`
     repo_path TEXT NOT NULL UNIQUE,
     branch TEXT DEFAULT 'main',
     timezone TEXT DEFAULT 'Asia/Shanghai',
+    -- 选填说明。不写 NOT NULL 也不写 DEFAULT ''：没填就是 NULL，
+    -- 和「填了但内容是空串」是两回事，读的时候好区分
+    description TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
