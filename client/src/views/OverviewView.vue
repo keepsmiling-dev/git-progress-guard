@@ -32,10 +32,17 @@
             <button type="button" class="card-action">打开项目列表</button>
           </header>
           <div class="card-body">
-            <!-- M1 未接后端：先用 script 里的 mockProjects 假数据。
-                 表头行和数据行套用同一套列宽（$project-table-columns），
-                 五列才会上下对齐 -->
-            <div class="project-table">
+            <!-- 四种状态互斥，按「加载 → 失败 → 空 → 表格」排优先级。
+                 注释写在这一行上面、不写进分支之间：v-if / v-else-if 必须
+                 是紧邻的兄弟节点 -->
+            <div v-if="loading" class="project-state">加载中...</div>
+            <div v-else-if="error" class="project-state project-state--error">{{ error }}</div>
+            <div v-else-if="projects.length === 0" class="project-state">还没有项目</div>
+
+            <!-- 表头行和数据行套用同一套列宽（$project-table-columns），
+                 五列才会上下对齐。后端 projects 表只有 name / branch 这些字段，
+                 后三列还没有数据源，统一显示破折号占位 -->
+            <div v-else class="project-table">
               <div class="project-table-head">
                 <div>项目 / 分支</div>
                 <div>判断</div>
@@ -45,33 +52,23 @@
               </div>
 
               <div
-                v-for="project in mockProjects"
-                :key="project.name"
+                v-for="project in projects"
+                :key="project.id"
                 class="project-table-row"
               >
                 <div>
                   <div class="project-name">{{ project.name }}</div>
-                  <div class="project-branch">{{ project.branch }} · {{ project.commit }}</div>
+                  <div class="project-branch">{{ project.branch }}</div>
                 </div>
                 <div>
-                  <span class="status" :class="`status--${project.status}`">
+                  <span class="status" :class="`status--${judgeLevel(project.enabled)}`">
                     <span class="status-dot"></span>
-                    {{ statusText[project.status] }}
+                    {{ judgeText[judgeLevel(project.enabled)] }}
                   </span>
                 </div>
-                <div>
-                  <span class="progress">
-                    <span class="progress-text">{{ project.progress }}%</span>
-                    <span class="progress-track">
-                      <span
-                        class="progress-bar"
-                        :style="{ width: `${project.progress}%` }"
-                      ></span>
-                    </span>
-                  </span>
-                </div>
-                <div>{{ project.milestone }}<span class="milestone-date"> · {{ project.milestoneDate }}</span></div>
-                <div class="review-time">{{ project.lastReview }}</div>
+                <div class="project-placeholder">—</div>
+                <div class="project-placeholder">—</div>
+                <div class="project-placeholder">—</div>
               </div>
             </div>
           </div>
@@ -233,57 +230,47 @@
 </template>
 
 <script setup lang="ts">
-/* M1 未接后端：总览页项目表格的假数据。字段按设计稿的列拆开，
-   日期和「今天 / 昨天」都是写死的展示文案，不做时间计算 */
-interface MockProject {
-  name: string
-  branch: string
-  commit: string
-  status: 'on-track' | 'collect-failed'
-  progress: number
-  milestone: string
-  milestoneDate: string
-  lastReview: string
+import { onMounted, ref } from 'vue'
+import { getProjects, type Project } from '@/api/projects'
+
+/* ---------- 项目表格：接 GET /api/projects ---------- */
+const projects = ref<Project[]>([])
+const loading = ref(true)
+const error = ref('')
+
+/* loading 初值给 true、不给 false：请求在 onMounted 里发，而组件挂载后
+   到数据回来之前会先渲染一次。初值给 false 的话，那一次渲染会先闪一下
+   「还没有项目」再跳到表格 */
+onMounted(async () => {
+  try {
+    projects.value = await getProjects()
+  } catch (err) {
+    /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
+       fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案，
+       不做区分——M1 阶段用户看到「Failed to fetch」也够判断了 */
+    error.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    /* 放在 finally：成功和失败都要收掉加载态，
+       写成两句会有一条路径漏掉，界面上就永远停在「加载中...」 */
+    loading.value = false
+  }
+})
+
+/* 「判断」列的取值。enabled 是 SQLite 的 INTEGER 而不是布尔
+   （SQLite 没有布尔类型），只有 1 算启用。
+   两档暂时都用灰色圆点——真正的进度判断（按计划 / 采集失败）
+   要等审查接口，那时候再给这两档分色 */
+type JudgeLevel = 'enabled' | 'disabled'
+
+/* 界面映射中文（CLAUDE.md 铁律 10）。
+   键名同时用于 .status--<level> 的类名后缀 */
+const judgeText: Record<JudgeLevel, string> = {
+  enabled: '启用',
+  disabled: '停用',
 }
 
-const mockProjects: MockProject[] = [
-  {
-    name: 'Atlas 工作台',
-    branch: 'main',
-    commit: '83f92d1',
-    status: 'on-track',
-    progress: 68,
-    milestone: '功能联调',
-    milestoneDate: '10月3日',
-    lastReview: '今天 09:00',
-  },
-  {
-    name: 'Moonlight API',
-    branch: 'develop',
-    commit: '0a1e63c',
-    status: 'collect-failed',
-    progress: 42,
-    milestone: '接口冻结',
-    milestoneDate: '10月5日',
-    lastReview: '今天 09:02',
-  },
-  {
-    name: 'UI 组件库',
-    branch: 'main',
-    commit: '891b5c2',
-    status: 'on-track',
-    progress: 81,
-    milestone: '组件验收',
-    milestoneDate: '10月18日',
-    lastReview: '昨天 09:00',
-  },
-]
-
-/* 状态用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
-   键名同时用于 .status--<status> 的类名后缀 */
-const statusText: Record<MockProject['status'], string> = {
-  'on-track': '按计划',
-  'collect-failed': '采集失败',
+function judgeLevel(enabled: number): JudgeLevel {
+  return enabled === 1 ? 'enabled' : 'disabled'
 }
 
 /* M1 未接后端：总览页审查记录表格的假数据。
@@ -783,7 +770,9 @@ $review-table-columns: 1fr 1.5fr 1fr 1fr 1.5fr 0.8fr;
   line-height: 18px;
 }
 
-/* 项目列第二行：分支 · commit，小字灰色 */
+/* 项目列第二行：分支，小字灰色。
+   原来是「分支 · commit」，改了真实接口后后端还没返回 commit，
+   先把 commit 那段从文案里去掉，等有字段了再加回来 */
 .project-branch {
   font-size: 11px;
   line-height: 16px;
@@ -810,6 +799,15 @@ $review-table-columns: 1fr 1.5fr 1fr 1fr 1.5fr 0.8fr;
 .status--collect-failed,
 .collect--failed {
   color: $color-danger;
+}
+
+/* 「判断」列现在的两档：启用 / 停用。
+   都用次色——这两档还只是「这个仓库有没有被监控」，
+   不是进度判断，不该像上两条那样分红绿，
+   否则一眼看过去会以为绿色=进展顺利 */
+.status--enabled,
+.status--disabled {
+  color: $color-text-secondary;
 }
 
 /* 三处圆点几何完全一样，只有颜色来源不同，所以拆成两条规则：
@@ -841,6 +839,30 @@ $review-table-columns: 1fr 1.5fr 1fr 1fr 1.5fr 0.8fr;
    不是同一个元素，直接平铺写就行（table 版需要嵌一层压优先级） */
 .review-time {
   color: $color-text-secondary;
+}
+
+/* 项目表后三列的占位破折号（计划完成 / 下一节点 / 最后审查）。
+   后端 projects 表还没有这三个字段的数据源，先统一用次色——
+   破折号跟真实数据一样黑的话，扫一眼分不出哪列有值 */
+.project-placeholder {
+  color: $color-text-secondary;
+}
+
+/* 表格的三种非数据状态：加载中 / 请求失败 / 还没有项目。
+   和 .project-table 互斥，所以没必要撑满高度——它就是个贴着
+   内容区左上角的普通块。
+   内边距挂在这里而不是 .card-body：后者要兜住表格那条横贯整卡的
+   表头底线，不能有内边距（见 .card-body 里注释掉的那行） */
+.project-state {
+  padding: 16px;
+  font-size: 13px;
+  color: $color-text-secondary;
+}
+
+/* 失败态的文案是接口给的中文原文（「repoPath 已存在」这类），
+   不是固定字符串，所以只改颜色不改成别的话术 */
+.project-state--error {
+  color: $color-danger;
 }
 
 /* 计划完成列：百分比 + 60px 进度条 */
