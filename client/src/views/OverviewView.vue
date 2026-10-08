@@ -11,14 +11,28 @@
         <h1 class="page-title">项目总览</h1>
 
         <div class="page-header-actions">
+          <!-- 用 useRouter 跳转，不换成 <RouterLink>：设计稿上这是个按钮，
+               换成链接要重新处理 .btn 的样式和语义（链接不该长成按钮） -->
+          <button type="button" class="btn btn--ghost" @click="goAddProject">添加项目</button>
           <!-- M1 未接后端，暂不绑定点击事件 -->
-          <button type="button" class="btn btn--ghost">添加项目</button>
           <button type="button" class="btn btn--primary">手动审查</button>
         </div>
       </div>
 
-      <!-- 第二行：副标题。文案为占位数据，M1 未接后端 -->
-      <p class="page-subtitle">3 个项目正在监控。最近一次定时审查：今天 09:02。</p>
+      <!-- 第二行：副标题。前半句跟着项目表格走同一套三态判断——
+           表格还在转圈时这里说「0 个项目」是错的，请求失败时说「0 个」也是错的，
+           两者的原因不一样（一个还没问到，一个没问到）。
+           <template v-if> 不产生额外元素，三段文案和后面的正文仍然同属
+           一个 <p> 的行内流，不会各占一行。
+
+           最后一行不能拆：三个 </template> 和「最近一次定时审查」之间必须首尾相接。
+           Vue 默认的 whitespace: 'condense' 会把含换行的空白压成一个空格，
+           拆行就会渲染出「监控。 最近一次定时审查」——句号后面多一个空格 -->
+      <p class="page-subtitle">
+        <template v-if="loading">正在加载项目...</template>
+        <template v-else-if="error">项目列表暂时不可用。</template>
+        <template v-else>{{ projects.length }} 个项目正在监控。</template>最近一次定时审查：今天 09:02。
+      </p>
     </header>
 
     <!-- 两栏区：两栏总高相等，卡片按 flex 比例分高度并各自内部滚动。
@@ -231,10 +245,23 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { getProjects, type Project } from '@/api/projects'
+
+const router = useRouter()
+
+/* 「添加项目」跳转。写成具名函数而不是内联 @click="router.push(...)"：
+   内联的写法每次渲染都会重新生成一个箭头函数，而且模板里只看得到一个表达式，
+   读不出这个动作叫什么、要去哪 */
+function goAddProject(): void {
+  router.push('/add-project')
+}
 
 /* ---------- 项目表格：接 GET /api/projects ---------- */
 const projects = ref<Project[]>([])
+
+/* loading / error 同时被副标题和项目表格使用，有意共用同一份状态，
+   保证两处显示一致。不要为其中一处单独维护第二套状态 */
 const loading = ref(true)
 const error = ref('')
 
