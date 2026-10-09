@@ -50,12 +50,16 @@ router.post('/', (req, res) => {
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   const repoPath = typeof body.repoPath === 'string' ? body.repoPath.trim() : ''
 
+  /* 400 一律带上 field，指名是哪个字段有问题。
+     前端要靠它把错误钉到对应的输入框下面，
+     否则只能去猜文案——文案一改就失效（见 client/src/views/AddProjectView.vue）。
+     500 不带：那是服务端自己的问题，改哪个输入框都没用 */
   if (!name) {
-    res.status(400).json({ error: 'name 为必填项' })
+    res.status(400).json({ error: 'name 为必填项', field: 'name' })
     return
   }
   if (!repoPath) {
-    res.status(400).json({ error: 'repoPath 为必填项' })
+    res.status(400).json({ error: 'repoPath 为必填项', field: 'repoPath' })
     return
   }
 
@@ -82,7 +86,7 @@ router.post('/', (req, res) => {
     res.status(201).json(project)
   } catch (err) {
     if (isUniqueViolation(err)) {
-      res.status(400).json({ error: 'repoPath 已存在' })
+      res.status(400).json({ error: 'repoPath 已存在', field: 'repoPath' })
       return
     }
     console.error('POST /api/projects failed:', err)

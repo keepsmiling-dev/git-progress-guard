@@ -172,7 +172,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { createProject } from '@/api/projects'
+import { ApiError, createProject } from '@/api/projects'
 
 /* ---------- 步骤条 ---------- */
 const steps = ['连接仓库', '建立计划', '审查计划', '完成']
@@ -272,10 +272,24 @@ async function handleNext(): Promise<void> {
     /* 回总览：新项目就在那张表里，这是唯一能一眼确认建成功了的地方 */
     router.push('/overview')
   } catch (err) {
-    /* createProject 已经把后端的 { error: "..." } 转成了 Error.message
-       （见 src/api/projects.ts），所以这里直接拿它显示，
-       用户看到的是「repoPath 已存在」这种能照着改的话 */
-    submitError.value = err instanceof Error ? err.message : '创建项目失败'
+    /* createProject 抛的是 ApiError，后端 400 带 field，这里按字段名分派
+       （见 src/api/projects.ts 与 server/src/routes/projects.ts）。
+
+       字段级错误钉到对应的输入框下面，和必填校验的提示同一个位置，
+       用户一眼知道该改哪个框；其余（服务没起、网关错误、500）
+       改哪个框都没用，留在卡片底部的 submitError 里。
+
+       认字段名而不是认中文文案：字段名是接口约定，
+       「repoPath 已存在」这种句子改一个字，认文案的写法就静默失效了 */
+    if (err instanceof ApiError && err.field === 'repoPath') {
+      errors.value.repoPath = err.message
+    } else if (err instanceof ApiError && err.field === 'name') {
+      errors.value.name = err.message
+    } else {
+      /* 不是 Error 的兜底（比如 fetch 内部抛了个普通对象）：
+         直接取 .message 会渲染出 "undefined" 给用户看 */
+      submitError.value = err instanceof Error ? err.message : '创建项目失败'
+    }
   } finally {
     /* 放 finally 而不是成功分支里：跳转之后组件可能已经卸载，
        但失败路径必须把按钮解禁，否则用户改完路径也点不动 */

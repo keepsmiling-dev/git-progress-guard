@@ -33,14 +33,41 @@ export interface CreateProjectInput {
   description?: string
 }
 
+/* 接口错误。
+
+   单独一个类而不是往 Error 上挂属性，是为了让调用方能用 instanceof 判断，
+   也把「哪些错误带字段信息」这件事写进类型里。
+   后端 400 会带 field（见 server/src/routes/projects.ts），
+   前端据此把错误钉到对应的输入框下面，不用去猜中文文案——
+   文案改一个字，猜法就静默失效了。
+
+   500 和网关错误没有 field：那是服务端自己的问题，改哪个输入框都没用 */
+export class ApiError extends Error {
+  field?: string
+
+  /* field 可选：解析失败、500、非 JSON 响应都只有 message */
+  constructor(message: string, field?: string) {
+    super(message)
+    /* 名字固定写死，不用 this.constructor.name：
+       打包压缩后类名会变，日志里就认不出来了 */
+    this.name = 'ApiError'
+    this.field = field
+  }
+}
+
 /* 后端出错返回 { error: "..." }，但网关错误等情况可能返回 HTML，
    所以解析失败时退回状态码——不能让「解析响应体」的异常
    盖掉真正的错误原因 */
 async function toError(res: Response): Promise<Error> {
   try {
-    const body = (await res.json()) as { error?: unknown }
+    const body = (await res.json()) as { error?: unknown; field?: unknown }
     if (typeof body?.error === 'string' && body.error) {
-      return new Error(body.error)
+      /* field 只认非空字符串，其余（缺失、null、数字）一律当没有。
+         它是个自由字符串，这里不做白名单——认不出的 field
+         由调用方落到「通用错误」分支，消息不会丢 */
+      const field =
+        typeof body.field === 'string' && body.field ? body.field : undefined
+      return new ApiError(body.error, field)
     }
   } catch {
     // 响应体不是 JSON，按状态码处理
