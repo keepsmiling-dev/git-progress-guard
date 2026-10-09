@@ -1,6 +1,7 @@
 <template>
-  <!-- M1 的表单接上了 v-model 和前端校验，但还不落库：
-       「下一步」只打日志，POST /api/projects 等路径校验那一步再接 -->
+  <!-- 表单已接上 v-model、前端必填校验和 POST /api/projects。
+       右边「连接检查」那一栏还是假数据：路径能不能读、是不是 Git 仓库，
+       要等后端能访问仓库之后才有真值 -->
   <div class="add-project">
     <!-- 标题在左、取消在右，同一行垂直居中 -->
     <header class="page-header">
@@ -117,14 +118,19 @@
               {{ submitError || '下一步设置里程碑和任务。' }}
             </p>
             <!-- 请求期间禁用，防连点发出多个 POST。
-                 唯一约束虽然挡得住重复，但会多出几条没必要的报错 -->
+                 唯一约束虽然挡得住重复，但会多出几条没必要的报错。
+                 按钮文字同时换成「提交中...」：光禁用不够，变灰只是个颜色，
+                 换文案才说明这次点击确实生效了。
+                 代价是它比「下一步」宽十几像素——按钮在 space-between 里
+                 靠右对齐，所以是左边缘往左撑开、右边缘不动。
+                 想让它一动不动，把文案改成同样三个字的「提交中」即可 -->
             <button
               type="button"
               class="btn btn--primary"
               :disabled="submitting"
               @click="handleNext"
             >
-              下一步
+              {{ submitting ? '提交中...' : '下一步' }}
             </button>
           </div>
         </div>
@@ -171,7 +177,7 @@ import { createProject } from '@/api/projects'
 /* ---------- 步骤条 ---------- */
 const steps = ['连接仓库', '建立计划', '审查计划', '完成']
 
-/* M1 写死第一步。接上表单后改成跟着填写进度走即可——
+/* M1 写死第一步。等「连接检查」能给出真结果之后再让它跟着进度走——
    圆圈颜色、小字颜色、连线颜色全都只由这一个值推出来，
    改它不用动模板和样式 */
 const activeIndex = 0
@@ -189,8 +195,8 @@ const branchOptions = ['main', 'master', 'develop', 'release']
 const defaultBranch = 'main'
 
 /* ---------- 表单 ---------- */
-/* 用一个对象装四个字段而不是四个独立 ref：下面「下一步」要整个打出来，
-   字段再多也是这一份，将来接后端时直接对着 CreateProjectInput 铺开 */
+/* 用一个对象装四个字段而不是四个独立 ref：提交时整个对象一次铺开成
+   CreateProjectInput，字段再多也只改这一处 */
 const form = ref({
   name: '',
   repoPath: '',
@@ -299,8 +305,8 @@ interface CheckItem {
 }
 
 /* M1 假数据：只有第一项是绿的，其余三项都是未激活。
-   detail 里那条路径是写死的示例，不是真实值——
-   真实路径要等表单能填、且路径校验接上之后才有 */
+   detail 里那条路径是写死的示例，不是表单里填的那个——
+   要等后端能访问仓库（路径校验）之后，这四项才有真值 */
 const checkItems: CheckItem[] = [
   {
     label: '路径可访问',
