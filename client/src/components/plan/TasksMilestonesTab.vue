@@ -1,5 +1,6 @@
 <template>
-  <!-- 「任务与里程碑」Tab 的完整内容：统计方块 → 里程碑卡片 → 任务卡片。
+  <!-- 「任务与里程碑」Tab 的完整内容：
+       统计方块 → 里程碑卡片 → 任务卡片 → 底部说明。
        M1 只搭布局，数据写死在 script 里，不接后端 -->
   <div class="tab-content">
     <!-- ---------- 一、四个统计方块 ---------- -->
@@ -23,11 +24,11 @@
         <button type="button" class="card-action">编辑</button>
       </header>
 
-      <!-- 表头行和数据行套用同一套列宽（$milestone-columns）：
-           五列才会上下对齐。列宽只在那一个变量里定义，
-           不存在「表头算一次、数据行算一次」而两边对不上的可能 -->
-      <div class="table milestone-table">
-        <div class="table-head">
+      <!-- 表头和数据行分成两个兄弟节点：表头固定，只有 .table-scroll 滚。
+           列宽由 .milestone-table 上的 --cols 提供，表头和行都读它，
+           所以五列一定对得齐 -->
+      <div class="card-body milestone-table">
+        <div class="table-header">
           <div>里程碑</div>
           <div>验收标准</div>
           <div>目标日期</div>
@@ -35,18 +36,20 @@
           <div>状态</div>
         </div>
 
-        <div v-for="milestone in milestones" :key="milestone.id" class="table-row">
-          <div class="cell-name">{{ milestone.name }}</div>
-          <div>{{ milestone.acceptance }}</div>
-          <div>{{ milestone.target }}</div>
-          <div>{{ milestone.progress }}</div>
-          <div>
-            <!-- 圆点和文字同色：文字继承 .status--* 的 color，
-                 圆点取 currentColor，不会出现只改了一边的情况 -->
-            <span class="status" :class="`status--${milestone.status}`">
-              <span class="status-dot"></span>
-              {{ statusText[milestone.status] }}
-            </span>
+        <div class="table-scroll">
+          <div v-for="milestone in milestones" :key="milestone.id" class="table-row">
+            <div class="cell-name">{{ milestone.name }}</div>
+            <div>{{ milestone.acceptance }}</div>
+            <div>{{ milestone.target }}</div>
+            <div>{{ milestone.progress }}</div>
+            <div>
+              <!-- 圆点和文字同色：文字继承 .status--* 的 color，
+                   圆点取 currentColor，不会出现只改了一边的情况 -->
+              <span class="status" :class="`status--${milestone.status}`">
+                <span class="status-dot"></span>
+                {{ statusText[milestone.status] }}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -60,9 +63,9 @@
         <button type="button" class="card-action">权重设置</button>
       </header>
 
-      <!-- 表头行和数据行套用同一套列宽（$task-columns），六列才会上下对齐 -->
-      <div class="table task-table">
-        <div class="table-head">
+      <!-- 同上：--cols 在 .task-table 上定义，表头和行共用，六列对得齐 -->
+      <div class="card-body task-table">
+        <div class="table-header">
           <div>任务</div>
           <div>里程碑</div>
           <div>负责人</div>
@@ -71,21 +74,31 @@
           <div>验收</div>
         </div>
 
-        <div v-for="task in tasks" :key="task.id" class="table-row">
-          <div class="cell-name">{{ task.name }}</div>
-          <div>{{ task.milestone }}</div>
-          <div>{{ task.owner }}</div>
-          <div>{{ task.due }}</div>
-          <div>
-            <span class="status" :class="`status--${task.status}`">
-              <span class="status-dot"></span>
-              {{ statusText[task.status] }}
-            </span>
+        <div class="table-scroll">
+          <div v-for="task in tasks" :key="task.id" class="table-row">
+            <div class="cell-name">{{ task.name }}</div>
+            <div>{{ task.milestone }}</div>
+            <div>{{ task.owner }}</div>
+            <div>{{ task.due }}</div>
+            <div>
+              <span class="status" :class="`status--${task.status}`">
+                <span class="status-dot"></span>
+                {{ statusText[task.status] }}
+              </span>
+            </div>
+            <div>{{ task.acceptance }}</div>
           </div>
-          <div>{{ task.acceptance }}</div>
         </div>
       </div>
     </section>
+
+    <!-- ---------- 四、底部说明 ---------- -->
+    <!-- 整页的免责说明，和 OverviewView 的 .note 同一套外观。
+         内容对应 CLAUDE.md 铁律 3（完成只能由用户确认，AI 只能建议）。
+         固定高度、不参与伸缩：它是注释不是内容，不能被两张卡片挤掉 -->
+    <p class="note">
+      任务完成状态由用户确认，AI 可以建议更新任务，但不会自动改变进度。
+    </p>
   </div>
 </template>
 
@@ -165,6 +178,22 @@ const milestones: Milestone[] = [
     progress: '2 / 5',
     status: 'in_progress',
   },
+  {
+    id: 3,
+    name: '接口冻结3',
+    acceptance: '接口文档评审通过',
+    target: '2026-10-05',
+    progress: '2 / 5',
+    status: 'in_progress',
+  },
+  {
+    id: 4,
+    name: '接口冻结4',
+    acceptance: '接口文档评审通过',
+    target: '2026-10-05',
+    progress: '2 / 5',
+    status: 'in_progress',
+  },
 ]
 
 interface Task {
@@ -221,24 +250,24 @@ const tasks: Task[] = [
 <style scoped lang="scss">
 @use '@/styles/variables' as *;
 
-/* 三块内容纵向排列，各占多高由下面各自的 flex 决定。
+/* 四块内容纵向排列，各占多高由下面各自的 flex / height 决定。
    不写 padding：外层 .content（MainLayout）已经有 $content-padding 的
    24px 内边距，这里再加一次会变成 48px，与设计稿不符 */
 .tab-content {
   display: flex;
   flex-direction: column;
-  /* 三块之间 16px。比页面级的 24px 紧一档：
-     这三块是同一件事的三个切面，挨近一点更像一组 */
+  /* 四块之间 16px。比页面级的 24px 紧一档：
+     这几块是同一件事的几个切面，挨近一点更像一组 */
   gap: 16px;
   /* 高度锁在 .tab-panel 给的那一格上，不随内容变高。
      .tab-panel 的高度来自 .plan 的 100%（再往上是 .content），
      是个确定高度，所以这个百分比有参照。
 
-     这一条是下面三个百分比高度成立的前提：百分比要有一个「按谁的百分之几」
+     这一条是下面两个百分比高度成立的前提：百分比要有一个「按谁的百分之几」
      才谈得上计算，这个 100% 就是那个参照物。容器高度不定（比如窄屏下
      .content 退回 auto）时，子项的百分比高度一律失效、退回内容高度 */
   height: 100%;
-  /* 不能省：不加的话自动最小高度等于内容高度，三块一多就把外层顶高，
+  /* 不能省：不加的话自动最小高度等于内容高度，内容一多就把外层顶高，
      固定高度当场失效 */
   min-height: 0;
   /* 刻意不写 overflow：这一层不滚。
@@ -330,7 +359,7 @@ const tasks: Task[] = [
      auto，height 才有话语权。
      下限 160px／上限 260px 同样是两头兜底；
      这里写了显式的 min-height，就不再触发「自动最小尺寸 = 内容高」那条规则，
-     卡片可以被压到比内容矮，于是滚动条落在下面的 .table 上（要的就是这个）。
+     卡片可以被压到比内容矮，于是滚动条落在下面的 .table-scroll 上（要的就是这个）。
      overflow: hidden 兜住圆角，并让标题栏底部的分割线能顶到卡片左右边缘 */
   height: 30%;
   min-height: 160px;
@@ -378,30 +407,41 @@ const tasks: Task[] = [
   cursor: pointer;
 }
 
-/* ---------- 卡片内的表格 ---------- */
-/* 不用 table，改用 CSS Grid：表头行和数据行套用同一个列宽变量，
-   「上下对齐」只取决于那一处。两张表的排布规则完全一致，
-   只有列宽不同，所以共用这一组选择器，列宽在下面各自那两条里给 */
-$milestone-columns: 1.2fr 2fr 1fr 1fr 0.9fr;
-$task-columns: 2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr;
-
-/* 表格区：吃掉卡片里标题栏之外的整块高度，行放不下时自己滚。
-   卡片高度是算出来的定值（.card 不随内容撑高），所以这里分到的是
-   确定高度，overflow-y: auto 才有东西可滚。
-
-   用普通块容器而不是 flex 列，是为了让行高 64px 是硬的：
-   flex 项默认 flex-shrink: 1，空间不够时会被压矮到文字高度，
-   那两行就变形了——要的是「行不变形，改由这一层出现滚动条」 */
-.table {
+/* ---------- 卡片内容区：固定表头 + 可滚数据 ---------- */
+/* 表头和数据行拆成两个兄弟节点，而不是「表头当第一个子元素跟大家一起滚」。
+   这样表头天生就在滚动容器外面，不需要 position: sticky 去和层叠上下文
+   打配合，也不会出现「滚动时表头底下的行透出来」那种半透明问题 */
+.card-body {
+  display: flex;
+  flex-direction: column;
+  /* 吃掉卡片里标题栏之外的高度。
+     这一条不能省：不写 flex 的话 basis 是 auto，本层高度就等于自身内容高，
+     里面 .table-scroll 的 flex: 1 没有确定高度可分，会塌成 0 高，
+     行全被 overflow: hidden 吃掉 */
   flex: 1;
   /* 同 .card：不加的话自动最小高度等于内容高度，滚动区撑不出来 */
   min-height: 0;
-  overflow-y: auto;
+  /* 兜住下面 .table-scroll 可能溢出的边缘（圆角由最外层 .card 负责） */
+  overflow: hidden;
 }
 
-.table-head,
+/* 列宽用 CSS 自定义属性挂在表根（.card-body）上，表头和数据行都读同一个
+   --cols。自定义属性会被继承，所以 .table-scroll 里的行也读得到——
+   「表头和数据行共用一套列宽」这件事因此只有这一个来源。
+   换成 SCSS 变量也行，用自定义属性是为了将来列宽能由 JS 按配置改 */
+.milestone-table {
+  --cols: 1.2fr 2fr 1fr 1fr 0.9fr;
+}
+
+.task-table {
+  --cols: 2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr;
+}
+
+/* 表头和数据行的排布规则完全一致，只有列宽来源不同，所以共用这一组 */
+.table-header,
 .table-row {
   display: grid;
+  grid-template-columns: var(--cols);
   align-items: center;
   column-gap: 12px;
 
@@ -414,8 +454,8 @@ $task-columns: 2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr;
   }
 
   /* 表格左右各内缩 16px，和标题栏里的标题左边缘对齐。
-     内边距挂在首尾单元格上、不挂 .table：挂外层会把表头灰底和行分割线
-     一起内缩，而这两条要横贯整个卡片 */
+     内边距挂在首尾单元格上、不挂 .table-scroll：挂外层会把表头灰底和
+     行分割线一起内缩，而这两条要横贯整个卡片 */
   > :first-child {
     padding-left: 16px;
   }
@@ -425,22 +465,13 @@ $task-columns: 2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr;
   }
 }
 
-/* 列宽：两张表各一套，但都只在这一处定义，表头行和数据行同时引用 */
-.milestone-table .table-head,
-.milestone-table .table-row {
-  grid-template-columns: $milestone-columns;
-}
-
-.task-table .table-head,
-.task-table .table-row {
-  grid-template-columns: $task-columns;
-}
-
 /* 表头行：浅灰底、底部贯穿整卡的分割线。
-   不吸顶，跟着表格区一起滚：滚动的是 .table，表头是它第一个子元素。
-   要让它常驻的话加 position: sticky; top: 0; z-index: 1 就行 */
-.table-head {
-  height: 36px;
+   flex-shrink: 0 就是这里「不滚动」的全部机制——它在滚动容器之外，
+   数据行在下面那个 .table-scroll 里滑过它，所以灰底必须是不透明的，
+   否则行会从字缝里透出来 */
+.table-header {
+  flex: 0 0 auto;
+  height: 27px;
   font-size: 12px;
   font-weight: 600;
   color: $color-text-secondary;
@@ -448,11 +479,24 @@ $task-columns: 2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr;
   border-bottom: 1px solid $color-border;
 }
 
+/* 数据区：吃掉 .card-body 里表头之外的高度，行放不下时自己滚。
+   卡片高度是算出来的定值（.card 不随内容撑高），所以这里分到的是
+   确定高度，overflow-y: auto 才有东西可滚。
+
+   用普通块容器而不是 flex 列，是为了让行高 64px 是硬的：
+   flex 项默认 flex-shrink: 1，空间不够时会被压矮到文字高度，
+   那两行就变形了——要的是「行不变形，改由这一层出现滚动条」 */
+.table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* 数据行：中间几列（验收标准、目标日期、任务完成 / 里程碑、负责人、
    截止、验收）共用行上的次色，只有「名称」列（.cell-name）
    和「状态」列自带颜色 */
 .table-row {
-  height: 64px;
+  height: 35px;
   font-size: 13px;
   color: $color-text-secondary;
   border-bottom: 1px solid $color-border;
@@ -497,6 +541,27 @@ $task-columns: 2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr;
    只是还没轮到 */
 .status--not_started {
   color: $color-text-secondary;
+}
+
+/* ---------- 四、底部说明 ---------- */
+/* 整页的免责说明，和 OverviewView 的 .note 同一套外观：左侧 2px 竖线。
+   竖线用 border-left 而不是伪元素，靠上下 padding 让它比文字上下各超出
+   6px——竖线长度跟着文字高度走，文字换行变高时它自动变长，
+   写死 height 的话换行就会被截断。
+   12px 是 padding-left 给的「竖线到文字」的间距。
+
+   与 OverviewView 唯一的不同是多了 flex: 0 0 auto：那边 .note 是普通
+   文档流里的块，这里是 .tab-content 这个定高 flex 列的第四个子项，
+   不写 shrink: 0 的话空间紧张时会被压扁（这一行是注释，不该被挤没） */
+.note {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 0 6px 12px;
+  font-size: 13px;
+  /* 1.6 的行高：整段文字，比表格里那种单行内容需要更松的行距 */
+  line-height: 1.6;
+  color: $color-text-secondary;
+  border-left: 2px solid $color-note-line;
 }
 
 /* ---------- 窄屏 ---------- */
