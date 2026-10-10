@@ -1,4 +1,4 @@
-serverimport { Router, type Response } from 'express'
+import { Router, type Response } from 'express'
 import { db } from '../db'
 
 /* 任务状态白名单，值取自 CLAUDE.md 铁律 10 和 db.ts 的列默认值。
@@ -57,6 +57,26 @@ function parseNumber(value: unknown): number | null {
   if (typeof value === 'string' && !value.trim()) return null
   const n = Number(value)
   return Number.isFinite(n) ? n : null
+}
+
+/* weight 的校验加转换，POST 和 PUT 共用（同 resolveMilestone 的写法：
+   返回 { error } 而不是直接发响应，由调用方决定怎么回）。
+   两处各写一遍的话，改规则时容易只改一处，同一种输入在新建和编辑上给出不同结果。
+
+   非负这条必须在入口拦，数据库拦不住：tasks.weight 是 REAL、建表时没写
+   CHECK 约束，-5 照样能存进去，之后 completion_rate 会算出负数
+   （stats 接口只能兜住不发 NaN，兜不住「算出来是负的」这种错值）。
+
+   0 是合法的：等权说的是「没填时补 1」，不是「不许填 0」，
+   把权重填成 0 表示这个任务不占权重，是个有意义的输入 */
+function parseWeight(value: unknown): { value: number } | { error: string } {
+  const parsed = parseNumber(value)
+  /* 两条文案不合并成一条：输入 "abc" 时回「不能为负数」是错的方向，
+     前端要把这条钉在 weight 输入框下面（第八节），
+     文案指错方向比不提示更坏 */
+  if (parsed === null) return { error: 'weight 必须是数字' }
+  if (parsed < 0) return { error: 'weight 不能为负数' }
+  return { value: parsed }
 }
 
 /* 选填文本字段：null、空串、只有空白一律当「没填」，存 NULL。
@@ -172,12 +192,12 @@ router.post('/projects/:projectId/tasks', (req, res) => {
 
   let weight = 1
   if (body.weight !== undefined && body.weight !== null) {
-    const parsed = parseNumber(body.weight)
-    if (parsed === null) {
-      badRequest(res, 'weight 必须是数字', 'weight')
+    const parsed = parseWeight(body.weight)
+    if ('error' in parsed) {
+      badRequest(res, parsed.error, 'weight')
       return
     }
-    weight = parsed
+    weight = parsed.value
   }
 
   const milestone = resolveMilestone(body.milestoneId, projectId)
@@ -246,12 +266,12 @@ router.put('/tasks/:id', (req, res) => {
   }
 
   if (body.weight !== undefined) {
-    const parsed = parseNumber(body.weight)
-    if (parsed === null) {
-      badRequest(res, 'weight 必须是数字', 'weight')
+    const parsed = parseWeight(body.weight)
+    if ('error' in parsed) {
+      badRequest(res, parsed.error, 'weight')
       return
     }
-    patch.weight = parsed
+    patch.weight = parsed.value
   }
 
   if (body.dueDate !== undefined) {

@@ -2,6 +2,7 @@ import express from 'express'
 import projectsRouter from './routes/projects'
 import tasksRouter from './routes/tasks'
 import milestonesRouter from './routes/milestones'
+import statsRouter from './routes/stats'
 import './db'
 import cors from 'cors'
 
@@ -23,6 +24,12 @@ app.use('/api', tasksRouter)
    单条改删在 /api/milestones/:id，也得挂 /api 才盖得住两条前缀。
    和 tasks 的路径不重叠，挂载顺序无所谓 */
 app.use('/api', milestonesRouter)
+/* stats 只有 /api/projects/:projectId/stats 这一条路径，一个前缀，
+   直接挂在 /api/projects 上、路由内部只写 /:projectId/stats，
+   不像上面两个那样需要挂到 /api 去盖两条前缀。
+   放在 projectsRouter 之后：请求 /api/projects/1/stats 进来时，
+   子路径是 /1/stats，projectsRouter 只认根路径 '/'，匹配不上会放行到这里 */
+app.use('/api/projects', statsRouter)
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true })

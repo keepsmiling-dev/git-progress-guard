@@ -5,7 +5,7 @@
        两张卡片的表格都接了后端：里程碑走 GET /api/projects/:id/milestones，
        任务走 GET /api/projects/:id/tasks，任务的弹窗和行内按钮另外接
        POST /api/projects/:id/tasks、PUT /api/tasks/:id、DELETE /api/tasks/:id。
-       只有统计方块仍是写死的假数据，它要等「手动审查」做完才有出处 -->
+       顶部四个统计方块走 GET /api/projects/:id/stats -->
   <div class="tab-content">
     <!-- ---------- 一、四个统计方块 ---------- -->
     <!-- 一张卡片内部四等分，相邻两份之间一条竖线。
@@ -399,6 +399,7 @@ import {
   type CreateMilestoneInput,
   type Milestone,
 } from '@/api/milestones'
+import { getProjectStats, type ProjectStats } from '@/api/stats'
 
 /* ---------- 状态映射 ---------- */
 /* 状态值用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
@@ -462,34 +463,91 @@ interface PlanStat {
   compact?: boolean
 }
 
-/* M1 假数据，不接后端——这四个数要等「手动审查」做完才有出处
-   （完成率走的是后端按权重算的规则，不是前端拿任务列表现算）。
-
-   注意 68% 不能由下面两个数推出来：11 / (11 + 3) 是 78.6%。
-   完成率只按任务权重算（CLAUDE.md 铁律 4），只统计「已完成任务的权重之和
-   ÷ 有效任务的权重之和」，取消的任务不进分母，也不看任务条数。
-   所以这四个方块之间本来就不该存在算术关系 */
-const stats: PlanStat[] = [
-  { label: '计划完成率', value: '68%', note: '按任务权重计算' },
-  /* 「用户已验收」这个口径来自铁律 3：完成只能由用户确认，
-     系统不能自己把任务标成完成。下面任务表的「验收」列
-     （已确认 / 待确认）是同一件事在单条任务上的样子 */
-  { label: '已完成', value: '11', note: '用户已验收' },
-  { label: '进行中', value: '3', note: '其中1项本周到期' },
-  /* 也是假数据：取哪个里程碑还没有出处——「最近的未完成里程碑」
-     得看后端那张真实的表，等四个方块整体接线时一起算 */
-  { label: '下一里程碑', value: '10月3日', note: '功能联调', compact: true },
-]
-
-/* ---------- 两张表的加载 ---------- */
-/* 里程碑和任务都挂在一个项目下，共用这个写死的 id。
+/* ---------- 三个请求的加载 ---------- */
+/* 里程碑、任务、统计都挂在一个项目下，共用这个写死的 id。
 
    M1 还没做「项目切换」——路由上没有项目参数、store 里也没有当前项目，
    没有来源可取。写成一个常量而不是散在调用处，将来接上时只改这一行。
 
-   它和后端是同一个前提：项目 1 不存在时接口回 404，页面显示
+   它和后端是同一个前提：项目 1 不存在时这三个接口都回 404，页面显示
    「项目不存在」而不是「还没有任务」。这正是后端不回空数组的原因 */
 const PROJECT_ID = 1
+
+/* ---------- 统计方块：GET /api/projects/:id/stats ---------- */
+
+/* null 表示还没有数——加载中和请求失败都落在这里，两种情况下四个方块
+   显示的都是「—」。不另设一个 loading 布尔量：这个 ref 有没有值说的是
+   同一件事，多一个变量就多一处「一个说加载完了、另一个还是空的」的可能 */
+const statsData = ref<ProjectStats | null>(null)
+
+/* 四个方块的内容由上面那份数据现算，不再写死。
+
+   写成 computed 而不是在请求回来时拼一个数组存进 ref：拼一遍等于把
+   「哪个字段进哪个方块」这层对应关系搬进请求回调，而回调离 template 很远，
+   下次改展示就得去另一个地方改 */
+const stats = computed<PlanStat[]>(() => {
+  const data = statsData.value
+
+  /* 四个方块是一组（见 template 上的注释），没拿到数就整组回「—」：
+     只让某一个方块空着的话，「已完成 —」和「已完成 0」长得几乎一样，
+     分不出是没拿到数还是真的是 0。
+
+     数值方块在这里各自拼成字符串：完成率要补 %，三个计数直接 String()。
+     不用 toLocaleString 之类——这几个数不会大到需要千分位 */
+  return [
+    {
+      label: '计划完成率',
+      value: data ? `${data.completion_rate}%` : '—',
+      note: '按任务权重计算',
+    },
+    /* 「用户已验收」这个口径来自铁律 3：完成只能由用户确认，
+       系统不能自己把任务标成完成。下面任务表的「验收」列
+       （已确认 / 待确认）是同一件事在单条任务上的样子 */
+    {
+      label: '已完成',
+      value: data ? String(data.done_count) : '—',
+      note: '用户已验收',
+    },
+    /* 原来那句「其中1项本周到期」是假数据编的，接上真接口就没有出处了：
+       这个接口只回一个计数，不带到期信息。所以换成口径说明，
+       不编一个界面上算不出来的数 */
+    {
+      label: '进行中',
+      value: data ? String(data.in_progress_count) : '—',
+      note: '状态为进行中',
+    },
+    /* 没有未完成的里程碑时 next_milestone 是 null，显示「—」。
+       data 还没到时走的是同一条：undefined ?? '—' 也是「—」，
+       所以这里不用再套一层判空 */
+    {
+      label: '下一里程碑',
+      value: data?.next_milestone ?? '—',
+      note: '最近的未完成里程碑',
+      compact: true,
+    },
+  ]
+})
+
+/* 拉统计。写法和下面 loadTasks / loadMilestones 一致（出错那句话原样透出、
+   loading 类状态在 finally 收尾），只有失败那截不同：那两张表会把后端
+   那句话显示在卡片里，这里四个数值位显示「—」就是全部的表达，
+   没有放文字的地方。
+
+   所以失败必须留个痕，不能就这么咽掉：「项目不存在」和「后端没起来」
+   在界面上长得一模一样，只有日志里能分开。
+
+   三个地方调它：挂载时一次，以及下面两个列表每次拉成功之后各一次。
+   后两处是这个组件最容易漏的东西——四个方块里的数没有一个是自己存的，
+   全部是从任务表和里程碑表现算的（完成率和两个计数看任务，
+   next_milestone 看里程碑），两张表刷新了统计不跟着刷，
+   同一个页面上两组数就会互相打架 */
+async function loadStats(): Promise<void> {
+  try {
+    statsData.value = await getProjectStats(PROJECT_ID)
+  } catch (err) {
+    console.error('GET /api/projects/:projectId/stats failed:', err)
+  }
+}
 
 /* ---------- 任务：GET /api/projects/:id/tasks ---------- */
 
@@ -508,9 +566,9 @@ const deleteError = ref('')
    成功走的是刷新，失败由上面那句话交代 */
 const deleting = ref(false)
 
-/* 拉列表。挂载时用它，新建成功后也用它刷新——写成函数而不是把这段
-   留在 onMounted 里，是因为第二处调用要有同样的出错和收尾处理，
-   复制一份的话下次改加载逻辑就得记着改两处 */
+/* 拉列表。挂载时用它，任务的新建 / 编辑 / 删除成功后也用它刷新——
+   写成函数而不是把这段留在 onMounted 里，是因为后面那三处调用要有
+   同样的出错和收尾处理，复制一份的话下次改加载逻辑就得记着改三处 */
 async function loadTasks(): Promise<void> {
   try {
     tasks.value = await getTasks(PROJECT_ID)
@@ -518,6 +576,14 @@ async function loadTasks(): Promise<void> {
        上一次的失败不会自己消失，而列表已经换成新的了 */
     error.value = ''
     deleteError.value = ''
+
+    /* 列表换新之后顺带把统计也刷一遍：完成率和两个计数都是从这张表
+       现算的，改完任务只刷表不刷统计，同一个页面上两组数就会打架。
+
+       用 void 不 await：统计不是这张表的一部分，等它只会让刷新多花
+       一次往返；loadStats 自己把异常都吞了，也不会漏到这里被当成
+       「列表加载失败」 */
+    void loadStats()
   } catch (err) {
     /* 把后端那句话原样透出去（「项目不存在」「请求失败：HTTP 500」），
        不自己编一句「加载失败」——后端那句里带着排查方向，
@@ -559,6 +625,12 @@ async function loadMilestones(): Promise<void> {
     /* 同上：这次拉成功了，上一次留下的那两句话就该消失 */
     msError.value = ''
     msDeleteError.value = ''
+
+    /* 统计跟着刷一次，理由同 loadTasks。
+       这张表影响的是 next_milestone：增删里程碑、把某一条改成已完成，
+       都可能换掉「最近的那个未完成里程碑」（完成率和两个计数只看任务
+       权重，跟这里无关）。同样用 void 不等它 */
+    void loadStats()
   } catch (err) {
     /* 这里没有输入框可钉（不是 ApiError 的 field 那种场景）：
        整块数据都没拿到，只能整体显示 */
@@ -568,10 +640,17 @@ async function loadMilestones(): Promise<void> {
   }
 }
 
-/* 两个请求各发各的，不串成一条 await 链：两者互不依赖，
-   串起来只会让第二张卡多等第一张卡一次往返。
-   各自在 finally 里收掉自己的 loading，所以谁先回来谁先出数据 */
+/* 三个请求各发各的，不串成一条 await 链：互不依赖，
+   串起来只会让后面那块多等前一块一次往返。
+   各自在 finally 里收掉自己的 loading，所以谁先回来谁先出数据。
+
+   这里仍然单独发一次统计，没有只靠两个列表成功后顺带刷：那两处的前提是
+   它们自己成功，任务接口单独挂掉时，统计还是该有自己那份数可拿。
+   代价是挂载时统计会多发一两次（两张表各自成功后也各调一次），
+   换来的是四个请求互不依赖——本机 SQLite 上一次统计查询可以忽略，
+   真要去掉重复，删掉这一行就行（但上面那个缺口会跟着回来） */
 onMounted(() => {
+  void loadStats()
   void loadTasks()
   void loadMilestones()
 })
@@ -957,7 +1036,9 @@ async function handleMilestoneSubmit(): Promise<void> {
 /* ---------- 删除里程碑 ---------- */
 /* 和删除任务同一套：先挡重复点击，再问一句，最后按 changes 判断成败。
    删除会把它下面任务的 milestone_id 置 NULL（后端外键 ON DELETE SET NULL），
-   任务本身留下——所以这里只刷新里程碑列表，不用动任务那张表 */
+   任务本身留下——所以这里只刷新里程碑列表，不用动任务那张表。
+   统计不用另外调：删掉的可能正是 next_milestone 那一条，
+   由 loadMilestones 成功后顺带刷掉 */
 
 async function handleDeleteMilestone(milestone: Milestone): Promise<void> {
   if (msDeleting.value) {
