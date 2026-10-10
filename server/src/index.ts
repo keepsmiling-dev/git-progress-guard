@@ -1,5 +1,7 @@
 import express from 'express'
 import projectsRouter from './routes/projects'
+import tasksRouter from './routes/tasks'
+import milestonesRouter from './routes/milestones'
 import './db'
 import cors from 'cors'
 
@@ -7,8 +9,20 @@ import cors from 'cors'
 const app = express()
 
 app.use(cors())
-app.use(express.json())          
+app.use(express.json())
 app.use('/api/projects', projectsRouter)
+/* tasks 路由挂在 /api 下而不是 /api/projects：
+   它的路径有两条不同前缀——列表和创建在 /api/projects/:projectId/tasks，
+   单条改删在 /api/tasks/:id，一个挂载点盖不住两种。
+   路由内部写全路径，两个前缀各自完整。
+   放在 projectsRouter 之后不影响：请求 /api/projects/1/tasks 时
+   projectsRouter 挂在 /api/projects 上、只认根路径，匹配不上会
+   自己放行给下一个中间件，不会把它截住 */
+app.use('/api', tasksRouter)
+/* milestones 同理：列表和创建在 /api/projects/:projectId/milestones，
+   单条改删在 /api/milestones/:id，也得挂 /api 才盖得住两条前缀。
+   和 tasks 的路径不重叠，挂载顺序无所谓 */
+app.use('/api', milestonesRouter)
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true })
