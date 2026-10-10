@@ -1,7 +1,11 @@
 <template>
   <!-- 「任务与里程碑」Tab 的完整内容：
-       统计方块 → 里程碑卡片 → 任务卡片 → 底部说明。
-       M1 只搭布局，数据写死在 script 里，不接后端 -->
+       统计方块 → 里程碑卡片 → 任务卡片 → 底部说明 → 任务弹窗。
+
+       两张卡片的表格都接了后端：里程碑走 GET /api/projects/:id/milestones，
+       任务走 GET /api/projects/:id/tasks，任务的弹窗和行内按钮另外接
+       POST /api/projects/:id/tasks、PUT /api/tasks/:id、DELETE /api/tasks/:id。
+       只有统计方块仍是写死的假数据，它要等「手动审查」做完才有出处 -->
   <div class="tab-content">
     <!-- ---------- 一、四个统计方块 ---------- -->
     <!-- 一张卡片内部四等分，相邻两份之间一条竖线。
@@ -20,37 +24,71 @@
     <section class="card">
       <header class="card-header">
         <h2 class="card-title">里程碑</h2>
-        <!-- M1 未接后端，暂不绑定点击事件 -->
-        <button type="button" class="card-action">编辑</button>
+        <!-- 这张卡没有标题栏按钮：新建入口在页头（PlanView 的「新建里程碑」，
+             经 defineExpose 调进来），卡片里再放一个就是同一个动作两处入口 -->
       </header>
 
-      <!-- 表头和数据行分成两个兄弟节点：表头固定，只有 .table-scroll 滚。
-           列宽由 .milestone-table 上的 --cols 提供，表头和行都读它，
-           所以五列一定对得齐 -->
+      <!-- 表头和数据行同在一个滚动容器里：表头 sticky 钉在顶部，
+           数据行从它下面滑过。列宽由 .milestone-table 上的 --cols 提供，
+           两者都读它，所以六列一定对得齐 -->
       <div class="card-body milestone-table">
-        <div class="table-header">
-          <div>里程碑</div>
-          <div>验收标准</div>
-          <div>目标日期</div>
-          <div>任务完成</div>
-          <div>状态</div>
-        </div>
+        <!-- 删除失败的那句话，同任务卡片：行还在，表格该原样留着让人重试 -->
+        <p v-if="msDeleteError" class="card-error" role="alert">{{ msDeleteError }}</p>
 
         <div class="table-scroll">
-          <div v-for="milestone in milestones" :key="milestone.id" class="table-row">
-            <div class="cell-name">{{ milestone.name }}</div>
-            <div>{{ milestone.acceptance }}</div>
-            <div>{{ milestone.target }}</div>
-            <div>{{ milestone.progress }}</div>
-            <div>
-              <!-- 圆点和文字同色：文字继承 .status--* 的 color，
-                   圆点取 currentColor，不会出现只改了一边的情况 -->
-              <span class="status" :class="`status--${milestone.status}`">
-                <span class="status-dot"></span>
-                {{ statusText[milestone.status] }}
-              </span>
-            </div>
+          <!-- 表头是滚动容器的第一个子元素，靠 position: sticky 钉住。
+               它必须有不透明底色（见 style），否则下面的行滚动时会从字缝里透出来 -->
+          <div class="table-header">
+            <div>里程碑</div>
+            <div>验收标准</div>
+            <div>目标日期</div>
+            <div>任务完成</div>
+            <div>状态</div>
+            <div>操作</div>
           </div>
+
+          <!-- 和任务表同一套：表头一直留着，下面三种状态说的是「有没有行」 -->
+          <p v-if="msLoading" class="table-msg">加载中...</p>
+          <p v-else-if="msError" class="table-msg table-msg--error">{{ msError }}</p>
+          <p v-else-if="milestones.length === 0" class="table-msg">还没有里程碑</p>
+
+          <template v-else>
+            <div v-for="milestone in milestones" :key="milestone.id" class="table-row">
+              <div class="cell-name">{{ milestone.title }}</div>
+              <!-- 两个选填字段后端存 NULL，读出来就是 null；
+                   空串不会出现在这里——后端把空白一律存成 NULL -->
+              <div>{{ milestone.done_criteria ?? '—' }}</div>
+              <div>{{ milestone.due_date ?? '—' }}</div>
+              <!-- 任务完成（已完成数 / 总数）要先按 milestone_id 把任务
+                   归到各自里程碑下再算，这一步还没做，先占位 -->
+              <div>—</div>
+              <div>
+                <!-- 圆点和文字同色：文字继承 .status--* 的 color，
+                     圆点取 currentColor，不会出现只改了一边的情况 -->
+                <span class="status" :class="`status--${milestone.status}`">
+                  <span class="status-dot"></span>
+                  {{ statusLabel(milestone.status) }}
+                </span>
+              </div>
+              <!-- 操作列，和任务表同一套按钮外观 -->
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="row-action"
+                  @click="openEditMilestoneForm(milestone)"
+                >
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  class="row-action row-action--danger"
+                  @click="handleDeleteMilestone(milestone)"
+                >
+                  删除
+                </button>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
     </section>
@@ -63,31 +101,68 @@
         <button type="button" class="card-action">权重设置</button>
       </header>
 
-      <!-- 同上：--cols 在 .task-table 上定义，表头和行共用，六列对得齐 -->
+      <!-- 同上：--cols 在 .task-table 上定义，表头和行共用，七列对得齐 -->
       <div class="card-body task-table">
-        <div class="table-header">
-          <div>任务</div>
-          <div>里程碑</div>
-          <div>负责人</div>
-          <div>截止</div>
-          <div>状态</div>
-          <div>验收</div>
-        </div>
+        <!-- 删除失败的那句话。贴在滚动区之上、不跟着滚：滚动区那三种状态
+             （加载中 / 出错 / 空）说的是「有没有行」，这一句说的是
+             「刚才那一下操作失败了」——行还在，表格该原样留着让人重试 -->
+        <p v-if="deleteError" class="card-error" role="alert">{{ deleteError }}</p>
 
         <div class="table-scroll">
-          <div v-for="task in tasks" :key="task.id" class="table-row">
-            <div class="cell-name">{{ task.name }}</div>
-            <div>{{ task.milestone }}</div>
-            <div>{{ task.owner }}</div>
-            <div>{{ task.due }}</div>
-            <div>
-              <span class="status" :class="`status--${task.status}`">
-                <span class="status-dot"></span>
-                {{ statusText[task.status] }}
-              </span>
-            </div>
-            <div>{{ task.acceptance }}</div>
+          <!-- 表头是滚动容器的第一个子元素，靠 position: sticky 钉住，
+               不透明底色由 style 给 -->
+          <div class="table-header">
+            <div>任务</div>
+            <div>里程碑</div>
+            <div>负责人</div>
+            <div>截止</div>
+            <div>状态</div>
+            <div>验收</div>
+            <div>操作</div>
           </div>
+
+          <!-- 加载中 / 出错 / 空数据占的是数据区，表头一直留着。
+               表头跟着一隐一现的话，数据回来的那一下整张卡会跳一格；
+               而且这三句话说的是「有没有行」，跟「有哪几列」无关 -->
+          <p v-if="loading" class="table-msg">加载中...</p>
+          <p v-else-if="error" class="table-msg table-msg--error">{{ error }}</p>
+          <p v-else-if="tasks.length === 0" class="table-msg">还没有任务</p>
+
+          <template v-else>
+            <div v-for="task in tasks" :key="task.id" class="table-row">
+              <div class="cell-name">{{ task.title }}</div>
+              <!-- 里程碑接口没做，先占位。将来用 task.milestone_id
+                   去 milestones 里查名字；置 NULL（里程碑被删）时仍是破折号 -->
+              <div>—</div>
+              <!-- 负责人 M1 没有这个概念：本地单人使用，任务不派给谁 -->
+              <div>—</div>
+              <!-- due_date 是 string | null，null 表示没定截止日期。
+                   空串不会出现在这里——后端把空白一律存成 NULL -->
+              <div>{{ task.due_date ?? '—' }}</div>
+              <div>
+                <span class="status" :class="`status--${task.status}`">
+                  <span class="status-dot"></span>
+                  {{ statusLabel(task.status) }}
+                </span>
+              </div>
+              <!-- 验收标准是自由文本，不是「已确认 / 待确认」那种状态：
+                   完成与否由用户确认（铁律 3），这里显示的是当初定的标准 -->
+              <div>{{ task.done_criteria ?? '—' }}</div>
+              <!-- 操作列。编辑复用上面那个弹窗（editingTaskId 有值就是编辑态），
+                   删除先问一句再发 DELETE。
+                   两个按钮之间 8px 由 .row-actions 的 gap 给 -->
+              <div class="row-actions">
+                <button type="button" class="row-action" @click="openEditForm(task)">编辑</button>
+                <button
+                  type="button"
+                  class="row-action row-action--danger"
+                  @click="handleDelete(task)"
+                >
+                  删除
+                </button>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
     </section>
@@ -99,22 +174,280 @@
     <p class="note">
       任务完成状态由用户确认，AI 可以建议更新任务，但不会自动改变进度。
     </p>
+
+    <!-- ---------- 五、任务弹窗（新建 / 编辑共用） ---------- -->
+    <!-- 新建由页头（PlanView）的「新建任务」按钮打开，见 script 里的 defineExpose；
+         编辑由表格每行的「编辑」按钮打开。两者是同一个弹窗，
+         靠 script 里的 editingTaskId 区分（null 是新建）。
+         挂在这一层而不是塞进任务卡片里：卡片是定高 + overflow: hidden 的盒子，
+         而遮罩要盖的是整页，写在卡片里连读起来都像是只盖那一张卡 -->
+    <div v-if="showForm" class="modal-mask">
+      <!-- role/aria-modal 交代这是个模态框：读屏会把底下的内容当背景隐去。
+           aria-labelledby 指向标题，光标进去时念的是「新建任务 / 编辑任务」
+           而不是一堆输入框 -->
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="task-form-title">
+        <header class="modal-header">
+          <h2 id="task-form-title" class="modal-title">
+            {{ isEditing ? '编辑任务' : '新建任务' }}
+          </h2>
+        </header>
+
+        <div class="modal-body">
+          <!-- label 的 for 和控件的 id 一一对应，点文字就能聚焦到那个框。
+               星号跟在文字后面、中间不留空格，间距交给 .field-required -->
+          <div class="field">
+            <label class="field-label" for="task-title">
+              任务标题<span class="field-required">*</span>
+            </label>
+            <input
+              id="task-title"
+              ref="titleInput"
+              v-model="form.title"
+              class="field-control"
+              type="text"
+              placeholder="请输入任务标题"
+            />
+            <!-- 固定 16px 的提示位：没错误时是空的但一直占着，
+                 错误出现和消失都不会把下面的字段推来推去 -->
+            <p class="field-error" role="alert">{{ errors.title }}</p>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="task-status">状态</label>
+            <!-- 用原生 select 而不是自己搭下拉：键盘上下选、读屏念选项、
+                 手机上的滚轮选择器都是浏览器白送的。
+                 选项来自 STATUS_OPTIONS，和表格里的中文映射是同一份数据 -->
+            <select id="task-status" v-model="form.status" class="field-control">
+              <option
+                v-for="option in STATUS_OPTIONS"
+                :key="option.value"
+                :value="option.value"
+              >
+                {{ option.label }}
+              </option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="task-weight">权重</label>
+            <!-- v-model 不带 .number：值留在字符串形态，提交时再转
+                 （原因见 script 里 form 的注释）。min="0" 管的是上下箭头
+                 和浏览器自带的校验气泡，这里没走表单校验 API，
+                 负数仍要自己拦 -->
+            <input
+              id="task-weight"
+              v-model="form.weight"
+              class="field-control"
+              type="number"
+              min="0"
+            />
+            <p class="field-error" role="alert">{{ errors.weight }}</p>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="task-due">截止日期</label>
+            <!-- 原生日期控件，值就是 'YYYY-MM-DD'，后端原样存进 due_date。
+                 铁律 9 的时区换算是展示层的事，这里只传日期字符串 -->
+            <input id="task-due" v-model="form.dueDate" class="field-control" type="date" />
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="task-criteria">验收标准</label>
+            <textarea
+              id="task-criteria"
+              v-model="form.doneCriteria"
+              class="field-control field-control--tall"
+              placeholder="选填"
+            ></textarea>
+          </div>
+        </div>
+
+        <footer class="modal-footer">
+          <!-- 左边的整体错误不加 v-if 之外的处理：它只在提交失败时出现，
+               而那时用户正盯着这一行，所以它不占固定高度（同 AddProjectView
+               的 .panel-hint）。上面那两处字段提示反过来，占位固定 -->
+          <p v-if="submitError" class="modal-error" role="alert">{{ submitError }}</p>
+          <button type="button" class="btn btn--ghost" @click="closeForm">取消</button>
+          <button
+            type="button"
+            class="btn btn--primary"
+            :disabled="submitting"
+            @click="handleSubmit"
+          >
+            {{ submitting ? '保存中...' : '保存' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ---------- 六、里程碑弹窗（新建 / 编辑共用） ---------- -->
+    <!-- 和上面任务弹窗分开写、不合并成一个通用表单：两边字段不同
+         （里程碑有目标日期、没有权重），合并的结果是每个字段都带一句
+         「如果不适用就隐藏」，比两份各自直接的表单更难读。
+         外观和结构完全一致（同一批 .modal-* / .field-* 类），
+         改样式只改一处。
+
+         入口两个：页头（PlanView）的「新建里程碑」和每行的「编辑」，
+         靠 editingMilestoneId 区分（null 是新建） -->
+    <div v-if="showMilestoneForm" class="modal-mask">
+      <div
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="milestone-form-title"
+      >
+        <header class="modal-header">
+          <h2 id="milestone-form-title" class="modal-title">
+            {{ isEditingMilestone ? '编辑里程碑' : '新建里程碑' }}
+          </h2>
+        </header>
+
+        <div class="modal-body">
+          <div class="field">
+            <label class="field-label" for="milestone-title">
+              里程碑名称<span class="field-required">*</span>
+            </label>
+            <input
+              id="milestone-title"
+              ref="milestoneTitleInput"
+              v-model="milestoneForm.title"
+              class="field-control"
+              type="text"
+              placeholder="请输入里程碑名称"
+            />
+            <!-- 固定 16px 的提示位，同任务弹窗：错误出现和消失都不会
+                 把下面的字段推来推去 -->
+            <p class="field-error" role="alert">{{ milestoneErrors.title }}</p>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="milestone-status">状态</label>
+            <!-- 选项来自 MILESTONE_STATUS_OPTIONS——只有后端白名单
+                 放行的那三档，见 script 里的注释 -->
+            <select
+              id="milestone-status"
+              v-model="milestoneForm.status"
+              class="field-control"
+            >
+              <option
+                v-for="option in MILESTONE_STATUS_OPTIONS"
+                :key="option.value"
+                :value="option.value"
+              >
+                {{ option.label }}
+              </option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="milestone-due">目标日期</label>
+            <input
+              id="milestone-due"
+              v-model="milestoneForm.dueDate"
+              class="field-control"
+              type="date"
+            />
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="milestone-criteria">验收标准</label>
+            <textarea
+              id="milestone-criteria"
+              v-model="milestoneForm.doneCriteria"
+              class="field-control field-control--tall"
+              placeholder="选填"
+            ></textarea>
+          </div>
+        </div>
+
+        <footer class="modal-footer">
+          <p v-if="msSubmitError" class="modal-error" role="alert">{{ msSubmitError }}</p>
+          <button type="button" class="btn btn--ghost" @click="closeMilestoneForm">
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn btn--primary"
+            :disabled="msSubmitting"
+            @click="handleMilestoneSubmit"
+          >
+            {{ msSubmitting ? '保存中...' : '保存' }}
+          </button>
+        </footer>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed, nextTick, onMounted, ref } from 'vue'
+
+import { ApiError } from '@/api/error'
+import {
+  createTask,
+  deleteTask,
+  getTasks,
+  updateTask,
+  type CreateTaskInput,
+  type Task,
+} from '@/api/tasks'
+import {
+  createMilestone,
+  deleteMilestone,
+  getMilestones,
+  updateMilestone,
+  type CreateMilestoneInput,
+  type Milestone,
+} from '@/api/milestones'
+
+/* ---------- 状态映射 ---------- */
 /* 状态值用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
-   键和 CSS 后缀 .status-- 用的是同一批字符串，不另起一套命名。
+   键和 CSS 后缀 .status-- 用的是同一批字符串，不另起一套命名 */
 
-   里程碑和任务共用这一份：两处的三档语义完全相同，
-   只是发生在不同的对象上。接了后端之后 status 会分别来自
-   milestones / tasks 表，那时这个类型该挪到 shared/ 去 */
-type Status = 'done' | 'in_progress' | 'not_started'
+/* 任务和里程碑共用这一份五档映射，和 CLAUDE.md 铁律 10 一致，
+   也和后端两份白名单一致（tasks.ts 的 TASK_STATUSES、
+   milestones.ts 的 MILESTONE_STATUSES）。
 
-const statusText: Record<Status, string> = {
-  done: '已完成',
-  in_progress: '进行中',
-  not_started: '未开始',
+   里程碑的后端白名单目前只有三档（not_started / in_progress / done），
+   所以「受阻」「已取消」这两个分支眼下碰不到。仍然合成一份而不拆成两套：
+   两边是同一套状态词，拆开之后每加一档都要记得改两处，漏一处不报错，
+   只是界面上少一个字；颜色由 .status--* 给，那两档的样式本来就有。
+
+   写成有序数组而不是一张「status → 中文」的表，是因为它要供两个地方用：
+   表格里把 status 翻成中文、新建任务弹窗里当状态下拉的选项。
+   两处读同一份，就不会出现「下拉里少了一档」这种不报错的错。
+
+   元素类型写死成 string，不让 TS 把 value 收窄成五个字面量：
+   api/tasks.ts 和 api/milestones.ts 都把 status 声明成了 string，
+   这里再假装收窄只会得到一个假的保证——真来了个没见过的值，
+   类型说不存在、运行时照样渲染出空白 */
+const STATUS_OPTIONS: { value: string; label: string }[] = [
+  { value: 'not_started', label: '未开始' },
+  { value: 'in_progress', label: '进行中' },
+  { value: 'blocked', label: '受阻' },
+  { value: 'done', label: '已完成' },
+  { value: 'cancelled', label: '已取消' },
+]
+
+/* 里程碑状态下拉的选项：从上面那份五档里筛出后端白名单放行的三档
+   （server/src/routes/milestones.ts 的 MILESTONE_STATUSES）。
+
+   不整份复用：下拉里出现「受阻」「已取消」，用户选中后保存就是
+   400 field=status。选项是界面给用户的承诺，不能给一个存不进去的值。
+
+   中间写死这三档而不是把白名单也搬一份过来，是因为它本来就只服务于
+   这一处的筛选；标签仍然取自 STATUS_OPTIONS，中文只有这一份来源 */
+const MILESTONE_STATUSES: string[] = ['not_started', 'in_progress', 'done']
+
+const MILESTONE_STATUS_OPTIONS = STATUS_OPTIONS.filter((option) =>
+  MILESTONE_STATUSES.includes(option.value),
+)
+
+/* 认不出的状态原样显示，不落到「未开始」：
+   那是个具体判断，拿它兜底等于替后端编了一个值。
+   原样显示至少能让人一眼看出接口回来了个没见过的东西 */
+function statusLabel(status: string): string {
+  return STATUS_OPTIONS.find((option) => option.value === status)?.label ?? status
 }
 
 interface PlanStat {
@@ -129,7 +462,8 @@ interface PlanStat {
   compact?: boolean
 }
 
-/* M1 假数据，不接后端。
+/* M1 假数据，不接后端——这四个数要等「手动审查」做完才有出处
+   （完成率走的是后端按权重算的规则，不是前端拿任务列表现算）。
 
    注意 68% 不能由下面两个数推出来：11 / (11 + 3) 是 78.6%。
    完成率只按任务权重算（CLAUDE.md 铁律 4），只统计「已完成任务的权重之和
@@ -142,109 +476,517 @@ const stats: PlanStat[] = [
      （已确认 / 待确认）是同一件事在单条任务上的样子 */
   { label: '已完成', value: '11', note: '用户已验收' },
   { label: '进行中', value: '3', note: '其中1项本周到期' },
-  // 值要和下面「进行中」的那个里程碑对得上
+  /* 也是假数据：取哪个里程碑还没有出处——「最近的未完成里程碑」
+     得看后端那张真实的表，等四个方块整体接线时一起算 */
   { label: '下一里程碑', value: '10月3日', note: '功能联调', compact: true },
 ]
 
-interface Milestone {
-  id: number
-  name: string
-  /* 验收标准：什么算做完。里程碑是否完成由用户确认，不由系统推断 */
-  acceptance: string
-  /* 目标日期。M1 假数据直接写 'YYYY-MM-DD' 字符串；
-     接了后端之后这里存的是 UTC（铁律 9），展示时按项目时区换算 */
-  target: string
-  /* 「已完成任务数 / 任务总数」，已算好的展示文案，不是两个数 */
-  progress: string
-  status: Status
+/* ---------- 两张表的加载 ---------- */
+/* 里程碑和任务都挂在一个项目下，共用这个写死的 id。
+
+   M1 还没做「项目切换」——路由上没有项目参数、store 里也没有当前项目，
+   没有来源可取。写成一个常量而不是散在调用处，将来接上时只改这一行。
+
+   它和后端是同一个前提：项目 1 不存在时接口回 404，页面显示
+   「项目不存在」而不是「还没有任务」。这正是后端不回空数组的原因 */
+const PROJECT_ID = 1
+
+/* ---------- 任务：GET /api/projects/:id/tasks ---------- */
+
+const tasks = ref<Task[]>([])
+/* 初值 true，不是 false：onMounted 里马上发请求，
+   中间那一帧不该先闪一下「还没有任务」 */
+const loading = ref(true)
+const error = ref('')
+
+/* 删除失败的那句话。和上面的 error 分开存：error 说的是「整张表没拿到」，
+   渲染出来会顶掉表格；这句说的是「某一行上的操作失败了」，
+   那一行还在，只能贴在表格外面（见 template 里的 .card-error） */
+const deleteError = ref('')
+
+/* 有一条删除还在路上。只用来挡住重复点击，不改界面状态：
+   成功走的是刷新，失败由上面那句话交代 */
+const deleting = ref(false)
+
+/* 拉列表。挂载时用它，新建成功后也用它刷新——写成函数而不是把这段
+   留在 onMounted 里，是因为第二处调用要有同样的出错和收尾处理，
+   复制一份的话下次改加载逻辑就得记着改两处 */
+async function loadTasks(): Promise<void> {
+  try {
+    tasks.value = await getTasks(PROJECT_ID)
+    /* 成功后清掉上次留下的那两句话：这个函数会被调用不止一次，
+       上一次的失败不会自己消失，而列表已经换成新的了 */
+    error.value = ''
+    deleteError.value = ''
+  } catch (err) {
+    /* 把后端那句话原样透出去（「项目不存在」「请求失败：HTTP 500」），
+       不自己编一句「加载失败」——后端那句里带着排查方向，
+       换成笼统文案就只剩「出错了」三个字。
+       failure 不是 ApiError 的 field 那类场景：这里没有输入框可钉，
+       整块数据都没拿到，只能整体显示 */
+    error.value = err instanceof Error ? err.message : '加载任务失败'
+  } finally {
+    /* 放 finally 而不是 try 的末尾：失败时也得把 loading 收掉，
+       否则「加载中...」和错误信息会一起挂在界面上。
+       新建成功后的刷新走到这里时 loading 已经是 false
+       （只在挂载前置过 true），所以刷新不会闪一下「加载中...」 */
+    loading.value = false
+  }
 }
 
-/* 「功能联调」同时是上面「下一里程碑」的值和下面两条任务的归属，
-   三处对得上；改的时候一起改 */
-const milestones: Milestone[] = [
-  {
-    id: 1,
-    name: '功能联调',
-    acceptance: '全部任务完成并验收',
-    target: '2026-10-03',
-    progress: '4 / 4',
-    status: 'done',
-  },
-  {
-    id: 2,
-    name: '接口冻结',
-    acceptance: '接口文档评审通过',
-    target: '2026-10-05',
-    progress: '2 / 5',
-    status: 'in_progress',
-  },
-  {
-    id: 3,
-    name: '接口冻结3',
-    acceptance: '接口文档评审通过',
-    target: '2026-10-05',
-    progress: '2 / 5',
-    status: 'in_progress',
-  },
-  {
-    id: 4,
-    name: '接口冻结4',
-    acceptance: '接口文档评审通过',
-    target: '2026-10-05',
-    progress: '2 / 5',
-    status: 'in_progress',
-  },
-]
+/* ---------- 里程碑：GET /api/projects/:id/milestones ---------- */
 
-interface Task {
-  id: number
-  /* 编号直接拼在名字里，是假数据的写法。
-     真实接口上任务 id 是独立字段，展示时再拼 */
-  name: string
-  /* 所属里程碑名。接了后端之后这里是 milestone_id，
-     和 milestones 表关联（删里程碑时置 NULL，见 CLAUDE.md 第五节） */
-  milestone: string
-  owner: string
-  /* 截止日期，同上：真数据存 UTC，展示按时区换算 */
-  due: string
-  status: Status
-  /* 验收文案。三种值的背后其实是两件事：
-     任务是否已完成、完成是否被用户确认（铁律 3：完成只能用户确认，
-     系统不能自动标记）。任务没完成时无从验收，显示破折号 */
-  acceptance: string
+const milestones = ref<Milestone[]>([])
+/* 初值同样给 true，理由同上面任务的 loading：挂载后马上发请求，
+   中间那一帧不该先闪一下「还没有里程碑」 */
+const msLoading = ref(true)
+
+/* 和任务的 loading / error 各存一份，不是重复：两张卡各自加载、
+   各自失败，共用一句话的话，里程碑挂了会把任务那张卡也顶掉 */
+const msError = ref('')
+
+/* 删除失败 / 有一条删除在路上。和任务那两个同名的变量分开存是同一笔账：
+   这两处说的是不同卡上的事，合并就会串到另一张卡上去 */
+const msDeleteError = ref('')
+const msDeleting = ref(false)
+
+/* 写法和 loadTasks 一致：出错时把后端那句话原样透出去
+   （「项目不存在」「请求失败：HTTP 500」），不自己编一句笼统的。
+   新建 / 编辑 / 删除成功后也调它刷新 */
+async function loadMilestones(): Promise<void> {
+  try {
+    milestones.value = await getMilestones(PROJECT_ID)
+    /* 同上：这次拉成功了，上一次留下的那两句话就该消失 */
+    msError.value = ''
+    msDeleteError.value = ''
+  } catch (err) {
+    /* 这里没有输入框可钉（不是 ApiError 的 field 那种场景）：
+       整块数据都没拿到，只能整体显示 */
+    msError.value = err instanceof Error ? err.message : '加载里程碑失败'
+  } finally {
+    msLoading.value = false
+  }
 }
 
-const tasks: Task[] = [
-  {
-    id: 24,
-    name: '#24 用户登录功能优化',
-    milestone: '功能联调',
-    owner: '林远',
-    due: '2026-10-03',
-    status: 'done',
-    acceptance: '已确认',
-  },
-  {
-    id: 25,
-    name: '#25 数据看板图表接入',
-    milestone: '功能联调',
-    owner: '林远',
-    due: '2026-09-30',
-    status: 'in_progress',
-    acceptance: '待确认',
-  },
-  {
-    id: 26,
-    name: '#26 接口文档评审',
-    milestone: '接口冻结',
-    owner: '林远',
-    due: '2026-10-05',
-    status: 'not_started',
-    /* 破折号表示「还没有可验收的东西」，和 OverviewView 里
-       缺数据源的列用同一个占位符 */
-    acceptance: '—',
-  },
-]
+/* 两个请求各发各的，不串成一条 await 链：两者互不依赖，
+   串起来只会让第二张卡多等第一张卡一次往返。
+   各自在 finally 里收掉自己的 loading，所以谁先回来谁先出数据 */
+onMounted(() => {
+  void loadTasks()
+  void loadMilestones()
+})
+
+/* ---------- 任务弹窗（新建 / 编辑共用） ---------- */
+/* 入口有两个：PlanView 页头的「新建任务」按钮（经下面的 defineExpose 调进来），
+   和任务表格每行的「编辑」。两种用法共用这一个弹窗、一份表单、一次提交，
+   靠 editingTaskId 区分——null 是新建，有值就是改那一条。
+   弹窗留在这一侧，是因为它提交完要刷新的是旁边这张表：
+   表单状态、提交、刷新都在同一个组件里，页头只拿一个 openForm */
+
+const showForm = ref(false)
+
+/* 正在编辑的任务 id，null 表示新建。
+   它只在弹窗开着的那段时间有意义，所以由两个入口各自赋值，
+   不在关闭时清——和下面的 form 一个道理：重置写在「打开」那一侧，
+   无论上次怎么关的（取消、保存成功），下次打开都是干净的 */
+const editingTaskId = ref<number | null>(null)
+
+/* 弹窗标题和提交时走哪条分支都读它，不各自去比 editingTaskId !== null */
+const isEditing = computed(() => editingTaskId.value !== null)
+
+interface TaskForm {
+  title: string
+  status: string
+  weight: string | number
+  dueDate: string
+  doneCriteria: string
+}
+
+/* 表单初值。单独提出来是因为要在两个地方用：ref 的初始值和
+   每次打开弹窗时的重置。写两份的话，改默认值一定会漏掉一处 */
+const INITIAL_FORM: TaskForm = {
+  title: '',
+  status: 'not_started',
+  weight: '1',
+  dueDate: '',
+  doneCriteria: '',
+}
+
+/* 展开一份再交给 ref（下面 openModal 里也要展开）：不展开的话，
+   form 会和这个常量共用同一个对象，看着像换了一份，其实还是同一个引用。
+
+   weight 为什么是 string | number：<input type="number"> 上的 v-model
+   会自动往数字转（Vue 里是 castToNumber = 带 number 修饰符 || el.type === 'number'），
+   所以填了数字交回来的是 number；清空时那个转换对空串原样放行（parseFloat
+   返回 NaN），交回来的是 ''。两种都得写进类型里——只写 string 的话，
+   下面两个函数里那次 String() 看着就像多余的，谁删掉谁踩坑 */
+const form = ref<TaskForm>({ ...INITIAL_FORM })
+
+/* 字段级提示，空串表示通过。
+   只给可能出错的两个字段留位置：状态是选出来的、日期有原生控件管格式、
+   验收标准选填，都不会因为用户输入而空着 */
+interface FormErrors {
+  title: string
+  weight: string
+}
+
+const errors = ref<FormErrors>({ title: '', weight: '' })
+
+/* 提交中 / 提交失败。和上面的 errors 分开存，因为来源不同：
+   errors 是前端自己判的，submitError 是后端告诉我们的。
+   混在一起的话，重算校验时会把后端那句话一起清掉 */
+const submitting = ref(false)
+const submitError = ref('')
+
+/* 弹窗打开后焦点落在标题上。它是唯一必填的字段，
+   让人再点一下输入框没有道理 */
+const titleInput = ref<HTMLInputElement | null>(null)
+
+/* 权重那一格交回来的可能是字符串也可能是数字（见 form 的注释），
+   先统一成字符串再判。数字直接用它，空串或填不成数字时给 undefined——
+   把 weight 这个字段整个省掉，后端会补默认值 1。
+
+   绝不能拿 0 兜底：0 在后端是合法权重，会被原样存下来，
+   那条任务从此不贡献完成率（铁律 4 按权重算），而界面上看不出异常 */
+function parseWeight(input: string | number): number | undefined {
+  const raw = String(input).trim()
+  if (raw === '') {
+    return undefined
+  }
+  const value = Number(raw)
+  return Number.isFinite(value) ? value : undefined
+}
+
+/* 权重那一格的具体判断。和 parseWeight 分开写不是重复：
+   这个回答「能不能提交」，那个回答「提交什么值」。
+   合成一个的话，负数会走 parseWeight 的 undefined 那条路，
+   变成静默按默认权重 1 存进去，用户以为自己填了 -5 */
+function weightError(input: string | number): string {
+  const raw = String(input).trim()
+  if (raw === '') {
+    return ''
+  }
+  const value = Number(raw)
+  return Number.isFinite(value) && value >= 0 ? '' : '权重必须是不小于 0 的数字'
+}
+
+function validate(): FormErrors {
+  return {
+    /* 带 trim：只有空格的标题不算填了。不 trim 的话 '   ' 能过校验，
+       存进去就是个没有名字的任务（后端也会把 title trim 一次） */
+    title: form.value.title.trim() ? '' : '任务标题必填',
+    /* 负数拦在前端，是因为后端只校验 weight 是不是数字，-5 能存进去，
+       而完成率按权重算（铁律 4），负权重会让分子莫名其妙地变小。
+       这里只是把最常见的那条路堵上，正经的防线该在后端 */
+    weight: weightError(form.value.weight),
+  }
+}
+
+/* 把这份初值装进表单、把弹窗打开。
+   新建和编辑的差别只有「装哪一份值」，其余（清错误、显示、聚焦）一模一样，
+   所以收成这一个函数——复制两份的话，下次再加一个字段级提示就会漏掉一处 */
+function openModal(values: TaskForm): void {
+  /* 打开时重置，不是关闭时重置：无论上次怎么关的（取消、保存成功），
+     下次打开都是干净的初值。写在关闭那一侧的话，「保存成功」那条路
+     很容易漏掉一次重置 */
+  form.value = values
+  errors.value = { title: '', weight: '' }
+  submitError.value = ''
+  showForm.value = true
+  /* 这一刻输入框还没进 DOM（v-if 要等这次更新渲染完），
+     所以用 nextTick 等一等再聚焦 */
+  void nextTick(() => titleInput.value?.focus())
+}
+
+/* 新建。入口是 PlanView 页头那个按钮 */
+function openForm(): void {
+  editingTaskId.value = null
+  openModal({ ...INITIAL_FORM })
+}
+
+/* 编辑。把任务行交回来的那条任务摊成表单初值。
+   两种名字在这里一次转完（Task 是响应体的 snake_case，TaskForm 是表单的），
+   别处不用再记两套：weight 是 number，v-model 认得；
+   两个 string | null 的列在表单里用空串表示「没填」 */
+function openEditForm(task: Task): void {
+  editingTaskId.value = task.id
+  openModal({
+    title: task.title,
+    status: task.status,
+    weight: task.weight,
+    dueDate: task.due_date ?? '',
+    doneCriteria: task.done_criteria ?? '',
+  })
+}
+
+function closeForm(): void {
+  showForm.value = false
+}
+
+async function handleSubmit(): Promise<void> {
+  /* 每次点击整体重算一次校验：用户把标题补上时，上一次那几条提示
+     会一起更新；上一次的提交错误也一并清掉——它对应的那次提交
+     已经被这次取代了 */
+  errors.value = validate()
+  submitError.value = ''
+
+  if (errors.value.title || errors.value.weight) {
+    return
+  }
+
+  /* 留空表示「用默认权重」（铁律 4：无权重默认 1）。
+     新建时整个省略 weight、由后端补 1；编辑时不能省——PUT 只改传进来的
+     字段，省掉 weight 就是保持原值，用户清空这一格再保存会什么都没发生。
+     所以编辑时留空显式传 1，两条路最终存下来的都是 1 */
+  const weight = parseWeight(form.value.weight)
+
+  const payload: CreateTaskInput = {
+    title: form.value.title.trim(),
+    status: form.value.status,
+    weight: isEditing.value && weight === undefined ? 1 : weight,
+    /* 空日期、空验收标准传空串，不传 undefined。
+       新建时两种写法结果一样（后端把空串和缺字段都存成 NULL），
+       编辑时不一样：PUT 只改传进来的字段，省掉的字段保持原值——
+       传 undefined 的话，用户把日期清空再保存会什么都没发生。
+       空串走的是后端的 toNullableText，存成 NULL，清空才是真的清空 */
+    dueDate: form.value.dueDate,
+    doneCriteria: form.value.doneCriteria.trim(),
+  }
+
+  /* 先取出来存着：下面出错时要靠它决定兜底文案，
+     而它之后会被下一次打开弹窗改写。null 是新建，有值是改那一条 */
+  const editingId = editingTaskId.value
+  const failureText = editingId === null ? '创建任务失败' : '更新任务失败'
+
+  submitting.value = true
+  try {
+    if (editingId === null) {
+      await createTask(PROJECT_ID, payload)
+    } else {
+      await updateTask(editingId, payload)
+    }
+  } catch (err) {
+    submitting.value = false
+    /* 后端 400 带 field，指名是哪个字段的问题（server/src/routes/tasks.ts
+       和 client/src/api/error.ts）。title 那条钉到输入框下面，
+       和必填校验的提示落在同一个位置；其余（服务没起、500）
+       改哪个框都没用，留在弹窗底部那一行。
+
+       认字段名而不是认中文文案：字段名是接口约定，
+       文案改一个字，认文案的写法就静默失效了 */
+    if (err instanceof ApiError && err.field === 'title') {
+      errors.value.title = err.message
+    } else {
+      /* 兜底那句是给「抛出来的不是 Error」准备的（比如 fetch 抛了个
+         普通对象）：直接取 .message 会渲染出 undefined 给用户看 */
+      submitError.value = err instanceof Error ? err.message : failureText
+    }
+    return
+  }
+
+  /* 成功：先解锁、关窗，再去刷新列表。
+     解锁放在刷新前面——刷新要等一次接口往返，这期间按钮不该还停在
+     「保存中...」的禁用态（用户可能已经把弹窗又打开了想再建一条） */
+  submitting.value = false
+  closeForm()
+  await loadTasks()
+}
+
+/* ---------- 删除任务 ---------- */
+/* 表格里每行一个「删除」。发请求前先问一句：删掉就是删掉了，没有回收站 */
+
+async function handleDelete(task: Task): Promise<void> {
+  /* 挡住重复点击，放在 confirm 之前：不然第二次点击还会弹一个确认框，
+     点了「确定」却没反应 */
+  if (deleting.value) {
+    return
+  }
+
+  /* 用原生 confirm，不自己搭一层弹窗：需求没给这个框定样式，
+     而自己搭要再写一套遮罩加状态（项目里现在只有表单弹窗那一套）。
+     它自带的两个按钮正好是「确定 / 取消」，键盘操作也是白送的。
+     标题放进「」，中文引号不会和模板字符串的 `` ` `` 打架 */
+  if (!window.confirm(`确定删除任务「${task.title}」吗？`)) {
+    return
+  }
+
+  deleting.value = true
+  /* 上一次删除留下的那句话，这次点了确定就该消失 */
+  deleteError.value = ''
+  try {
+    await deleteTask(task.id)
+  } catch (err) {
+    /* 和加载失败那句分开显示：这里只是某一行没删掉，表格还在，
+       不能把整张表换成一句话。后端那句原样透出去（如 404「任务不存在」） */
+    deleteError.value = err instanceof Error ? err.message : '删除任务失败'
+    return
+  } finally {
+    deleting.value = false
+  }
+
+  /* 成功才刷新：失败时列表本来就没变，不必再拉一次 */
+  await loadTasks()
+}
+
+/* ---------- 里程碑弹窗（新建 / 编辑共用） ---------- */
+/* 和上面任务那套同构：一个弹窗、一份表单、一次提交，
+   靠 editingMilestoneId 区分新建还是编辑。
+   里程碑的新建入口在卡片自己的标题栏里，不像任务是页面顶栏，
+   所以不需要 defineExpose 往外透 */
+
+const showMilestoneForm = ref(false)
+
+/* 正在编辑的里程碑 id，null 表示新建。理由同 editingTaskId：
+   只在弹窗开着的那段时间有意义，重置写在「打开」那一侧 */
+const editingMilestoneId = ref<number | null>(null)
+
+const isEditingMilestone = computed(() => editingMilestoneId.value !== null)
+
+interface MilestoneForm {
+  title: string
+  status: string
+  /* 日期和验收标准在表单里用空串表示「没填」，提交时原样传，
+     后端把空串存成 NULL（同任务表单的 dueDate / doneCriteria）。
+     从接口读回来的是 null，进表单时用 ?? '' 转一次 */
+  dueDate: string
+  doneCriteria: string
+}
+
+const INITIAL_MILESTONE_FORM: MilestoneForm = {
+  title: '',
+  status: 'not_started',
+  dueDate: '',
+  doneCriteria: '',
+}
+
+/* 展开一份再交给 ref，理由同任务表单：不展开就会和这个常量共用同一个对象 */
+const milestoneForm = ref<MilestoneForm>({ ...INITIAL_MILESTONE_FORM })
+
+/* 字段级提示，只有名称可能空。状态是选出来的（选项就是后端白名单那三档）、
+   日期有原生控件管格式、验收标准选填，都不会因为用户输入而空着 */
+const milestoneErrors = ref({ title: '' })
+
+/* 提交中 / 提交失败，分开存，理由同任务弹窗 */
+const msSubmitting = ref(false)
+const msSubmitError = ref('')
+
+const milestoneTitleInput = ref<HTMLInputElement | null>(null)
+
+function openMilestoneModal(values: MilestoneForm): void {
+  /* 打开时重置，不是关闭时重置，理由同 openModal */
+  milestoneForm.value = values
+  milestoneErrors.value = { title: '' }
+  msSubmitError.value = ''
+  showMilestoneForm.value = true
+  void nextTick(() => milestoneTitleInput.value?.focus())
+}
+
+/* 新建。入口是页头 PlanView 那个「新建里程碑」按钮，
+   经下面的 defineExpose 调进来——和任务那边 openForm 走的是同一条线 */
+function openMilestoneForm(): void {
+  editingMilestoneId.value = null
+  openMilestoneModal({ ...INITIAL_MILESTONE_FORM })
+}
+
+/* 编辑。两个 string | null 的列在表单里用空串表示「没填」 */
+function openEditMilestoneForm(milestone: Milestone): void {
+  editingMilestoneId.value = milestone.id
+  openMilestoneModal({
+    title: milestone.title,
+    status: milestone.status,
+    dueDate: milestone.due_date ?? '',
+    doneCriteria: milestone.done_criteria ?? '',
+  })
+}
+
+function closeMilestoneForm(): void {
+  showMilestoneForm.value = false
+}
+
+async function handleMilestoneSubmit(): Promise<void> {
+  /* 名称必填；带 trim，只有空格不算填了（后端也会再 trim 一次） */
+  milestoneErrors.value = {
+    title: milestoneForm.value.title.trim() ? '' : '里程碑名称必填',
+  }
+  msSubmitError.value = ''
+
+  if (milestoneErrors.value.title) {
+    return
+  }
+
+  /* 四个字段全部显式传，不留 undefined：PUT 只改传进来的字段，
+     省掉的字段保持原值——用户把目标日期清空再保存就会什么都没发生。
+     空串走的是后端的 toNullableText，存成 NULL，清空才是真的清空。
+     新建时两种写法结果一样，所以这个 payload 两边通用 */
+  const payload: CreateMilestoneInput = {
+    title: milestoneForm.value.title.trim(),
+    status: milestoneForm.value.status,
+    dueDate: milestoneForm.value.dueDate,
+    doneCriteria: milestoneForm.value.doneCriteria.trim(),
+  }
+
+  const editingId = editingMilestoneId.value
+  const failureText = editingId === null ? '创建里程碑失败' : '更新里程碑失败'
+
+  msSubmitting.value = true
+  try {
+    if (editingId === null) {
+      await createMilestone(PROJECT_ID, payload)
+    } else {
+      await updateMilestone(editingId, payload)
+    }
+  } catch (err) {
+    msSubmitting.value = false
+    /* 后端 400 带 field，指名是哪个字段的问题。title 那条钉到输入框下面，
+       其余（服务没起、500）留在弹窗底部那一行。
+       状态那条理论上到不了这里——下拉的选项就是白名单那三档 */
+    if (err instanceof ApiError && err.field === 'title') {
+      milestoneErrors.value.title = err.message
+    } else {
+      msSubmitError.value = err instanceof Error ? err.message : failureText
+    }
+    return
+  }
+
+  /* 成功：先解锁、关窗，再刷新列表。顺序理由同任务弹窗 */
+  msSubmitting.value = false
+  closeMilestoneForm()
+  await loadMilestones()
+}
+
+/* ---------- 删除里程碑 ---------- */
+/* 和删除任务同一套：先挡重复点击，再问一句，最后按 changes 判断成败。
+   删除会把它下面任务的 milestone_id 置 NULL（后端外键 ON DELETE SET NULL），
+   任务本身留下——所以这里只刷新里程碑列表，不用动任务那张表 */
+
+async function handleDeleteMilestone(milestone: Milestone): Promise<void> {
+  if (msDeleting.value) {
+    return
+  }
+
+  if (!window.confirm(`确定删除里程碑「${milestone.title}」吗？`)) {
+    return
+  }
+
+  msDeleting.value = true
+  msDeleteError.value = ''
+  try {
+    await deleteMilestone(milestone.id)
+  } catch (err) {
+    /* 和加载失败那句分开显示：这里只是某一行没删掉，表格还在 */
+    msDeleteError.value = err instanceof Error ? err.message : '删除里程碑失败'
+    return
+  } finally {
+    msDeleting.value = false
+  }
+
+  /* 成功才刷新：失败时列表本来就没变 */
+  await loadMilestones()
+}
+
+/* 只暴露这两个方法：表单状态、提交、刷新列表都是这一侧的事，
+   外面需要的只是两个「打开」的入口（页头的「新建任务」「新建里程碑」） */
+defineExpose({ openForm, openMilestoneForm })
 </script>
 
 <style scoped lang="scss">
@@ -393,8 +1135,8 @@ const tasks: Task[] = [
   color: $color-text-primary;
 }
 
-/* 标题栏右侧的「编辑」/「权重设置」：只有文字和指针，没有按钮外观。
-   不复用 .btn——那是页面级按钮，带高度、边框和圆角 */
+/* 标题栏右侧的动作（现在只有任务卡片的「权重设置」）：只有文字和指针，
+   没有按钮外观。不复用 .btn——那是页面级按钮，带高度、边框和圆角 */
 .card-action {
   padding: 0;
   font-size: 13px;
@@ -407,10 +1149,12 @@ const tasks: Task[] = [
   cursor: pointer;
 }
 
-/* ---------- 卡片内容区：固定表头 + 可滚数据 ---------- */
-/* 表头和数据行拆成两个兄弟节点，而不是「表头当第一个子元素跟大家一起滚」。
-   这样表头天生就在滚动容器外面，不需要 position: sticky 去和层叠上下文
-   打配合，也不会出现「滚动时表头底下的行透出来」那种半透明问题 */
+/* ---------- 卡片内容区：sticky 表头 + 可滚数据 ---------- */
+/* 表头和数据行在同一个滚动容器里（见 template）：表头 sticky 钉住，
+   行从它下面滑过去。
+   不把表头放在滚动容器外面，是因为那样两者宽度不同——有滚动条时
+   容器的内容宽度要减掉滚动条那十几像素，外面的表头却是整卡宽度，
+   灰色底和列头会比数据行多出那一条，看着就是没对齐 */
 .card-body {
   display: flex;
   flex-direction: column;
@@ -423,6 +1167,24 @@ const tasks: Task[] = [
   min-height: 0;
   /* 兜住下面 .table-scroll 可能溢出的边缘（圆角由最外层 .card 负责） */
   overflow: hidden;
+
+  /* 表头高度，两张表一样高，所以挂在这一层而不像 --cols 那样挂在各自的
+     表根上。有两处读它：.table-header 定自己的高、
+     .table-msg 算自己该占多高（滚动区高度减掉表头）——
+     写死成两个 27px 的话，改一个忘一个，提示语就会多出或少掉一行 */
+  --th-height: 27px;
+}
+
+/* 表格上方那条错误（现在只有「删除失败」用它）。
+   flex: 0 0 auto：它不参与伸缩，高度就是自己那一行——
+   空间紧张时该被压的是下面的数据区，不是这句话 */
+.card-error {
+  flex: 0 0 auto;
+  /* p 默认有上下 margin，会把这一条撑得比一行高 */
+  margin: 0;
+  padding: 6px 16px;
+  font-size: 12px;
+  color: $color-danger;
 }
 
 /* 列宽用 CSS 自定义属性挂在表根（.card-body）上，表头和数据行都读同一个
@@ -430,11 +1192,19 @@ const tasks: Task[] = [
    「表头和数据行共用一套列宽」这件事因此只有这一个来源。
    换成 SCSS 变量也行，用自定义属性是为了将来列宽能由 JS 按配置改 */
 .milestone-table {
-  --cols: 1.2fr 2fr 1fr 1fr 0.9fr;
+  /* 最后一列和 .task-table 一样是 auto 不是 fr：那两枚文字按钮
+     有自己的最小宽度，交给 fr 去分的话窄桌面下会被分得更窄，
+     而上面 > * 里的 overflow: hidden 会裁掉半个字 */
+  --cols: 1.2fr 2fr 1fr 1fr 0.9fr 1fr;
 }
 
 .task-table {
-  --cols: 2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr;
+  /* 最后一列是 auto 不是 fr：那两枚文字按钮有自己的最小宽度（约 76px，
+     含右内边距），交给 fr 去分的话，窄桌面下会被分得比这更窄，
+     而上面 > * 里的 overflow: hidden 会直接裁掉它们——按钮是文字，
+     裁了不会显示省略号，只会少半个字。auto 让这一列按内容走
+     （按钮写了 flex: 0 0 auto，不收缩），被压的是别的列，它们有省略号兜底 */
+  --cols: 2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr 1fr;
 }
 
 /* 表头和数据行的排布规则完全一致，只有列宽来源不同，所以共用这一组 */
@@ -455,7 +1225,7 @@ const tasks: Task[] = [
 
   /* 表格左右各内缩 16px，和标题栏里的标题左边缘对齐。
      内边距挂在首尾单元格上、不挂 .table-scroll：挂外层会把表头灰底和
-     行分割线一起内缩，而这两条要横贯整个卡片 */
+     行分割线一起内缩，而这两条要横贯滚动区的整个宽度 */
   > :first-child {
     padding-left: 16px;
   }
@@ -465,13 +1235,14 @@ const tasks: Task[] = [
   }
 }
 
-/* 表头行：浅灰底、底部贯穿整卡的分割线。
-   flex-shrink: 0 就是这里「不滚动」的全部机制——它在滚动容器之外，
-   数据行在下面那个 .table-scroll 里滑过它，所以灰底必须是不透明的，
-   否则行会从字缝里透出来 */
+/* 表头行：浅灰底、底部一条分割线，sticky 钉在滚动区顶部。
+   灰底必须是不透明的：行从它下面滑过，半透明的话会从字缝里透出来。
+   z-index 只跟数据行比高低，1 就够——行都在默认层 */
 .table-header {
-  flex: 0 0 auto;
-  height: 27px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--th-height);
   font-size: 12px;
   font-weight: 600;
   color: $color-text-secondary;
@@ -479,17 +1250,44 @@ const tasks: Task[] = [
   border-bottom: 1px solid $color-border;
 }
 
-/* 数据区：吃掉 .card-body 里表头之外的高度，行放不下时自己滚。
+/* 滚动区：吃掉 .card-body 里错误提示之外的高度，装表头和数据行两部分，
+   行放不下时自己滚。
    卡片高度是算出来的定值（.card 不随内容撑高），所以这里分到的是
    确定高度，overflow-y: auto 才有东西可滚。
 
-   用普通块容器而不是 flex 列，是为了让行高 64px 是硬的：
+   用普通块容器而不是 flex 列，是为了让行高是硬的：
    flex 项默认 flex-shrink: 1，空间不够时会被压矮到文字高度，
-   那两行就变形了——要的是「行不变形，改由这一层出现滚动条」 */
+   那两行就变形了——要的是「行不变形，改由这一层出现滚动条」。
+   表头是唯一不受这条约束的子元素，它由自己的 sticky 定位 */
 .table-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* 数据区的三种非数据状态：加载中 / 出错 / 空。
+   撑满「表头以下」那块地方并居中，让「这里本该有内容但没有」这件事
+   落在本该有内容的位置，而不是紧贴着表头下方。
+   100% 有参照：.table-scroll 的高度由上面那条 flex: 1 定下来。
+   减掉 --th-height 是因为表头现在也在滚动区里，不减的话这一块会连
+   表头那 27px 一起占满，把滚动区顶出一条多余的滚动条 */
+.table-msg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(100% - var(--th-height));
+  /* p 默认有上下 margin，会把这一块顶出容器外，多出一截可滚的空白 */
+  margin: 0;
+  padding: 16px;
+  font-size: 13px;
+  color: $color-text-secondary;
+}
+
+/* 出错单独上色：另外两种是「正常，但确实没有数据」，
+   这个是「没拿到数据」。不加颜色的话，服务没起和多建了几个空项目
+   在界面上长得一模一样 */
+.table-msg--error {
+  color: $color-danger;
 }
 
 /* 数据行：中间几列（验收标准、目标日期、任务完成 / 里程碑、负责人、
@@ -543,6 +1341,47 @@ const tasks: Task[] = [
   color: $color-text-secondary;
 }
 
+/* 受阻：唯一一个「出问题了」的状态，唯一用警示色的一个 */
+.status--blocked {
+  color: $color-danger;
+}
+
+/* 已取消和未开始同为灰：都不是「好 / 坏」，只是这件事不做了 / 还没轮到。
+   两条分开写、不合成一个选择器——将来要给取消加个删除线之类的区分，
+   改一条不会牵动另一条 */
+.status--cancelled {
+  color: $color-text-secondary;
+}
+
+/* ---------- 表格行里的操作按钮（里程碑和任务共用） ---------- */
+/* 和标题栏那个 .card-action 是一套外观（无边框、无底色、只有文字颜色），
+   但没有合成一个类：那个是每张卡一个动作、字重 600，这个是每行一组；
+   合起来就得给两边起一个都不贴切的名字，还得回头改两处已有的按钮 */
+.row-actions {
+  display: flex;
+  /* 需求给的两个按钮之间的间距 */
+  gap: 8px;
+}
+
+.row-action {
+  /* 不许被压：flex 项默认可收缩，挤到一定程度会变成两个半截的词。
+     不收缩之后这一列就有了最小宽度，见上面 .task-table 的 --cols */
+  flex: 0 0 auto;
+  padding: 0;
+  font-size: 13px;
+  /* button 默认用系统 UI 字体，中文会跟页面其他文字不一致 */
+  font-family: inherit;
+  color: $color-primary;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+
+  /* 删除用警示色：这一列里唯一一个不可逆的操作 */
+  &--danger {
+    color: $color-danger;
+  }
+}
+
 /* ---------- 四、底部说明 ---------- */
 /* 整页的免责说明，和 OverviewView 的 .note 同一套外观：左侧 2px 竖线。
    竖线用 border-left 而不是伪元素，靠上下 padding 让它比文字上下各超出
@@ -562,6 +1401,197 @@ const tasks: Task[] = [
   line-height: 1.6;
   color: $color-text-secondary;
   border-left: 2px solid $color-note-line;
+}
+
+/* ---------- 五、弹窗里的表单控件 ---------- */
+/* 字段从上往下排：标签 → 控件 → 提示。间距 4px 和 6px 的取值沿用
+   AddProjectView 的 .field / .panel-body，两处表单看着是一套东西。
+   scoped 样式不能跨文件复用，这是第二份，PlanView 里已经记过同一笔账 */
+.field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 4px;
+}
+
+.field-label {
+  font-size: 13px;
+  color: $color-text-primary;
+}
+
+/* 必填星号 */
+.field-required {
+  margin-left: 2px;
+  color: $color-danger;
+}
+
+/* 输入框、下拉、多行文本共用一套外观，只靠 type 区分行为。
+   font-family: inherit 不能省：这几个元素默认用系统 UI 字体，
+   中文会和页面其他文字对不上。width: 100% 是给 textarea 兜底的——
+   它默认按 cols 属性定宽，不跟着容器走 */
+.field-control {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-family: inherit;
+  color: $color-text-primary;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+  outline: none;
+
+  /* 聚焦时换主色边框，这是全站唯一一处焦点样式（M1 之前没有可聚焦的表单） */
+  &:focus {
+    border-color: $color-primary;
+  }
+
+  /* 多行文本：高度自己定，上下留出内边距 */
+  &--tall {
+    height: 72px;
+    padding: 8px 10px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+}
+
+/* 字段提示。固定 16px 高，没内容时是空的但位置一直留着——
+   提示出现和消失都不会推动下面的字段（和 AddProjectView 同一个做法） */
+.field-error {
+  height: 16px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: $color-danger;
+}
+
+/* ---------- 五、弹窗 ---------- */
+/* 遮罩铺满视口。position: fixed 的包含块是视口，所以它不受
+   .tab-content、.card 这些定高 / overflow: hidden 的祖先影响
+   （祖先里也没有 transform 之类会改包含块的属性）。
+   z-index 是项目里第一个——别处都还没有层叠需求，给个明显高的值就够，
+   真正的保证来自「只有这一个定位元素」 */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 上下留白是给矮窗口的：对话框的 max-height 取这一层的 100%，
+     永远比可视高度矮一截，居中时才不会把上沿顶出屏幕外 */
+  padding: 32px 16px;
+  /* 没有遮罩色变量，拿文字主色当半透明黑用：#1f2329 调淡之后
+     和白底上的纯黑分不出来，不值得为它单开一个变量 */
+  background: rgba($color-text-primary, 0.45);
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  /* 需求给的 480px。max-width 是窄屏的兜底：
+     375px 的屏减掉左右各 16px 只剩 343px，靠它压下去而不是横向滚 */
+  width: 480px;
+  max-width: 100%;
+  max-height: 100%;
+  /* 表单在矮屏幕上由 .modal-body 自己滚，圆角不被内容顶破 */
+  overflow: hidden;
+  background: $color-bg-page;
+  border-radius: 6px;
+}
+
+/* 48px，和下面任务卡片的 .card-header 同高 */
+.modal-header {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 48px;
+  padding: 0 16px;
+  border-bottom: 1px solid $color-border;
+}
+
+.modal-title {
+  /* h2 默认有 margin */
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: $color-text-primary;
+}
+
+/* 五个字段的高度加起来可能超过可视高度，所以滚动放在这一层：
+   头部和底部原地不动，只有表单区滚 */
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 6px;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+/* 按钮在右。错误在左，靠 flex: 1 占住左边剩下的位置——
+   它出现时按钮原地不动，不会跟着往左跳 */
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid $color-border;
+}
+
+.modal-error {
+  flex: 1;
+  /* 不加的话长文案会把按钮挤出容器外，加了两行就折行 */
+  min-width: 0;
+  /* p 默认有上下 margin */
+  margin: 0;
+  font-size: 12px;
+  color: $color-danger;
+}
+
+/* ---------- 五、弹窗里的按钮 ---------- */
+/* 和 OverviewView / AddProjectView / PlanView 里的 .btn 是同一套外观，
+   这是第四份。scoped 样式不能跨文件复用，抽公共组件要动四个页面，
+   现在先各写一份，改样式时四处一起改（PlanView 里记的是同一笔账） */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 不许被 flex 压缩：文字长的按钮才不会被挤变形 */
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  /* button 默认用系统 UI 字体，中文会跟页面其他文字不一致 */
+  font-family: inherit;
+  border-radius: 6px;
+  cursor: pointer;
+
+  /* 白底、灰边、深色字 */
+  &--ghost {
+    color: $color-text-primary;
+    background: $color-bg-page;
+    border: 1px solid $color-border;
+  }
+
+  /* 蓝底白字 */
+  &--primary {
+    color: $color-bg-page;
+    background: $color-primary;
+    border: 1px solid $color-primary;
+  }
+
+  /* 保存中禁用。只降透明度和指示不可点，不改颜色和文案宽度——
+     文字从「保存」变「保存中...」本来就会让按钮变宽一点，
+     再换个底色会显得是另一个按钮 */
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
 }
 
 /* ---------- 窄屏 ---------- */
@@ -610,7 +1640,19 @@ const tasks: Task[] = [
     min-height: 44px;
   }
 
+  /* 弹窗里的输入框、下拉和两个按钮同理：默认的 36 / 32px 是鼠标尺寸。
+     min-height 优先于 height，所以这里不用改上面那两条具体高度，
+     多行文本的 72px 也不受影响 */
+  .field-control,
+  .btn {
+    min-height: 44px;
+  }
+
   /* 两张表的「几列网格转卡片布局」是另一件事，M1 没做：
-     ≤768px 这两张表会挤 */
+     ≤768px 这两张表会挤。
+
+     行里的「编辑 / 删除」也够不到 44px 的触控目标，但这一档救不了它们：
+     行高就 35px，按钮再高就会溢出被裁。分开解决——表格转卡片时
+     按钮自然跟着变大，这里硬加 min-height 只是个假的合规 */
 }
 </style>

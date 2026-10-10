@@ -1,8 +1,11 @@
 <template>
-  <!-- 项目计划页。M1 只搭布局和 Tab 切换，不接任何接口。
-       本组件只管标题区、Tab 栏和「当前该渲染哪个 Tab」，
+  <!-- 项目计划页。本组件只管标题区、Tab 栏和「当前该渲染哪个 Tab」，
        三个 Tab 的内容各自封装在 components/plan/ 下的一个组件里，
-       页面上的按钮都没有事件 -->
+       接口调用也在各自的组件里。
+
+       页头两个按钮做的是同一件事：把任务 Tab 切到前台，
+       再经 ref 调它 defineExpose 出来的开弹窗方法
+       （见 handleCreateTask / handleCreateMilestone） -->
 
   <div class="plan">
     <!-- ---------- 标题区 ---------- -->
@@ -13,9 +16,12 @@
         <h1 class="page-title">项目计划</h1>
 
         <div class="page-header-actions">
-          <!-- M1 未接后端，暂不绑定点击事件 -->
-          <button type="button" class="btn btn--ghost">新建里程碑</button>
-          <button type="button" class="btn btn--primary">新建任务</button>
+          <!-- 两个弹窗都在 TasksMilestonesTab 里（表单要刷新的是那个 Tab 的表），
+               这里只负责把对应的那个喊出来 -->
+          <button type="button" class="btn btn--ghost" @click="handleCreateMilestone">
+            新建里程碑
+          </button>
+          <button type="button" class="btn btn--primary" @click="handleCreateTask">新建任务</button>
         </div>
       </div>
 
@@ -52,7 +58,7 @@
     <div class="tab-panel">
       <!-- 每个 Tab 是一个组件，自己不额外套一层：
            flex 的伸缩和滚动由各组件内部的根元素（.tab-content / .placeholder）负责 -->
-      <TasksMilestonesTab v-if="activeTab === 'tasks'" />
+      <TasksMilestonesTab v-if="activeTab === 'tasks'" ref="tasksTab" />
       <TimelineTab v-else-if="activeTab === 'timeline'" />
       <!-- 最后一条用 v-else 而不是 v-else-if="activeTab === 'changes'"：
            activeTab 的类型是 TabName 这个三值联合，前两个排掉之后
@@ -63,7 +69,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 
 import ChangeLogTab from '@/components/plan/ChangeLogTab.vue'
 import TasksMilestonesTab from '@/components/plan/TasksMilestonesTab.vue'
@@ -88,6 +94,35 @@ const tabs: PlanTab[] = [
 /* 默认停在第一个 Tab。这里只有界面状态，不进 Pinia——
    刷新即重置是合理的，也不需要跨页面共享 */
 const activeTab = ref<TabName>('tasks')
+
+/* 拿 TasksMilestonesTab 的实例，只为了调它 defineExpose 出来的两个开弹窗方法。
+   不把 showForm 那些布尔值提到这里存：它们只被弹窗自己用，
+   提上来等于把属于 Tab 的状态搬进页面，父子之间多来回传一次，
+   而除了这两个方法之外没有别的东西需要穿过这条线 */
+const tasksTab = ref<InstanceType<typeof TasksMilestonesTab> | null>(null)
+
+/* 两个按钮共用的前半段：切回任务 Tab，等它挂出来。
+   抽出来是因为两个入口的这段一模一样：复制成两份的话，
+   下次动「切 Tab」这段就得记着改两处，而漏掉一处不会报错，
+   只是人在「时间线」时点那个按钮静默无反应 */
+async function focusTasksTab(): Promise<void> {
+  /* 先切回任务 Tab：这两个按钮在三个 Tab 下都在，
+     而弹窗挂在 TasksMilestonesTab 里面——人在「时间线」时那个组件
+     根本没挂载（v-if），直接调它的方法会静默无反应。
+     await nextTick 是等 v-if 把组件挂出来，不然 tasksTab 还是 null */
+  activeTab.value = 'tasks'
+  await nextTick()
+}
+
+async function handleCreateTask(): Promise<void> {
+  await focusTasksTab()
+  tasksTab.value?.openForm()
+}
+
+async function handleCreateMilestone(): Promise<void> {
+  await focusTasksTab()
+  tasksTab.value?.openMilestoneForm()
+}
 </script>
 
 <style scoped lang="scss">
