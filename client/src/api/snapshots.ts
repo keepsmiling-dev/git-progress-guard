@@ -1,0 +1,66 @@
+/* 快照接口的前端调用层：只负责发请求，不碰数据库。
+   后端实现在 server/src/routes/snapshots.ts（读）和 routes/reviews.ts（写），
+   字段以它们实际返回的为准，两边改一处要一起改。M1 后端没配代理，先写死地址 */
+
+import { API_ORIGIN } from './config'
+import { request } from './error'
+
+/* 两条路径都挂在项目下（/api/projects/:projectId/snapshots 和 /:projectId/review），
+   一个前缀就够，基准地址写到 /api/projects */
+const BASE_URL = `${API_ORIGIN}/api/projects`
+
+/* 与快照接口返回的 JSON 一一对应，响应体是 snake_case（CLAUDE.md 第八节）。
+   不在这里转成 camelCase：数据库、后端 SQL、JSON 已经是这一套名字，
+   前端再转一层就多一处「对不上」的地方。
+
+   recent_commits / changed_files 这两列在**库里**是 JSON 字符串，
+   但后端出库前已经解成数组了——server/src/routes/snapshots.ts 的
+   toSnapshotResponse 会 JSON.parse，GET 列表和 POST 返回都套了它。
+   所以这里拿到的是数组，不要再 parse 一遍：对数组调 JSON.parse 会
+   先把数组隐式转成字符串再解析，直接抛 SyntaxError。
+   前端也不留 RawSnapshot 那种中间类型——那不是「少一层翻译」，
+   是照着库里的形状又抄了一份，库改列名时它不会跟着报错 */
+export interface Snapshot {
+  id: number
+  project_id: number
+  /* 值域由后端保证（collector.ts 的 GitSnapshotResult），前端不做运行时校验，
+     所以写 string 而不是 'success' | 'failed'——写成联合类型等于替后端做保证，
+     后端加一种状态时前端不会报错，只会静默对不上（同 Task.status）。
+     但调用方要分支时必须按这两个字面量判：runReview 是否成功采集，
+     只能看这个字段，看 Promise 有没有 reject 是判不出来的 */
+  status: string
+  branch: string | null
+  head: string | null
+  recent_commits: string[] | null
+  changed_files: string[] | null
+  untracked_count: number | null
+  error_message: string | null
+  created_at: string
+}
+
+/* 取某个项目的快照列表，按时间倒序（最新的在前）。
+   limit 不传时后端用默认值 20；后端只接受 1 到 100 的整数，
+   其余（0、负数、小数、超 100）回 400，带 field="limit"。
+   这里不抄一份上下限来做前置校验：两处都写，改后端那处时前端不会报错，
+   只会拦下本来合法的值。真传错了也会拿到 400 和 field，钉到输入框上就行。
+
+   项目不存在时后端回 404（不是空数组），request 会抛出 ApiError */
+export function getSnapshots(projectId: number, limit?: number): Promise<Snapshot[]> {
+  /* limit 是 number，直接拼进 query 不需要 encodeURIComponent；
+     不传时连 ? 都不带，让后端用自己的默认值，
+     而不是前端也写一个 20——两处默认值迟早会不一样 */
+  const query = limit === undefined ? '' : `?limit=${limit}`
+  return request<Snapshot[]>(`${BASE_URL}/${projectId}/snapshots${query}`)
+}
+
+/* 手动触发一次审查：后端采一遍仓库、落一条新快照、把这条快照返回。
+   每次都新增一条，不会覆盖旧快照——历史列表要留痕。
+
+   注意这不是「审查有没有成功：成功 resolve / 失败 reject」：
+   采集失败（路径不在、git 没装、超时）后端照样回 201，body 里
+   status='failed'、error_message 是原因、其余字段是 null。
+   只有项目不存在（404，抛 ApiError）和后端自己出错（500）才走 reject。
+   调用方必须判 body.status，光看 Promise 没抛错会把失败当成成功 */
+export function runReview(projectId: number): Promise<Snapshot> {
+  return request<Snapshot>(`${BASE_URL}/${projectId}/review`, { method: 'POST' })
+}

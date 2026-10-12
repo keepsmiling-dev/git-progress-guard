@@ -1,5 +1,1293 @@
 <template>
-  <h1 class="page-title">Git 快照</h1>
+  <!-- Git 审查页。数据来自 client/src/api/snapshots.ts：
+       统计方块 / 工作区文件 / 最近提交取最近一条快照（GET limit=1），
+       审查历史取快照列表（GET limit=10），「立即审查」触发 POST review。
+       近 14 天提交活动没有对应接口，仍然是 script 里的假数据 -->
+
+  <div class="git">
+    <!-- ---------- 标题区 ---------- -->
+    <header class="page-header">
+      <!-- 第一行：左标题、右按钮，两端对齐（同 OverviewView / PlanView） -->
+      <div class="page-header-row">
+        <h1 class="page-title">Git 审查</h1>
+
+        <div class="page-header-actions">
+          <!-- 「审查计划」指向审查计划配置页，M1 还没有那一页，先不绑事件 -->
+          <button type="button" class="btn btn--ghost">审查计划</button>
+          <!-- 手动触发一次采集。在途时禁掉：每次点击都会新增一条快照，
+               连点两下就是两条重复记录 -->
+          <button
+            type="button"
+            class="btn btn--primary"
+            :disabled="reviewing"
+            @click="handleReview"
+          >
+            立即审查
+          </button>
+        </div>
+      </div>
+
+      <!-- 第二行：副标题。三态和总览页的副标题同一套写法：加载中说「正在加载」，
+           失败说「暂时不可用」，两种情况下都不显示可能过期的数。
+           三个分支各自独立成段，不留跨 </template> 的空白（见 OverviewView 的注解） -->
+      <p class="page-subtitle">
+        <template v-if="loading">正在加载审查数据...</template>
+        <template v-else-if="error">审查数据暂时不可用。</template>
+        <template v-else>{{ repoName }} · 本地只读采集 · 上次成功审查 {{ lastSuccessText }}</template>
+      </p>
+    </header>
+
+    <!-- ---------- 加载中 / 加载失败 ---------- -->
+    <!-- 这两块占掉统计方块和两栏区的位置。标题区不跟着消失：按钮不依赖接口，
+         而且加载失败时「立即审查」是这一页唯一的重试入口，
+         跟着一起没了就只能刷新页面 -->
+    <div v-if="loading" class="page-state">加载中...</div>
+    <div v-else-if="error" class="page-state page-state--error">{{ error }}</div>
+
+    <!-- ---------- 统计方块 ---------- -->
+    <!-- 和项目计划页（TasksMilestonesTab）的四个统计方块同一套结构：
+         一张卡片内部四等分，相邻两份之间一条竖线。
+         不是四个方块各一张卡：这四个数是一组。
+         四个数都由最近一条快照现算（见 script 里的 stats） -->
+    <div v-if="ready" class="stats">
+      <div v-for="stat in stats" :key="stat.label" class="stat">
+        <div class="stat-label">{{ stat.label }}</div>
+        <div class="stat-value" :class="{ 'stat-value--text': stat.compact }">
+          {{ stat.value }}
+        </div>
+        <div class="stat-note">{{ stat.note }}</div>
+      </div>
+    </div>
+
+    <!-- 状态提示：还没有快照，或刚才那次审查没采到东西。
+         文案和优先级都在 script 的 notice 里，这里只负责显示 -->
+    <p v-if="notice" class="page-notice">{{ notice }}</p>
+
+    <!-- ---------- 两栏区 ---------- -->
+    <!-- 左右 7 : 4.5，两栏等高（flex 的 align-items 默认 stretch）。
+         左栏两张卡片按 1:1 分高度，右栏是「卡片 + 说明」，
+         说明不参与伸缩，卡片吃掉剩下的高度 -->
+    <div v-if="ready" class="two-columns">
+      <!-- ========== 左栏 ========== -->
+      <div class="left-column">
+        <!-- ---------- 工作区文件 ---------- -->
+        <section class="block file-card">
+          <header class="card-header">
+            <h2 class="card-title">工作区文件</h2>
+            <!-- 这句是卡片的口径说明，不是按钮，所以用 span 不用 button。
+                 它交代的是铁律 5 的边界：只读文件名和增删行数，
+                 读文件内容这件事系统不做 -->
+            <span class="card-hint">只读取文件名与统计</span>
+          </header>
+
+          <div class="card-body">
+            <!-- 数据源是最近一条快照的 changed_files，解析见 script 的 fileRows。
+                 表头行和数据行套用同一个 --cols（见 style），三列才会上下对齐 -->
+            <div class="file-table">
+              <div class="file-table-head">
+                <div>文件</div>
+                <div>状态</div>
+                <div>变更</div>
+              </div>
+
+              <div
+                v-for="file in fileRows"
+                :key="file.path"
+                class="file-table-row"
+              >
+                <div class="file-name">{{ file.path }}</div>
+                <div>
+                  <!-- 圆点那一套（OverviewView 的 .status）在这里不适用：
+                     那张表的「状态」是个判断，这里是 git 的变更类型，
+                     用色块区分更贴近 git status 的读法 -->
+                  <span class="file-status" :class="`file-status--${file.status}`">
+                    {{ fileStatusText[file.status] }}
+                  </span>
+                </div>
+                <!-- 增删行数后端没采集（git status --porcelain 里没有这个信息，
+                     要另外跑一次 git diff --numstat），这一列先统一给破折号。
+                     用空值单元格那个灰色，免得被读成一个真的数字 -->
+                <div class="file-change history-empty">—</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ---------- 审查历史 ---------- -->
+        <section class="block history-card">
+          <header class="card-header">
+            <h2 class="card-title">审查历史</h2>
+            <!-- M1 未接后端，暂不绑定点击事件 -->
+            <button type="button" class="card-action">最近报告</button>
+          </header>
+
+          <div class="card-body">
+            <!-- 每行对应 snapshots 表的一条快照（列含义和取值见 script 的 reviewRows）。
+                 「触发」和「评估」两列现在恒为破折号：
+                 触发方式后端没存，评估来自 reviews 表而这阶段还没写入 -->
+            <div class="history-table">
+              <div class="history-table-head">
+                <div>执行时间</div>
+                <div>触发</div>
+                <div>采集</div>
+                <div>评估</div>
+                <div>HEAD</div>
+              </div>
+
+              <div
+                v-for="review in reviewRows"
+                :key="review.id"
+                class="history-table-row"
+              >
+                <div>{{ review.time }}</div>
+                <div :class="{ 'history-empty': review.trigger === null }">
+                  {{ review.trigger ?? '—' }}
+                </div>
+                <div>
+                  <span class="collect" :class="`collect--${review.collect}`">
+                    <span class="collect-dot"></span>
+                    {{ review.collectText }}
+                  </span>
+                </div>
+                <!-- 采集失败的那条不会有评估（后端根本没跑那条路径），
+                     所以这一列和 HEAD 一样可能没有值，统一显示破折号 -->
+                <div :class="{ 'history-empty': review.verdict === null }">
+                  {{ review.verdict ?? '—' }}
+                </div>
+                <div :class="{ 'history-empty': review.head === null }">
+                  {{ review.head ?? '—' }}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ========== 右栏 ========== -->
+      <aside class="right-column">
+        <!-- ---------- 最近提交 ---------- -->
+        <section class="block commit-card">
+          <!-- 这张卡片设计稿上没有右侧按钮 -->
+          <header class="card-header">
+            <h2 class="card-title">最近提交</h2>
+          </header>
+
+          <div class="card-body">
+            <!-- 数据源是最近一条快照的 recent_commits（解析见 script 的 commitRows）。
+                 只有 hash 和提交信息两行：作者和时间采集时没取，后端也没有 -->
+            <div class="commit-list">
+              <div
+                v-for="commit in commitRows"
+                :key="commit.hash"
+                class="commit-item"
+              >
+                <div class="commit-hash">
+                  <span class="commit-dot"></span>
+                  {{ commit.hash }}
+                </div>
+                <div class="commit-subject">{{ commit.subject }}</div>
+              </div>
+            </div>
+
+            <!-- 近 14 天提交活动。后端没有按天统计提交的接口
+                 （快照里只有最近 20 条提交的原始行，没有日期），这一块保留假数据 -->
+            <div class="activity">
+              <!-- 柱子底部那条横线是 .activity-chart 的 border-bottom，
+                   不是单独一个元素：柱子贴着容器下沿排，
+                   一起改高度时线和柱子的底边不会分家 -->
+              <div class="activity-chart">
+                <div
+                  v-for="(bar, index) in activityBars"
+                  :key="index"
+                  class="activity-bar"
+                  :class="`activity-bar--${bar.level}`"
+                  :style="{ height: `${bar.height}%` }"
+                ></div>
+              </div>
+
+              <div class="activity-axis">
+                <span>{{ activityFrom }}</span>
+                <span>今天</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 说明区。和 OverviewView 底部的 .note 同一套外观
+             （左侧竖线 + 灰色小字），内容换成这个页面的口径 -->
+        <p class="note">
+          本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。
+        </p>
+      </aside>
+    </div>
+  </div>
 </template>
 
-<script setup lang="ts"></script>
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { getSnapshots, runReview, type Snapshot } from '@/api/snapshots'
+
+/* ---------- 当前项目 ---------- */
+/* M1 只跑单项目：页面写死项目 1，和项目计划页（TasksMilestonesTab 的
+   PROJECT_ID）保持一致。项目名同理写死——等这一页真的按路由取项目时，
+   把它和左侧栏那份占位的仓库列表一起换成 GET /api/projects/:id 的返回值 */
+const PROJECT_ID = 1
+const repoName = 'Atlas 工作台'
+
+/* ---------- 状态 ---------- */
+/* latest 是**最近一条**快照，不论采集成功还是失败：统计方块和几张表都跟着它走。
+   失败的那条里除 error_message 外全是 null，界面上显示「—」而不是 0
+   （见 stats 里的判断）。副标题里的「上次成功审查」取的是另一条，见 lastSuccessText */
+const latest = ref<Snapshot | null>(null)
+/* 审查历史。10 条够这一屏用，也留了点余量给「上次成功审查」往回找 */
+const snapshots = ref<Snapshot[]>([])
+
+/* loading 初值给 true、不给 false：请求在 onMounted 里发，组件挂载后到数据
+   回来之前会先渲染一次，初值给 false 的话那一次会闪一下「还没有审查记录」 */
+const loading = ref(true)
+const error = ref('')
+
+/* 手动审查在途。只用来禁掉按钮，不参与页面状态——
+   这次动作没成不该把已经采到的数据整页盖掉 */
+const reviewing = ref(false)
+/* 刚才那次手动审查没采到东西时留下的原因。和 error 分开：
+   一个是「这一页的数据没加载到」，一个是「这次动作没成」，
+   发生之后页面该变成什么样并不一样（加载失败时整块换成错误文字，
+   审查失败时表和数据都还在，只是多一条「采集 失败」的记录） */
+const reviewNotice = ref('')
+
+/* 加载中 / 加载失败时不渲染统计方块和两栏区。两处都用它判，
+   免得一处漏了、页面上一半是数据一半是错误文字 */
+const ready = computed(() => !loading.value && error.value === '')
+
+/* 副标题里的「上次成功审查」。取列表里最近一条采集成功的快照：
+   latest 可能是最近一次失败的审查，把那个时间写在「上次成功审查」后面是假话。
+   列表是倒序的（后端按 created_at DESC 排），find 拿到的就是最近一条 */
+const lastSuccessText = computed(() => {
+  const success = snapshots.value.find((item) => item.status === 'success')
+  if (success === undefined) return '暂无'
+  const at = parseUtc(success.created_at)
+  return at === null ? '暂无' : formatMoment(at)
+})
+
+/* 标题下面那行提示。三种情况互斥，按优先级取第一个成立的，
+   写成 computed 而不是模板里串 v-if：三者之间的关系只在这一处交代。
+   加载中/加载失败时上面那块已经说明白了，这里不再叠一句 */
+const notice = computed(() => {
+  if (!ready.value) return ''
+  if (snapshots.value.length === 0) {
+    return '还没有审查记录，点右上角「立即审查」生成第一条。'
+  }
+  return reviewNotice.value
+})
+
+/* ---------- 加载 ---------- */
+async function load(): Promise<void> {
+  loading.value = true
+  try {
+    /* 两个请求并发。最新一条和列表分开取、各自独立赋值——
+       两个响应哪个先回来都不影响结果 */
+    const [newest, list] = await Promise.all([
+      getSnapshots(PROJECT_ID, 1),
+      getSnapshots(PROJECT_ID, 10),
+    ])
+    /* 一条快照都没有时返回的是空数组，不是 404：项目存在但还没审查过，
+       和「项目不存在」（404，会抛出进 catch）是两回事 */
+    latest.value = newest[0] ?? null
+    snapshots.value = list
+    error.value = ''
+  } catch (err) {
+    /* 两条失败路径都落在这里：后端返回 { error } 时 request 抛 ApiError（中文原文），
+       fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
+    error.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    /* 放在 finally：成功和失败都要收掉加载态，写成两句会有一条路径漏掉，
+       界面上就永远停在「加载中...」 */
+    loading.value = false
+  }
+}
+
+onMounted(load)
+
+/* ---------- 手动审查 ---------- */
+async function handleReview(): Promise<void> {
+  if (reviewing.value) return
+  reviewing.value = true
+  reviewNotice.value = ''
+  try {
+    const snapshot = await runReview(PROJECT_ID)
+    /* 采集失败也是 201 加一条新快照，Promise 照样 resolve，
+       只有看 status 才知道成没成（见 api/snapshots.ts 的说明）。
+       原因留下来：否则点了按钮只会看到几张卡片一起变成「—」，
+       分不清是这次没采到、还是工作区真的干净 */
+    reviewNotice.value =
+      snapshot.status === 'success'
+        ? ''
+        : `本次采集失败：${snapshot.error_message ?? '原因未记录'}`
+    /* 成败都要重取：失败的那条也要出现在审查历史里 */
+    await load()
+  } catch (err) {
+    /* 只有项目不存在（404）和后端自己出错（500）走这里 */
+    reviewNotice.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    reviewing.value = false
+  }
+}
+
+/* ---------- 时间显示 ---------- */
+/* 后端的时间存的是 UTC，SQLite 的 datetime('now') 输出形如 "2026-10-12 01:23:45"：
+   中间是空格、末尾不带时区标记。这种写法不属于 ISO 8601，new Date() 会按
+   **本地时间**兜底解析，于是 UTC 的 01:23 会当成 01:23 直接显示出来——
+   在东八区差的正是那 8 小时（铁律 9：存 UTC，界面按项目时区展示）。
+   把空格换成 T、末尾补 Z 之后才是明确带时区标记的时刻，
+   再由下面的函数按浏览器所在时区换算。
+
+   显示按浏览器时区而不是项目时区：projects 表有 timezone 列，
+   但这一页写死项目 1、也没取那条项目记录。等取到时换成
+   Intl.DateTimeFormat 的 timeZone 选项即可 */
+function parseUtc(createdAt: string): Date | null {
+  const ms = Date.parse(`${createdAt.replace(' ', 'T')}Z`)
+  return Number.isNaN(ms) ? null : new Date(ms)
+}
+
+/* "09:00"。手写补零而不用 toLocaleTimeString：后者在部分环境里会把午夜
+   输出成 "24:00"（hour12: false 的已知差异），而这一列要和「今天」拼在一起 */
+function formatClock(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+/* 「今天」/「昨天」/「前天」/「10月8日」。按**自然日**算差值而不是按 24 小时：
+   昨晚 23:00 到今天 09:00 只差 10 小时，但那确实是「昨天」 */
+function formatDay(date: Date): string {
+  const now = new Date()
+  const dayStart = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  /* 四舍五入而不是向下取整：夏令时那两天一天 23 小时、一天 25 小时，
+     整除会算成 0.96 天或 1.04 天 */
+  const days = Math.round((dayStart(now) - dayStart(date)) / 86_400_000)
+  if (days === 0) return '今天'
+  if (days === 1) return '昨天'
+  if (days === 2) return '前天'
+  return `${date.getMonth() + 1}月${date.getDate()}日`
+}
+
+/* 「今天 09:00」。审查历史那一列和副标题的「上次成功审查」共用 */
+function formatMoment(date: Date): string {
+  return `${formatDay(date)} ${formatClock(date)}`
+}
+
+/* ---------- 变更类型 ---------- */
+/* 用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
+   这几个名字对着 git status 的 M / A / D / R / ??，
+   键名同时用于 .file-status--<status> 的类名后缀 */
+type FileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked'
+
+/* 键的先后顺序也是「工作区变更」那行小字里各项的排列顺序 */
+const fileStatusText: Record<FileStatus, string> = {
+  modified: '修改',
+  added: '新增',
+  deleted: '删除',
+  renamed: '重命名',
+  untracked: '未跟踪',
+}
+
+/* 两位状态码 → 变更类型。第一位是暂存区、第二位是工作区，
+   所以 " M"（改了没暂存）和 "M "（改了且已暂存）都是修改：
+   判的是「这两位里有没有这个字母」，不看它在第几位。
+   判定顺序按动作排——重命名/复制先判，它们的第二位也可能是 M
+   （改了名又改了内容），落到「修改」就把改名这件事说没了 */
+function fileStatus(code: string): FileStatus {
+  /* 未跟踪。后端不会把 ?? 放进 changed_files（collector.ts 的 parsePorcelain
+     明确跳过它，未跟踪只由 untracked_count 交代数量），这一支留着是为了
+     把 git 的状态码配全，真实数据到不了这里 */
+  if (code === '??') return 'untracked'
+  if (code.includes('R') || code.includes('C')) return 'renamed'
+  if (code.includes('D')) return 'deleted'
+  if (code.includes('A')) return 'added'
+  return 'modified'
+}
+
+/* 「工作区变更」下面那行小字：「2 修改 · 1 新增」。
+   从 changed_files 自己数出来，不另取接口——它就是上面那个数按类型拆开，
+   两处说的必须是同一份数据。按 fileStatusText 的键序输出，不按出现先后：
+   同一个仓库多刷几次文件顺序会变，小字跟着跳会让人以为出了别的事 */
+function changeBreakdown(files: string[]): string {
+  if (files.length === 0) return '工作区干净'
+
+  const counts: Partial<Record<FileStatus, number>> = {}
+  for (const entry of files) {
+    const status = fileStatus(entry.slice(0, 2))
+    counts[status] = (counts[status] ?? 0) + 1
+  }
+
+  const parts: string[] = []
+  const entries = Object.entries(fileStatusText) as [FileStatus, string][]
+  for (const [status, text] of entries) {
+    const count = counts[status]
+    if (count !== undefined) parts.push(`${count} ${text}`)
+  }
+  return parts.join(' · ')
+}
+
+/* ---------- 统计方块 ---------- */
+interface StatItem {
+  label: string
+  value: string
+  note: string
+  /* 分支名是文字不是数字，字号要小一档。用一个标志位而不是去比 label 文案
+     ——文案是会被改的展示层内容，拿它当判断条件，改一个字就静默失效
+     （同 TasksMilestonesTab 的 PlanStat） */
+  compact?: boolean
+}
+
+const stats = computed<StatItem[]>(() => {
+  const snapshot = latest.value
+  /* 只有采集成功的那条快照带得动事实。失败的那条里除 error_message 外
+     所有字段都是 null（collector.ts 的 failed()），一条快照都没有时更是什么都没有。
+     两种情况都不能把缺值当 0 显示：0 是在陈述一个观测结果，
+     而这一刻什么都没观测到（铁律 7：证据不足时弃判） */
+  const collected = snapshot !== null && snapshot.status === 'success'
+  const changed = snapshot?.changed_files ?? null
+  const head = snapshot?.head ?? null
+  const at = snapshot === null ? null : parseUtc(snapshot.created_at)
+
+  return [
+    {
+      label: '分支',
+      /* 空仓库拿得到分支名、拿不到 HEAD，两件事分开判：
+         只有这个值真的没有时才显示破折号 */
+      value: snapshot?.branch ?? '—',
+      note: head === null ? '—' : `HEAD ${head.slice(0, 7)}`,
+      compact: true,
+    },
+    {
+      label: '工作区变更',
+      /* 这个数不含未跟踪文件：它们不在版本库里，谈不上「变更」，
+         单独由下一格的「未跟踪」交代（和后端 collector.ts 的口径一致——
+         changed_files 不收 ?? 那类，未跟踪只由 untracked_count 给数量）。
+         两处口径不一致的话，卡片会比下面那张表多出几行，界面上当场对不上 */
+      value: collected ? String(changed?.length ?? 0) : '—',
+      note: collected ? changeBreakdown(changed ?? []) : '—',
+    },
+    {
+      label: '未跟踪',
+      /* 后端只存了数量、没存文件名（数据模型里就是 untracked_count 这一列），
+         所以小字只能交代口径，说不出是哪些文件 */
+      value: collected ? String(snapshot?.untracked_count ?? 0) : '—',
+      note: collected ? '未纳入版本库' : '—',
+    },
+    {
+      label: '上次审查',
+      /* 最近一次审查的时间，成败都算。注意它和副标题里的「上次成功审查」
+         不是一回事：最近一次失败时，那个时间点并没有采到东西，
+         副标题会往前找回更早的那次成功（见 lastSuccessText） */
+      value: at === null ? '—' : formatClock(at),
+      note: at === null ? '—' : formatDay(at),
+    },
+  ]
+})
+
+/* ---------- 工作区文件 ---------- */
+interface FileRow {
+  /* 去掉两位状态码之后的路径。重命名/复制的那条后端已经拼成了
+     "旧 -> 新"（collector.ts），原样显示——那是 git 自己的写法，
+     拆成两列在别处也用不上 */
+  path: string
+  status: FileStatus
+}
+
+/* 数据源是最近一条快照的 changed_files，不是所有快照：
+   这张表说的是「现在的工作区」，历史快照里的变更已经不属于现在了 */
+const fileRows = computed<FileRow[]>(() =>
+  (latest.value?.changed_files ?? []).map((entry) => ({
+    /* 前两位是状态码、第三位是分隔用的空格，路径从第 4 位起。
+       对重命名那条（"R  旧 -> 新"）也一样成立 */
+    path: entry.slice(3),
+    status: fileStatus(entry.slice(0, 2)),
+  }))
+)
+
+/* ---------- 审查历史 ---------- */
+/* 采集结果用英文枚举、界面映射中文（CLAUDE.md 铁律 10），键名同时用于
+   .collect--<key> 的类名后缀。写成 Record<string, string> 而不是
+   Record<CollectLevel, string>：查表用的键是后端给的 status，
+   而它声明成 string（见 api/snapshots.ts），前端不替后端保证只有这两个值。
+   真出现第三种时下面会原样显示它，而不是因为查不到键就说成「失败」——
+   把一种没见过的状态报成一次明确的失败，比显示原始值更糟 */
+const collectText: Record<string, string> = {
+  success: '成功',
+  failed: '失败',
+}
+
+type CollectLevel = 'success' | 'failed'
+
+interface ReviewRow {
+  /* 快照主键，用来当 v-for 的 key。时间可能重复（同一秒内连点两次审查），
+     不能拿它当标识 */
+  id: number
+  time: string
+  /* 触发方式。快照表里没有这一列，reviews 表的 trigger_type 这一阶段也还没
+     写入，所以是 null。这里不能填「定时」：这一页的「立即审查」按钮产生的
+     记录就是手动触发的，填「定时」会和用户刚做的事当场矛盾 */
+  trigger: string | null
+  collect: CollectLevel
+  collectText: string
+  /* 评估来自 reviews 表，这一阶段没有写入，恒为 null。保留成可空字段而不是
+     写死文案：等审查记录接上时只换数据源，模板不用动
+     （那一列本来就按「有没有值」决定要不要置灰） */
+  verdict: string | null
+  /* 后端存的是完整 SHA，展示时截前 7 位；采集失败的那条是 null，
+     给 null 而不是空串——「没有提交号」和「提交号是空的」是两回事 */
+  head: string | null
+}
+
+const reviewRows = computed<ReviewRow[]>(() =>
+  snapshots.value.map((snapshot) => {
+    const at = parseUtc(snapshot.created_at)
+    return {
+      id: snapshot.id,
+      time: at === null ? '—' : formatMoment(at),
+      trigger: null,
+      collect: snapshot.status === 'success' ? 'success' : 'failed',
+      collectText: collectText[snapshot.status] ?? snapshot.status,
+      verdict: null,
+      head: snapshot.head === null ? null : snapshot.head.slice(0, 7),
+    }
+  })
+)
+
+/* ---------- 最近提交 ---------- */
+interface CommitRow {
+  hash: string
+  subject: string
+}
+
+/* 数据源是最近一条快照的 recent_commits：每一条是 git log --oneline 的一行，
+   形如「短 hash + 空格 + 提交信息」。这里拆成两个字段是因为界面上 hash
+   要单独占一行、字号和颜色都不同，存成一个整串再在前端切开就等于
+   在实现一遍 git log 的格式规则。
+
+   只有这两行：作者和时间采集时没取（log 加的是 --oneline），
+   后端也没有这两个字段，所以没有「人名 · 时间」那一行 */
+const commitRows = computed<CommitRow[]>(() =>
+  (latest.value?.recent_commits ?? []).map((line) => {
+    /* hash 的长度由 git 自己定（默认 7 位，撞上前缀时会加长），
+       所以按第一个空格切，不写死 7 */
+    const space = line.indexOf(' ')
+    /* 没有空格说明这一行只有 hash（提交信息为空时 git 就是这么输出的），
+       给空字符串——那时描述确实是没有 */
+    if (space === -1) return { hash: line, subject: '' }
+    return { hash: line.slice(0, space), subject: line.slice(space + 1) }
+  })
+)
+
+/* ---------- 近 14 天提交活动（仍是假数据） ---------- */
+/* 14 根柱子，对应 9月15日 到 9月28日（今天）。
+   height 是柱高占图表高度的百分比，level 只定深浅。
+
+   这一块接不了后端：快照里的 recent_commits 只有最近 20 条提交的原始行，
+   没有日期，也没有按天分组的接口，画不出「每天提交多少次」。
+   要接的话得先在后端把 log 输出成带日期、再按天聚合。
+
+   这张图画的是**提交活动**，不是进度：铁律 1 说 Git 活动不等于业务进度，
+   所以它不参与任何计算，卡片下面那句说明也是写这件事 */
+interface ActivityBar {
+  level: 'low' | 'mid' | 'high'
+  height: number
+}
+
+const activityBars: ActivityBar[] = [
+  { level: 'low', height: 30 },
+  { level: 'low', height: 44 },
+  { level: 'high', height: 64 },
+  { level: 'low', height: 22 },
+  { level: 'mid', height: 52 },
+  { level: 'high', height: 88 },
+  { level: 'mid', height: 46 },
+  { level: 'low', height: 28 },
+  { level: 'mid', height: 58 },
+  { level: 'low', height: 18 },
+  { level: 'low', height: 38 },
+  { level: 'high', height: 76 },
+  { level: 'mid', height: 54 },
+  { level: 'high', height: 68 },
+]
+
+/* 横轴左端。右端固定是「今天」，跟着数据走，不写死日期 */
+const activityFrom = '9月15日'
+</script>
+
+<style scoped lang="scss">
+@use '@/styles/variables' as *;
+
+.git {
+  display: flex;
+  flex-direction: column;
+  /* 标题区 / 统计方块 / 两栏区之间统一 24px */
+  gap: 24px;
+  width: 100%;
+  /* 撑满 .content 的内容盒高度，两栏才能拿走剩余空间。
+     .content 是唯一的滚动容器（overflow-y: auto）且高度确定，
+     所以这个百分比有参照，不会退回 auto */
+  height: 100%;
+  /* 高度保底。视口矮到 .content 不足 700px 时，min-height 会压过
+     height: 100%，这一层被顶到 700px，溢出部分交给 .content 内部滚动，
+     卡片不会被压扁。不用写媒体查询：min-height 自动兜住 */
+  min-height: $content-min-height;
+}
+
+/* ---------- 标题区 ---------- */
+.page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* 不参与伸缩，高度就是内容高度 */
+  flex: 0 0 auto;
+
+  &-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  &-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  /* 全局 .page-title（index.scss）里的颜色写死成 #1f2329，值恰好等于
+     $color-text-primary，这里改成引用变量。类名是 .page-title 而非
+     .page-header-title，拼不出 &-title，只能后代嵌套。
+     scoped 编译成 .page-header .page-title[data-v-x]，
+     优先级高于全局那条 .page-title */
+  .page-title {
+    color: $color-text-primary;
+  }
+
+  /* 副标题没有全局样式，得自己写（OverviewView 也是这么做的） */
+  .page-subtitle {
+    margin: 0;
+    font-size: 13px;
+    color: $color-text-secondary;
+  }
+}
+
+/* ---------- 加载中 / 加载失败 ---------- */
+/* 占掉统计方块和两栏区的位置。flex: 1 让它吃掉标题区之外的高度——
+   视口越高，中间压着的空白越多，文字始终居中。
+   min-height 用卡片那一档，免得标题区下方只剩一条窄缝 */
+.page-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: $card-min-height;
+  font-size: 13px;
+  color: $color-text-secondary;
+
+  /* 加载失败：用危险色，和「还没有数据」区分开 */
+  &--error {
+    color: $color-danger;
+  }
+}
+
+/* ---------- 状态提示 ---------- */
+/* 「还没有审查记录」/「本次采集失败」那一行。外观和标题下的副标题一致，
+   夹在统计方块和两栏区之间，不参与伸缩 */
+.page-notice {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: 13px;
+  color: $color-text-secondary;
+}
+
+/* ---------- 按钮 ---------- */
+/* 和 OverviewView / PlanView / AddProjectView 里的 .btn 是同一套外观。
+   四份重复是已知的账：抽成公共组件要动四个页面，现在先按页面各写一份，
+   改样式时四处一起改 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 不许被 flex 压缩：文字长的按钮才不会被挤变形 */
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  /* button 默认用系统 UI 字体，中文会跟页面其他文字不一致 */
+  font-family: inherit;
+  border-radius: 6px;
+  cursor: pointer;
+
+  // 白底、灰边、深色字
+  &--ghost {
+    color: $color-text-primary;
+    background: $color-bg-page;
+    border: 1px solid $color-border;
+  }
+
+  // 蓝底白字
+  &--primary {
+    color: $color-bg-page;
+    background: $color-primary;
+    border: 1px solid $color-primary;
+  }
+}
+
+/* ---------- 统计方块 ---------- */
+/* 一张卡片，内部四等分。边框和圆角在外层，内部分割靠 .stat 之间的竖线。
+   高度写定值而不是百分比：这个页面没有 Tab，上方只有标题区一行，
+   拿不到一个稳定的比例参照（项目计划页那边有 Tab 内容区的高度可用） */
+.stats {
+  display: flex;
+  /* shrink 写 0 而不是默认的 1：空间紧张时这一块不许被压扁，
+     要被压的是下面两栏里的卡片 */
+  flex: 0 0 auto;
+  height: 104px;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+}
+
+.stat {
+  /* basis 为 0：四份平分整宽，和各自内容多长无关。
+     不写 0% 的话（即 flex: 1）basis 是 auto，会先按内容宽度分配余量，
+     说明文字最长的那份会被撑得比另外三份宽 */
+  flex: 1 1 0%;
+  /* min-width: 0 不能省：flex 项的最小宽度默认是 auto（= 内容宽度），
+     不加的话下面 .stat-value 的单行省略号不会生效，方块被长文本顶宽 */
+  min-width: 0;
+  padding: 16px;
+
+  /* 相邻两份之间的 1px 竖线。
+     用 & + & 而不是每份都加 border-left：第一份不用再抹掉自己的左边线，
+     「只有相邻之间才有线」这条规则本身就写在选择器里了 */
+  & + & {
+    border-left: 1px solid $color-border;
+  }
+}
+
+.stat-label {
+  font-size: 12px;
+  color: $color-text-secondary;
+}
+
+.stat-value {
+  margin-top: 8px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: $color-text-primary;
+  /* 单行 + 省略号：22px 的数值一旦折行，那一段会明显比旁边两块臃肿，
+     而且下面的说明会被顶下去 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  /* 分支名这一类文字值。只改字号，字重和颜色和数字保持一致 */
+  &--text {
+    font-size: 16px;
+  }
+}
+
+.stat-note {
+  margin-top: 4px;
+  font-size: 11px;
+  color: $color-text-secondary;
+}
+
+/* ---------- 两栏区 ---------- */
+.two-columns {
+  display: flex;
+  gap: 16px;
+  /* 吃掉标题区和统计方块之外的高度。
+     这里刻意不写 min-height: 0（OverviewView 也留了默认的 auto）：
+     写了的话两栏能被一直压到 0，卡片内容无处可去只能溢出 */
+  flex: 1;
+  min-height: $card-min-height;
+
+  /* 两栏都参与 flex 分配，比例 7 : 4.5 */
+  .left-column {
+    display: flex;
+    flex: 7;
+    flex-direction: column;
+    gap: 16px;
+    /* 允许被右栏挤压，否则长内容会把两栏撑破 */
+    min-width: 0;
+
+    /* 左栏两张卡片平分高度。两张都是三行数据的表格，
+       没有哪张该更高，给同一个 flex 值；下限交给 .two-columns 那条 min-height */
+    .file-card,
+    .history-card {
+      flex: 1;
+    }
+  }
+
+  .right-column {
+    display: flex;
+    flex: 4.5;
+    flex-direction: column;
+    gap: 16px;
+    /* 参与 flex 分配后必须允许收缩，理由同左栏 */
+    min-width: 0;
+  }
+}
+
+/* ---------- 卡片 ---------- */
+/* 每张卡片 = 标题栏 + 内容区。
+   内边距不挂整体、分别挂在标题栏和内容区（见 .card-header / .card-body），
+   标题栏底部那条分割线才能顶到卡片左右边缘 */
+.block {
+  display: flex;
+  flex-direction: column;
+  /* 卡片自己不滚动：overflow: hidden 兜住圆角和内容，滚动交给 .card-body，
+     标题栏才能钉在卡片顶部不跟着滚。这个 overflow 还有第二个作用——
+     让卡片的自动最小高度变成 0（内容为 visible 时自动最小高度才等于
+     内容高度），卡片才压得下去 */
+  overflow: hidden;
+  font-size: 13px;
+  color: $color-text-secondary;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+}
+
+/* 最近提交卡片吃掉右栏剩下的高度；说明那一段是 .note，不在这条规则里 */
+.commit-card {
+  flex: 1;
+}
+
+/* ---------- 卡片标题栏 ---------- */
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 16px;
+  border-bottom: 1px solid $color-border;
+}
+
+.card-title {
+  /* h2 默认有 margin */
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: $color-text-primary;
+}
+
+/* 标题栏右侧的灰色小字（「只读取文件名与统计」）。
+   和 .card-action 一样不带按钮外观，但颜色是次色不是主色——
+   这不是一个能点的动作 */
+.card-hint {
+  font-size: 12px;
+  color: $color-text-secondary;
+}
+
+/* 标题栏右侧的蓝色文字按钮。不复用 .btn——那是页面级按钮，带高度、边框和圆角 */
+.card-action {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  /* button 默认用系统 UI 字体，中文会跟页面其他文字不一致 */
+  font-family: inherit;
+  color: $color-primary;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+/* ---------- 卡片内容区 ---------- */
+.card-body {
+  flex: 1;
+  /* min-height: 0 不能省：不加的话自动最小高度等于内容高度，
+     内容一多就把卡片顶高，overflow-y: auto 直接失效 */
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ---------- 卡片内的表格（工作区文件 / 审查历史，共用外观） ---------- */
+/* 不用 table，改用 CSS Grid：表头行和数据行套用同一个 --cols，
+   「上下对齐」只取决于那一处，不会再出现两边各算一次宽度的情况。
+   两张表只有列宽不同，其余声明合并成组选择器，免得各抄一份之后各自漂移。
+
+   --cols 定义在容器上而不是表头/行上：自定义属性会继承，
+   子元素直接写 var(--cols)，列宽就只有这一个来源。
+   每一档都用 fr——按剩余空间分配，行里文字长短不改变列宽，
+   表头和数据行才不会错开 */
+.file-table {
+  --cols: 6fr 2fr 2fr;
+}
+
+.history-table {
+  --cols: 2.4fr 1fr 1.4fr 2.2fr 1.4fr;
+}
+
+/* 两张表都要填满卡片内容区：三行平分的是「内容区高度减去表头」，
+   不填满就没有余量可分，flex 也就无从分配 */
+.file-table,
+.history-table {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+/* 表头行：浅灰底、左对齐 + 底部贯穿整卡的分割线。
+   左对齐是必须的：表头文字要和下方数据行同一列的左边缘贴齐，
+   居中的话文字左右留白随列宽变化，对不上数据那一列 */
+.file-table-head,
+.history-table-head {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  column-gap: 12px;
+  /* 表头固定占 36px，不许被三行挤矮 */
+  flex: 0 0 auto;
+  height: 36px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  color: $color-text-secondary;
+  background: $color-bg-th;
+  border-bottom: 1px solid $color-border;
+}
+
+/* 数据行。两张表排布完全一致，只有文字颜色不同（在下面各自那条规则里） */
+.file-table-row,
+.history-table-row {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  column-gap: 12px;
+  font-size: 13px;
+  border-bottom: 1px solid $color-border;
+  /* flex: 1 = 1 1 0%。basis 为 0 意味着余量全由 flex-grow 决定，
+     行里文字多少都不改变分行结果。
+     刻意不写 min-height: 0：自动最小高度等于内容高度，正好当窄屏的兜底
+     ——那时 .card-body 变成 auto 高度、没有余量可分，
+     靠它把行托在文字高度上，而不是塌成 0 */
+  flex: 1;
+}
+
+/* 表格左右各内缩 16px，和 .card-header 里的标题左边缘对齐。
+   内边距挂在首尾单元格上、不挂表格容器：挂外层会把表头灰底和行分割线
+   一起内缩，而这两条要横贯整个卡片。
+   表头行也要挂：表头文字左对齐后，首格少了这 16px 就会从卡片边缘起算，
+   和下方数据行错开 16px */
+.file-table-head,
+.file-table-row,
+.history-table-head,
+.history-table-row {
+  > :first-child {
+    padding-left: 16px;
+  }
+
+  > :last-child {
+    padding-right: 16px;
+  }
+}
+
+/* 两张表的最后一行都不画底边线：它下面紧挨着卡片下边框，
+   再画一条会叠成双线 */
+.file-table-row:last-child,
+.history-table-row:last-child {
+  border-bottom: none;
+}
+
+/* 工作区文件表：文件名用主色（那是这一行真正的内容） */
+.file-table-row {
+  color: $color-text-primary;
+}
+
+.file-name {
+  /* 长路径不许把这一列顶宽、把后面两列挤没 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 变更类型色块。各档底色都从已有的状态色派生（rgba 的 alpha 调淡），
+   不为这一处新增色值变量——颜色来源仍然只有 variables.scss 那几个 */
+.file-status {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  border-radius: 4px;
+
+  &--modified {
+    color: $color-primary;
+    background: rgba($color-primary, 0.08);
+  }
+
+  &--added {
+    color: $color-success;
+    background: rgba($color-success, 0.1);
+  }
+
+  /* 删除用危险色。和「新增」的绿是对称的两头，
+     用户扫一眼就能看出工作区里是加东西还是少东西 */
+  &--deleted {
+    color: $color-danger;
+    background: rgba($color-danger, 0.08);
+  }
+
+  /* 重命名不是好也不是坏，给中性色：底色用和「未跟踪」同一个灰，
+     字色再深一档（$color-text-regular），和「未跟踪」区分开 */
+  &--renamed {
+    color: $color-text-regular;
+    background: $color-hover-bg;
+  }
+
+  &--untracked {
+    color: $color-text-secondary;
+    background: $color-hover-bg;
+  }
+}
+
+/* 变更列。这一列现在恒为破折号（后端没采增删行数，见模板），
+   留这条是为了以后接上数字时默认不折行、不顶着列往外挤 */
+.file-change {
+  white-space: nowrap;
+}
+
+/* 审查历史表：文字列整列灰色（只有「采集」自带颜色）。
+   主色留给上面那张表——这一张是历史记录，不该和当前状态抢眼 */
+.history-table-row {
+  color: $color-text-secondary;
+}
+
+/* 「未生成」「—」这两格的取值：比同一行其他文字再淡一档，
+   一眼能看出这是「没有」而不是一个真的值。
+   用 $color-text-disabled，不另配色值 */
+.history-empty {
+  color: $color-text-disabled;
+}
+
+/* 圆点 + 文字标签：和 OverviewView 的 .collect 同一套几何。
+   后缀直接来自 mock 数据的枚举值；颜色只在这些规则里各写一次，
+   文字继承 color、圆点取 currentColor，两者不会只改了一边 */
+.collect {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.collect--success {
+  color: $color-success;
+}
+
+.collect--failed {
+  color: $color-danger;
+}
+
+.collect-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* ---------- 最近提交卡片 ---------- */
+/* 内容区分两段：上半提交列表、下半活动图。
+   列表 flex: 1 吃掉剩下的高度、自己滚；活动图固定高度钉在卡片底部。
+   这样提交条数变多时往下滚的是列表，横轴那行日期不会跟着跑出视野 */
+.commit-card .card-body {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px;
+}
+
+.commit-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.commit-item {
+  /* 下面那条分割线要绝对定位到条目的上边缘 */
+  position: relative;
+
+  /* 条目之间的分割线。用伪元素画而不是 border-top：
+     border 会把每个条目顶高 1px，滚动区的高度和条数就对不上了。
+     绝对定位不占高度 */
+  & + &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 1px;
+    background: $color-border;
+  }
+
+  /* 上下各留 10px，条目之间才不会贴在一起 */
+  padding: 10px 0;
+}
+
+/* 第一行：圆点 + 短 hash */
+.commit-hash {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: $color-text-primary;
+}
+
+/* 圆点。取时间线那个圆点的颜色：语义一样（列表里的一个标记点），
+   不是状态色——这条提交没有「好坏」之分 */
+.commit-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: $color-timeline-dot;
+}
+
+/* 第二行：提交信息。可能很长，单行省略——
+   这条信息的右栏本来就窄，折行会把每一条撑成三四个像素行，
+   一屏放不下几条 */
+.commit-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 18px;
+  color: $color-text-regular;
+}
+
+/* 原来还有一条 .commit-meta（作者 · 时间那一行）。
+   采集只跑了 git log --oneline，后端没有作者和时间字段，
+   这一行去掉了，对应的样式一并删掉，不留没人用的规则 */
+
+/* ---------- 近 14 天提交活动 ---------- */
+/* 和上方列表之间 12px。margin 而不是 gap：这是卡片内容区里两段中的后一段，
+   用 gap 要给整个 .card-body 加，会把内边距那部分的间距也一起改掉 */
+.activity {
+  flex: 0 0 auto;
+  margin-top: 12px;
+}
+
+/* 柱子贴着容器下沿排（align-items: flex-end），
+   容器下沿那条 1px 线就是基线。
+   高度 56px 是给柱子的作图区，不含下面那行日期 */
+.activity-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 56px;
+  border-bottom: 1px solid $color-border;
+}
+
+/* 柱子：宽度由 flex 平分（basis 0，和内容无关），高度由行内 style 给百分比。
+   min-width: 0 不能省，否则柱子会被 gap 挤出容器 */
+.activity-bar {
+  flex: 1 1 0%;
+  min-width: 0;
+  /* 只有上方两个角是圆的：下面的两条直角贴着基线，
+     画成圆角会在基线上露出两个缺口 */
+  border-radius: 2px 2px 0 0;
+
+  /* 三档深浅。都从主色派生，不新增色值变量。
+     颜色只在这里各写一次，柱高（行内 style）和颜色（这个类）互不干扰 */
+  &--low {
+    background: rgba($color-primary, 0.28);
+  }
+
+  &--mid {
+    background: rgba($color-primary, 0.58);
+  }
+
+  &--high {
+    background: $color-primary;
+  }
+}
+
+/* 横轴：左「9月15日」右「今天」，两端对齐 */
+.activity-axis {
+  display: flex;
+  justify-content: space-between;
+  /* 和基线之间留 6px */
+  margin-top: 6px;
+  font-size: 11px;
+  color: $color-text-secondary;
+}
+
+/* ---------- 说明区 ---------- */
+/* 和 OverviewView 的 .note 同一套外观：左侧竖线不是卡片。
+   竖线用 border-left 而不是伪元素，靠上下 padding 让它比文字上下各超出
+   6px——竖线长度跟着文字高度走，文字换行变高时它自动变长，
+   写死 height 的话换行就会被截断。
+   12px 是 padding-left 给的「竖线到文字」的间距。
+   放在右栏里、紧跟在卡片之后：它是这一栏的口径说明，
+   高度不参与伸缩，卡片吃掉剩下的 */
+.note {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 0 6px 12px;
+  font-size: 13px;
+  /* 1.6 的行高：整段文字，比表格里那种单行内容需要更松的行距。
+     不写单位，跟着 font-size 走 */
+  line-height: 1.6;
+  color: $color-text-secondary;
+  border-left: 2px solid $color-note-line;
+}
+
+/* ---------- 窄屏（≤ $breakpoint-lg）：放弃「两栏并排 + 卡片内滚动」 ---------- */
+/* 默认是「固定视口 + 两栏等高 + 卡片内滚动」的仪表盘形态。窄屏下两栏
+   并排会把卡片压得又窄又扁，改成上下堆叠、高度由内容撑开，
+   滚动交给整个页面。这些选择器与默认规则优先级相同，靠源码顺序在后覆盖。
+
+   ≤768px 那一段（表格改卡片、底部导航）本轮没做，见 CLAUDE.md 第六点五节 */
+@media (max-width: $breakpoint-lg) {
+  /* 高度交还内容，并取消 700px 保底：整页滚动，内容高一点没关系 */
+  .git {
+    height: auto;
+    min-height: 0;
+  }
+
+  .two-columns {
+    flex: none;
+    min-height: 0;
+    flex-direction: column;
+
+    .left-column,
+    .right-column {
+      /* 去掉 7 : 4.5 的宽度比例，各自占满整行 */
+      flex: none;
+      width: 100%;
+    }
+
+    /* 三张卡片去掉高度比例，改由内容撑高。
+       同时撤掉 .block 的 overflow: hidden：卡片高度交给内容，不再需要裁切，
+       滚动也随之不会发生在 .card-body 里（它没有确定高度，overflow-y 不生效） */
+    .file-card,
+    .history-card,
+    .commit-card {
+      flex: none;
+      height: auto;
+      overflow: visible;
+    }
+  }
+
+  /* 表格没有确定高度，三行不再是「平分剩余空间」，各自回到内容高度。
+     表格卡片的高度因此由行数撑开——这正是窄屏想要的形态 */
+  .file-table-row,
+  .history-table-row {
+    flex: none;
+    padding: 12px 0;
+  }
+
+  /* 提交列表不再需要自己滚 */
+  .commit-list {
+    overflow: visible;
+  }
+}
+</style>
