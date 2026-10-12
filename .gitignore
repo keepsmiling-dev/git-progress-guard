@@ -18,6 +18,8 @@ data.db-shm
 /server/src/body/
 /server/src/check.js
 /tmp-payload.json
+# 手动跑采集器用的脚本，不在 tsconfig 的 include 里，也不是测试套件的一部分
+/test-collector.ts
 
 # 临时验证用例，跑完即弃，不属于常驻测试套件。
 # 常驻用例在 client/src/__tests__/

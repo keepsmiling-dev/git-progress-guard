@@ -32,7 +32,7 @@
 | 后端     | Node.js + Express + TypeScript          |
 | 运行 TS  | tsx                                     |
 | 数据库   | SQLite + better-sqlite3（同步 API）     |
-| Git 采集 | simple-git 或 child_process，只读       |
+| Git 采集 | child_process，只读       |
 | 定时     | node-cron + Luxon（M2）                 |
 | 校验     | Zod                                     |
 | AI       | M1 假数据，M3 接 API，适配器预留 Ollama |

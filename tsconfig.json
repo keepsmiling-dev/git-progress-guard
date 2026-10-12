@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    /* 后端由 tsx 直接跑，不走编译产物——tsc 只用来做类型检查。
+       noEmit 写死，免得哪天有人跑 tsc 时在源码旁边撒一堆 .js */
+    "noEmit": true,
+
+    /* types 显式列出 node：不写的话 tsc 会去自动扫 node_modules/@types 下的
+       所有包，装了什么就用什么。列出来之后，"node:child_process" 这类
+       内置模块的类型才有来源，也不会因为某个依赖自带的 @types 而改变推断结果 */
+    "types": ["node"],
+
+    /* 运行时是 Node 的 CJS（package.json 里 type: commonjs），
+       tsx 把 import 语法转成 require，所以类型检查按 CJS 走。
+       esModuleInterop 是 "import express from 'express'" 能通过的前提
+       ——express 是 export = 的 CJS 包，没有它这种默认导入不合法 */
+    "module": "commonjs",
+    "esModuleInterop": true,
+
+    "target": "ES2022",
+    "lib": ["ES2022"],
+
+    "strict": true,
+    /* 和 client 保持一致（client/tsconfig.app.json 也开了这条）。
+       数组下标访问在这里返回 T | undefined，逼着写代码时把
+       「解析不出第 i 项」这条路径想清楚，而不是默认它一定有 */
+    "noUncheckedIndexedAccess": true,
+
+    /* 跳过 node_modules 里 .d.ts 的检查。它们的类型错误不在我们职责内，
+       全量检查只是让 typecheck 变慢 */
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true
+  },
+  "include": ["server/src"]
+}
