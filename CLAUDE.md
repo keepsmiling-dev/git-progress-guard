@@ -243,6 +243,7 @@ M1 阶段用假数据：
 
 - 路由放 `server/src/routes/`，每个资源一个文件，导出 router。
 - 数据库操作统一用 `db.prepare(...).run()` 或 `.all()`。
+- 时间精度到秒（`created_at` 默认 `datetime('now')`），取「最新」记录时 `ORDER BY created_at DESC` 必须带 `id DESC` 兜底，否则同一秒内的两条记录返回哪条由查询计划决定。
 - 错误返回 `{ error: "..." }`，状态码 400 / 500。
 - 所有外键操作遵守级联规则。
 - JSON 字段写入前 `JSON.stringify`，读取后 `JSON.parse`。
