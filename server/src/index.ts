@@ -3,6 +3,7 @@ import projectsRouter from './routes/projects'
 import tasksRouter from './routes/tasks'
 import milestonesRouter from './routes/milestones'
 import statsRouter from './routes/stats'
+import snapshotsRouter from './routes/snapshots'
 import './db'
 import cors from 'cors'
 
@@ -30,6 +31,9 @@ app.use('/api', milestonesRouter)
    放在 projectsRouter 之后：请求 /api/projects/1/stats 进来时，
    子路径是 /1/stats，projectsRouter 只认根路径 '/'，匹配不上会放行到这里 */
 app.use('/api/projects', statsRouter)
+/* snapshots 也只有 /api/projects/:projectId/snapshots 一条路径，同样的挂法。
+   和前面几条的路径都不重叠 */
+app.use('/api/projects', snapshotsRouter)
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true })
