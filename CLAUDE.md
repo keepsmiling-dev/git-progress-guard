@@ -263,6 +263,7 @@ M1 阶段用假数据：
 
 ### 通用
 
+- **API 响应体统一用 snake_case，请求体可以 camelCase**（前端习惯）。前端组件字段与响应体一致，直接用下划线字段，不自己再转一层命名——多一层翻译就多一处对不上的地方，出错时很难判断是哪边的问题。
 - TypeScript strict 模式。
 - 优先复用 `shared/` 里的类型。
 - 不引入未讨论过的新依赖，需要时先问。
@@ -287,22 +288,12 @@ cd client && npm i <package>
 
 ---
 
-## 十、接口清单（M1 目标）
+## 十、接口清单
 
-```text
-GET    /api/projects              获取所有项目
-POST   /api/projects              添加项目
-GET    /api/projects/:id          获取单个项目
-PUT    /api/projects/:id          编辑项目
-DELETE /api/projects/:id          删除项目
+接口清单见 `docs/接口清单.md`。
 
-GET    /api/projects/:id/tasks    获取任务列表
-POST   /api/projects/:id/tasks    添加任务
-PUT    /api/tasks/:id             更新任务
-
-POST   /api/projects/:id/review   手动审查（M1 后半段）
-GET    /api/projects/:id/overview 获取总览数据
-```
+不在这里重复一份：两份列表迟早对不上，而以哪份为准没有规定——
+真对不上时，得两边都读一遍才发现，还不知道该信哪个。
 
 ---
 

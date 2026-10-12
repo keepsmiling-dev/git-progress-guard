@@ -68,8 +68,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
-// 模板里写 <van-icon>，导入名必须能被 camelCase/PascalCase 匹配到，
-// 所以别名为 VanIcon（导入 Icon 的话匹配不上 "van-icon"）
 import { Icon as VanIcon } from 'vant'
 import 'vant/es/icon/style/index'
 

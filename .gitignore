@@ -15,8 +15,13 @@ data.db-shm
 # 本地临时文件：测接口用的请求体和一次性脚本。
 # check.js 里有 DELETE 语句，是手动清数据用的，不能进版本库
 /server/src/body.json
+/server/src/body/
 /server/src/check.js
 /tmp-payload.json
+
+# 临时验证用例，跑完即弃，不属于常驻测试套件。
+# 常驻用例在 client/src/__tests__/
+/client/src/components/plan/__tests__/scratch-*.spec.ts
 
 # Environment
 .env

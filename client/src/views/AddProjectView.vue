@@ -172,7 +172,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ApiError, createProject } from '@/api/projects'
+import { ApiError } from '@/api/error'
+import { createProject } from '@/api/projects'
 
 /* ---------- 步骤条 ---------- */
 const steps = ['连接仓库', '建立计划', '审查计划', '完成']
@@ -273,7 +274,7 @@ async function handleNext(): Promise<void> {
     router.push('/overview')
   } catch (err) {
     /* createProject 抛的是 ApiError，后端 400 带 field，这里按字段名分派
-       （见 src/api/projects.ts 与 server/src/routes/projects.ts）。
+       （见 src/api/error.ts 与 server/src/routes/projects.ts）。
 
        字段级错误钉到对应的输入框下面，和必填校验的提示同一个位置，
        用户一眼知道该改哪个框；其余（服务没起、网关错误、500）

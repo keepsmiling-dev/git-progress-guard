@@ -1,12 +1,15 @@
 import Database from 'better-sqlite3'
 import path from 'node:path'
 
+// 数据库绝对路径
 const dbPath = path.join(process.cwd(), 'data.db')
+// 新建数据库
 export const db = new Database(dbPath)
 
 // SQLite 默认不开外键，必须手动开
 db.pragma('foreign_keys = ON')
 
+// 执行SQL语句
 db.exec(`
   CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -14,8 +17,6 @@ db.exec(`
     repo_path TEXT NOT NULL UNIQUE,
     branch TEXT DEFAULT 'main',
     timezone TEXT DEFAULT 'Asia/Shanghai',
-    -- 选填说明。不写 NOT NULL 也不写 DEFAULT ''：没填就是 NULL，
-    -- 和「填了但内容是空串」是两回事，读的时候好区分
     description TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
