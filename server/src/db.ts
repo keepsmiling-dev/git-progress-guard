@@ -1,8 +1,23 @@
 import Database from 'better-sqlite3'
 import path from 'node:path'
+import fs from 'node:fs'
 
-// 数据库绝对路径
-const dbPath = path.join(process.cwd(), 'data.db')
+/* 数据库固定放 server/data.db，用本文件的位置定位，不用 process.cwd()。
+   cwd 是「在哪儿敲的命令」，不是「代码在哪儿」：在仓库根目录跑
+   npx tsx server/src/index.ts 和在 server/ 里跑，cwd 不同，
+   data.db 就会落到两个地方——看起来就像数据丢了。
+
+   用 __dirname 而不是 import.meta.url：后端是 CJS
+   （package.json 里 type: commonjs，tsx 把 import 转成 require），
+   tsconfig 的 module 也是 commonjs，写 import.meta.url 直接编译不过
+   （TS1470）。__dirname 由 @types/node 声明，运行时也真有 */
+const dbPath = path.join(__dirname, '..', 'data.db')
+
+/* SQLite 不会自己建目录，父目录不存在时 new Database() 直接
+   报 SQLITE_CANTOPEN。现在路径是 server/，这个目录一定存在，
+   这一行是防着以后把库挪进子目录；recursive 对已存在的目录是空操作 */
+fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+
 // 新建数据库
 export const db = new Database(dbPath)
 

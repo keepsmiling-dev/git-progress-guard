@@ -131,9 +131,11 @@
           <template v-else>
             <div v-for="task in tasks" :key="task.id" class="table-row">
               <div class="cell-name">{{ task.title }}</div>
-              <!-- 里程碑接口没做，先占位。将来用 task.milestone_id
-                   去 milestones 里查名字；置 NULL（里程碑被删）时仍是破折号 -->
-              <div>—</div>
+              <!-- 拿 milestone_id 去里程碑列表里翻名字（见 milestoneTitle）。
+                   里程碑还没加载完、任务本来就不关联、以及里程碑被删
+                   （外键 ON DELETE SET NULL 把这一列置成 NULL）三种情况
+                   都是破折号 -->
+              <div>{{ milestoneTitle(task.milestone_id) }}</div>
               <!-- 负责人 M1 没有这个概念：本地单人使用，任务不派给谁 -->
               <div>—</div>
               <!-- due_date 是 string | null，null 表示没定截止日期。
@@ -224,6 +226,25 @@
                 :value="option.value"
               >
                 {{ option.label }}
+              </option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="task-milestone">里程碑</label>
+            <!-- 选项的值绑定写成 :value="null" 而不是 value=""：
+                 表单里这一格是 number | null（见 script 的 TaskForm），
+                 静态的 value="" 经 v-model 交回来的是空字符串，
+                 类型上就不是 null，提交时还得再判一次空串。
+                 第一项当「不关联」用，所以没有单独的中文枚举映射 -->
+            <select id="task-milestone" v-model="form.milestoneId" class="field-control">
+              <option :value="null">不关联里程碑</option>
+              <option
+                v-for="milestone in milestones"
+                :key="milestone.id"
+                :value="milestone.id"
+              >
+                {{ milestone.title }}
               </option>
             </select>
           </div>
@@ -655,6 +676,21 @@ onMounted(() => {
   void loadMilestones()
 })
 
+/* ---------- 任务表格的「里程碑」列 ---------- */
+/* 任务只存 milestone_id，名字要从上面那份里程碑列表里翻。
+   两种查不到的情况都回破折号：本来就没关联（NULL），
+   以及里程碑已经被删了——外键 ON DELETE SET NULL 会把这一列置成 NULL，
+   所以第二种其实也是 NULL，不用单独判。
+
+   放在这里而不是离任务表格更近的地方：它要读的 milestones 在上面刚声明完，
+   再往上就成一个「用了还没声明的变量」的写法了（虽然函数调用发生在渲染时，
+   不会真的报错，读起来是另一回事） */
+function milestoneTitle(id: number | null): string {
+  if (id === null) return '—'
+  const milestone = milestones.value.find((item) => item.id === id)
+  return milestone ? milestone.title : '—'
+}
+
 /* ---------- 任务弹窗（新建 / 编辑共用） ---------- */
 /* 入口有两个：PlanView 页头的「新建任务」按钮（经下面的 defineExpose 调进来），
    和任务表格每行的「编辑」。两种用法共用这一个弹窗、一份表单、一次提交，
@@ -676,6 +712,11 @@ const isEditing = computed(() => editingTaskId.value !== null)
 interface TaskForm {
   title: string
   status: string
+  /* 关联的里程碑 id，null 表示不关联。选填字段用 null 而不是空串，
+     和另外两个 string | null 的列（dueDate / doneCriteria）用空串
+     不一样：那一列在库里本来就是字符串（空串存成 NULL 由后端转），
+     这一列是 number | null，中间态只能落在 null 上 */
+  milestoneId: number | null
   weight: string | number
   dueDate: string
   doneCriteria: string
@@ -686,6 +727,7 @@ interface TaskForm {
 const INITIAL_FORM: TaskForm = {
   title: '',
   status: 'not_started',
+  milestoneId: null,
   weight: '1',
   dueDate: '',
   doneCriteria: '',
@@ -792,6 +834,9 @@ function openEditForm(task: Task): void {
   openModal({
     title: task.title,
     status: task.status,
+    /* 这一列读回来就是 number | null，和表单里的类型一致，
+       不像另外两个 string | null 的列那样要 ?? '' 转一次 */
+    milestoneId: task.milestone_id,
     weight: task.weight,
     dueDate: task.due_date ?? '',
     doneCriteria: task.done_criteria ?? '',
@@ -822,6 +867,14 @@ async function handleSubmit(): Promise<void> {
   const payload: CreateTaskInput = {
     title: form.value.title.trim(),
     status: form.value.status,
+    /* 选中的里程碑 id，null 就是「不关联」。
+       这里必须显式传 null，不能像 weight 那样省略：
+       新建时省略和传 null 结果一样（后端都存 NULL），
+       编辑时不一样——PUT 只改传进来的字段，省掉就是保持原值，
+       用户把下拉拨回「不关联」再保存会什么都没发生。
+       null 能过 JSON.stringify（undefined 会被丢掉），后端
+       resolveMilestone 收到 null 存成 NULL */
+    milestoneId: form.value.milestoneId,
     weight: isEditing.value && weight === undefined ? 1 : weight,
     /* 空日期、空验收标准传空串，不传 undefined。
        新建时两种写法结果一样（后端把空串和缺字段都存成 NULL），
@@ -1599,8 +1652,8 @@ defineExpose({ openForm, openMilestoneForm })
   color: $color-text-primary;
 }
 
-/* 五个字段的高度加起来可能超过可视高度，所以滚动放在这一层：
-   头部和底部原地不动，只有表单区滚 */
+/* 字段总高可能超过可视高度（任务那个弹窗有六个字段），
+   所以滚动放在这一层：头部和底部原地不动，只有表单区滚 */
 .modal-body {
   display: flex;
   flex-direction: column;

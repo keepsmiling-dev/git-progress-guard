@@ -45,7 +45,12 @@ export interface CreateTaskInput {
   status?: string
   weight?: number
   dueDate?: string
-  milestoneId?: number
+  /* number | null：null 表示「不关联里程碑」，后端把它存成 NULL
+     （见 server/src/routes/tasks.ts 的 resolveMilestone，
+     它把 null / undefined / 空串一并当「清空」处理）。
+     省掉这个字段和显式传 null 在 POST 上结果一样，
+     但在 PUT 上不一样——PUT 只改传进来的字段，省掉就是保持原值 */
+  milestoneId?: number | null
   doneCriteria?: string
 }
 
@@ -58,7 +63,10 @@ export interface UpdateTaskInput {
   status?: string
   weight?: number
   dueDate?: string
-  milestoneId?: number
+  /* 理由同 CreateTaskInput 里那一处的注释。这里更需要 null：
+     编辑时把下拉拨回「不关联」，只有显式传 null 才改得掉，
+     省略这个字段会被后端当成「没改动」原样留着 */
+  milestoneId?: number | null
   doneCriteria?: string
 }
 

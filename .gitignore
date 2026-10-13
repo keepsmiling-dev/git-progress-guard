@@ -6,11 +6,13 @@ dist/
 dist-ssr/
 *.tsbuildinfo
 
-# Runtime data (SQLite database created by server/src/db.ts)
-data.db
-data.db-journal
-data.db-wal
-data.db-shm
+# Runtime data：SQLite 库，位置见 server/src/db.ts。
+# 开头的 / 是相对本文件所在目录（仓库根），只匹配 server/ 下的，
+# 不写 / 的话任何一层目录里的 *.db 都会被忽略
+/server/*.db
+# 附带文件：journal/wal/shm 三个运行时文件，以及手动备份的 data.db.bak
+/server/*.db-*
+/server/*.db.*
 
 # 本地临时文件：测接口用的请求体和一次性脚本。
 # check.js 里有 DELETE 语句，是手动清数据用的，不能进版本库

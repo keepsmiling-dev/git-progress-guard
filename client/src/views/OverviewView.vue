@@ -71,7 +71,14 @@
                 class="project-table-row"
               >
                 <div>
-                  <div class="project-name">{{ project.name }}</div>
+                  <!-- 项目名可点，进详情页（/projects/:id）。
+                       用 button 而不是 div + @click：只有 button 自带键盘
+                       焦点和回车触发，不用自己补 tabindex 和 keydown。
+                       也不是 <RouterLink>——设计稿上这是表格里的一行文字，
+                       不是带下划线的链接排版 -->
+                  <button type="button" class="project-name" @click="goDetail(project.id)">
+                    {{ project.name }}
+                  </button>
                   <div class="project-branch">{{ project.branch }}</div>
                 </div>
                 <div>
@@ -255,6 +262,12 @@ const router = useRouter()
    读不出这个动作叫什么、要去哪 */
 function goAddProject(): void {
   router.push('/add-project')
+}
+
+/* 点项目名进该项目详情页。地址里带项目 id，和侧栏「项目详情」
+   指向同一套路由（MainLayout 里先写死 1，见那边的 TODO） */
+function goDetail(id: number): void {
+  router.push(`/projects/${id}`)
 }
 
 /* ---------- 项目表格：接 GET /api/projects ---------- */
@@ -791,10 +804,31 @@ $review-table-columns: 1fr 1.5fr 1fr 1fr 1.5fr 0.8fr;
   color: $color-text-secondary;
 }
 
-/* 项目列第一行：项目名加粗 */
+/* 项目列第一行：项目名加粗，可点击进详情页。
+   它是 button，要先把浏览器默认按钮外观抹掉，再按这行文字本来的
+   样子重设——其中 font-size / font-family 必须显式继承：
+   button 不继承父级字体，UA 会给一套自己的（13.33px 系统字体）。
+   颜色默认跟其他列一样是主色黑，hover 才变蓝，「可点」这件事
+   靠手型和变色一起提示，不用下划线——表格里一条下划线的文字
+   会显得像页脚链接 */
 .project-name {
+  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
   font-weight: 600;
   line-height: 18px;
+  /* 按钮文字默认居中，这里要左对齐，才和其他行的文字同一起点 */
+  text-align: left;
+  color: $color-text-primary;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  /* 只过渡 color：cursor 是瞬间切换的属性，写进 transition 没有意义 */
+  transition: color 0.15s;
+
+  &:hover {
+    color: $color-primary;
+  }
 }
 
 /* 项目列第二行：分支，小字灰色。

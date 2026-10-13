@@ -8,7 +8,12 @@
         <div class="group-title">工作空间</div>
 
         <nav class="menu">
-          <RouterLink v-for="item in menu" :key="item.path" :to="item.path" class="menu-item">
+          <RouterLink
+            v-for="item in menu"
+            :key="item.name"
+            :to="{ name: item.name, params: item.params }"
+            class="menu-item"
+          >
             <van-icon :name="item.icon" class="menu-item-icon" />
             <span>{{ item.label }}</span>
           </RouterLink>
@@ -67,26 +72,32 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { Icon as VanIcon } from 'vant'
 import 'vant/es/icon/style/index'
 
+/* 菜单项：路由名 + 图标。显示的文字不写在这里，统一从路由的 meta.title 取
+   （router/index.ts）——侧栏和面包屑说的是同一件事，两边各存一份中文，
+   改一处漏一处不会报错，只会让两个地方说法不一致 */
 interface MenuItem {
-  path: string
-  label: string
+  name: string
   icon: string
+  /* 只有项目详情带参数（/projects/:id）。M1 先写死项目 1——
+     左侧栏的仓库列表还是占位的（repos），选中项没有真的跟项目 id 对上。
+     TODO(M2): 仓库列表接 GET /api/projects，这个 id 改成跟着选中仓库的 id 走 */
+  params?: { id: number }
 }
 
-const menu: MenuItem[] = [
-  { path: '/overview', label: '项目总览', icon: 'apps-o' },
-  { path: '/detail', label: '项目详情', icon: 'orders-o' },
-  { path: '/plan', label: '项目计划', icon: 'todo-list-o' },
-  { path: '/git', label: 'Git 审查', icon: 'cluster-o' },
-  { path: '/report', label: '审查报告', icon: 'records-o' },
-  { path: '/reminder', label: '提醒', icon: 'bell' },
-  { path: '/settings', label: '设置', icon: 'setting-o' },
-  { path: '/add-project', label: '添加项目', icon: 'plus' },
-  { path: '/status-example', label: '状态示例', icon: 'info-o' },
+const MENU_DEFS: MenuItem[] = [
+  { name: 'overview', icon: 'apps-o' },
+  { name: 'detail', icon: 'orders-o', params: { id: 1 } },
+  { name: 'plan', icon: 'todo-list-o' },
+  { name: 'git', icon: 'cluster-o' },
+  { name: 'report', icon: 'records-o' },
+  { name: 'reminder', icon: 'bell' },
+  { name: 'settings', icon: 'setting-o' },
+  { name: 'add-project', icon: 'plus' },
+  { name: 'status-example', icon: 'info-o' },
 ]
 
 const repos = ['Atlas 工作台', 'Moonlight API', 'UI 组件库']
@@ -95,10 +106,20 @@ const repos = ['Atlas 工作台', 'Moonlight API', 'UI 组件库']
 const selectedRepo = ref(repos[0])
 
 const route = useRoute()
+const router = useRouter()
 
-const currentTitle = computed(
-  () => menu.find((item) => item.path === route.path)?.label ?? '',
-)
+/* 补上显示文字。这里按名字查路由表，不能用 route.meta——菜单要的是「别的
+   路由」的标题，不是当前路由的。名字写错时 resolve 直接抛错（消息是
+   "No match for ..."），不是返回一条空路由，这里不兜底：
+   写错的名字是配置错误，当场炸出来比侧栏静默少一行好查 */
+const menu = MENU_DEFS.map((item) => ({
+  ...item,
+  label: router.resolve({ name: item.name, params: item.params }).meta.title ?? '',
+}))
+
+/* 面包屑。按 meta.title 取，不看 route.path——
+   /projects/:id 这种带参数的路由，path 和菜单里写的对不上 */
+const currentTitle = computed(() => route.meta.title ?? '')
 
 // 占位数据，M1 未接后端，时区写死
 const timezone = 'Asia/Shanghai'
