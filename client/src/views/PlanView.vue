@@ -288,7 +288,7 @@ async function handleCreateMilestone(): Promise<void> {
 /* ---------- 窄屏 ---------- */
 /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节）。默认那条约 26px 高，
    是给鼠标的尺寸，手指点起来太窄 */
-@media (max-width: $breakpoint-mobile) {
+@media (max-width: $breakpoint-md) {
   .tab {
     /* 去掉下边距、改用 min-height 撑高：文字因此在 44px 里垂直居中，
        而不是贴着顶部、下面留一大块空白。

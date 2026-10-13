@@ -67,14 +67,30 @@
         <RouterView />
       </div>
     </div>
+
+    <!-- 移动端底部导航。只在 ≤ $breakpoint-md 显示，桌面端由 CSS 隐藏，
+         桌面布局（左侧栏 + 内容区）不受影响。
+         加 route：点击时自己 push，并且按当前路由高亮——不用手写 active -->
+    <van-tabbar class="tabbar" route fixed safe-area-inset-bottom>
+      <van-tabbar-item
+        v-for="tab in tabs"
+        :key="tab.name"
+        :to="{ name: tab.name }"
+        :icon="tab.icon"
+      >
+        {{ tab.label }}
+      </van-tabbar-item>
+    </van-tabbar>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { Icon as VanIcon } from 'vant'
+import { Icon as VanIcon, Tabbar as VanTabbar, TabbarItem as VanTabbarItem } from 'vant'
 import 'vant/es/icon/style/index'
+import 'vant/es/tabbar/style/index'
+import 'vant/es/tabbar-item/style/index'
 
 /* 菜单项：路由名 + 图标。显示的文字不写在这里，统一从路由的 meta.title 取
    （router/index.ts）——侧栏和面包屑说的是同一件事，两边各存一份中文，
@@ -98,6 +114,22 @@ const MENU_DEFS: MenuItem[] = [
   { name: 'settings', icon: 'setting-o' },
   { name: 'add-project', icon: 'plus' },
   { name: 'status-example', icon: 'info-o' },
+]
+
+/* 底部导航的 4 项。label 比侧栏短（「总览」而非 meta.title 的「项目总览」）：
+   手机上一行要塞 4 个 Tab，位置是固定的窄，所以这里另写一份短标签，
+   不从 meta.title 取。图标与侧栏同一套，同一个页面在两处导航里图形一致 */
+interface TabItem {
+  name: string
+  icon: string
+  label: string
+}
+
+const tabs: TabItem[] = [
+  { name: 'overview', icon: 'apps-o', label: '总览' },
+  { name: 'plan', icon: 'todo-list-o', label: '计划' },
+  { name: 'git', icon: 'cluster-o', label: 'Git' },
+  { name: 'settings', icon: 'setting-o', label: '设置' },
 ]
 
 const repos = ['Atlas 工作台', 'Moonlight API', 'UI 组件库']
@@ -372,6 +404,71 @@ const today = new Date().toLocaleDateString('zh-CN')
   .content {
     /* 高度交由内容决定 */
     height: auto;
+  }
+}
+
+/* ---------- 底部导航 ---------- */
+/* 桌面端整块隐藏：桌面是「左侧栏 + 内容区」，底部导航不该出现。
+   这里靠 CSS 而不是 v-if 切换显示，和 CLAUDE.md 第六点五节
+   「同一套组件，靠媒体查询切换显示」保持一致 */
+.tabbar {
+  display: none;
+
+  /* 颜色从 variables.scss 取，不跟着 Vant 默认的蓝/黑走。
+     这两个是 Vant 自己声明的变量，覆盖在根元素上即可，
+     不用去改 .van-tabbar-item 的样式 */
+  --van-tabbar-item-active-color: #{$color-primary};
+  --van-tabbar-item-text-color: #{$color-text-regular};
+  --van-border-color: #{$color-border};
+}
+
+/* ---------- 移动端（≤ $breakpoint-md） ---------- */
+@media (max-width: $breakpoint-md) {
+  /* 侧栏整体隐藏，导航改由底部 Tab 承担 */
+  .sidebar {
+    display: none;
+  }
+
+  /* 侧栏 display: none 后 .main 自然占满全宽，不用再写宽度规则 */
+  .tabbar {
+    display: flex;
+  }
+
+  /* 顶栏左右内边距跟着内容区一起降到 16px。
+     不跟着改的话，面包屑在 24px、下面的内容在 16px，整页左侧会出现
+     一条 8px 的错位——顶栏高度不变，只收窄左右 */
+  .topbar {
+    padding: 0 $content-padding-mobile;
+  }
+
+  /* 面包屑只留当前页名：「工作空间 / 项目总览」→「项目总览」。
+     前缀和分隔符一起隐藏，剩下的「项目总览」正好接替了
+     「我在哪一页」这个信息，层级关系在窄屏上没那么重要
+
+     这里是 display: none 而不是 v-if：两者都只是不显示，但 v-if 要靠 JS
+     判断一次屏宽（又多一份「当前是不是移动端」的状态，和 CSS 各说各话），
+     拖窗口或转屏时还得自己监听 resize。CSS 交给媒体查询一次说清 */
+  .breadcrumb-root,
+  .breadcrumb-sep {
+    display: none;
+  }
+
+  /* 日期和时区：窄屏上这两条和面包屑抢同一行，加起来约 170px。
+     代价小、收益明确——要精确日期下面各页的卡片里都有 */
+  .topbar-meta {
+    display: none;
+  }
+
+  .content {
+    /* 桌面 24px 在窄屏太占地方，换 16px */
+    padding: $content-padding-mobile;
+    // 底部的 tabbar 是 position: fixed，不占文档流，会盖住内容末尾。
+    // 把「tabbar 高度 + 安全区」补成下内边距，最后一行才滚得出来。
+    // 高度读 Vant 的变量而不是写死 50px：Vant 改高度这里跟着走
+    padding-bottom: calc(
+      #{$content-padding-mobile} + var(--van-tabbar-height, 50px) +
+        env(safe-area-inset-bottom)
+    );
   }
 }
 </style>

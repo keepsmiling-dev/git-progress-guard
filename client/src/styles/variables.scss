@@ -2,9 +2,14 @@
 $sidebar-width: 240px;
 $topbar-height: 60px;
 $content-padding: 24px;
-$breakpoint-mobile: 768px;
+// 移动端内容区内边距。桌面 24px 在 375px 宽的屏上左右就吃掉 48px，
+// 换成 16px（CLAUDE.md 第六点五节）
+$content-padding-mobile: 16px;
+// 断点。桌面优先：先按 1440px 设计稿写桌面样式，再用这两个断点往下覆盖
 // 窄屏断点：总览页在此宽度及以下放弃「固定视口 + 卡片内滚动」，改为整页滚动
 $breakpoint-lg: 1200px;
+// 移动端断点：隐藏左侧栏、改用底部导航（见 MainLayout.vue）
+$breakpoint-md: 768px;
 // 内容区最小高度。视口比它矮时，内容区自己内部滚动，
 // 而不是把卡片压扁；页面（侧栏、顶栏）保持不动
 $content-min-height: 700px;

@@ -1749,7 +1749,7 @@ defineExpose({ openForm, openMilestoneForm })
   }
 }
 
-@media (max-width: $breakpoint-mobile) {
+@media (max-width: $breakpoint-md) {
   /* 四等分在窄屏放不下：375px 减掉页面内边距和边框，每份只有约 74px，
      「功能联调」这三个字连同左右 16px 内边距都装不进去。
      改成一行一列（CLAUDE.md 第六点五节），卡片结构不变。
