@@ -55,19 +55,9 @@
     <div v-else-if="error" class="page-state page-state--error">{{ error }}</div>
 
     <!-- ---------- 统计方块 ---------- -->
-    <!-- 和项目计划页（TasksMilestonesTab）的四个统计方块同一套结构：
-         一张卡片内部四等分，相邻两份之间一条竖线。
-         不是四个方块各一张卡：这四个数是一组。
+    <!-- 和项目详情页 / 项目计划页共用 StatsCard。
          四个数都由最近一条快照现算（见 script 里的 stats） -->
-    <div v-if="ready" class="stats">
-      <div v-for="stat in stats" :key="stat.label" class="stat">
-        <div class="stat-label">{{ stat.label }}</div>
-        <div class="stat-value" :class="{ 'stat-value--text': stat.compact }">
-          {{ stat.value }}
-        </div>
-        <div class="stat-note">{{ stat.note }}</div>
-      </div>
-    </div>
+    <StatsCard v-if="ready" :items="stats" />
 
     <!-- 状态提示：还没有快照，或刚才那次审查没采到东西。
          文案和优先级都在 script 的 notice 里，这里只负责显示 -->
@@ -236,8 +226,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Icon as VanIcon } from 'vant'
+// Vant 按需引入：组件的样式要自己带进来，同 MainLayout.vue
 import 'vant/es/icon/style/index'
 import { getSnapshots, runReview, type Snapshot } from '@/api/snapshots'
+/* 统计方块的形状也跟着组件走：这一页拼出来的四个方块直接喂给 StatsCard，
+   字段名只在那一个地方定义 */
+import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 
 /* ---------- 当前项目 ---------- */
 /* M1 只跑单项目：页面写死项目 1，和项目计划页（TasksMilestonesTab 的
@@ -450,17 +444,7 @@ function changeBreakdown(files: string[]): string {
 }
 
 /* ---------- 统计方块 ---------- */
-interface StatItem {
-  label: string
-  value: string
-  note: string
-  /* 分支名是文字不是数字，字号要小一档。用一个标志位而不是去比 label 文案
-     ——文案是会被改的展示层内容，拿它当判断条件，改一个字就静默失效
-     （同 TasksMilestonesTab 的 PlanStat） */
-  compact?: boolean
-}
-
-const stats = computed<StatItem[]>(() => {
+const stats = computed<StatsItem[]>(() => {
   const snapshot = latest.value
   /* 只有采集成功的那条快照带得动事实。失败的那条里除 error_message 外
      所有字段都是 null（collector.ts 的 failed()），一条快照都没有时更是什么都没有。
@@ -477,7 +461,7 @@ const stats = computed<StatItem[]>(() => {
       /* 空仓库拿得到分支名、拿不到 HEAD，两件事分开判：
          只有这个值真的没有时才显示破折号 */
       value: snapshot?.branch ?? '—',
-      note: head === null ? '—' : `HEAD ${head.slice(0, 7)}`,
+      sub: head === null ? '—' : `HEAD ${head.slice(0, 7)}`,
       compact: true,
     },
     {
@@ -487,14 +471,14 @@ const stats = computed<StatItem[]>(() => {
          changed_files 不收 ?? 那类，未跟踪只由 untracked_count 给数量）。
          两处口径不一致的话，卡片会比下面那张表多出几行，界面上当场对不上 */
       value: collected ? String(changed?.length ?? 0) : '—',
-      note: collected ? changeBreakdown(changed ?? []) : '—',
+      sub: collected ? changeBreakdown(changed ?? []) : '—',
     },
     {
       label: '未跟踪',
       /* 后端只存了数量、没存文件名（数据模型里就是 untracked_count 这一列），
          所以小字只能交代口径，说不出是哪些文件 */
       value: collected ? String(snapshot?.untracked_count ?? 0) : '—',
-      note: collected ? '未纳入版本库' : '—',
+      sub: collected ? '未纳入版本库' : '—',
     },
     {
       label: '上次审查',
@@ -502,7 +486,7 @@ const stats = computed<StatItem[]>(() => {
          不是一回事：最近一次失败时，那个时间点并没有采到东西，
          副标题会往前找回更早的那次成功（见 lastSuccessText） */
       value: at === null ? '—' : formatClock(at),
-      note: at === null ? '—' : formatDay(at),
+      sub: at === null ? '—' : formatDay(at),
     },
   ]
 })
@@ -786,66 +770,8 @@ const activityFrom = '9月15日'
 }
 
 /* ---------- 统计方块 ---------- */
-/* 一张卡片，内部四等分。边框和圆角在外层，内部分割靠 .stat 之间的竖线。
-   高度写定值而不是百分比：这个页面没有 Tab，上方只有标题区一行，
-   拿不到一个稳定的比例参照（项目计划页那边有 Tab 内容区的高度可用） */
-.stats {
-  display: flex;
-  /* shrink 写 0 而不是默认的 1：空间紧张时这一块不许被压扁，
-     要被压的是下面两栏里的卡片 */
-  flex: 0 0 auto;
-  height: 104px;
-  background: $color-bg-page;
-  border: 1px solid $color-border;
-  border-radius: 6px;
-}
-
-.stat {
-  /* basis 为 0：四份平分整宽，和各自内容多长无关。
-     不写 0% 的话（即 flex: 1）basis 是 auto，会先按内容宽度分配余量，
-     说明文字最长的那份会被撑得比另外三份宽 */
-  flex: 1 1 0%;
-  /* min-width: 0 不能省：flex 项的最小宽度默认是 auto（= 内容宽度），
-     不加的话下面 .stat-value 的单行省略号不会生效，方块被长文本顶宽 */
-  min-width: 0;
-  padding: 16px;
-
-  /* 相邻两份之间的 1px 竖线。
-     用 & + & 而不是每份都加 border-left：第一份不用再抹掉自己的左边线，
-     「只有相邻之间才有线」这条规则本身就写在选择器里了 */
-  & + & {
-    border-left: 1px solid $color-border;
-  }
-}
-
-.stat-label {
-  font-size: 12px;
-  color: $color-text-secondary;
-}
-
-.stat-value {
-  margin-top: 8px;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: $color-text-primary;
-  /* 单行 + 省略号：22px 的数值一旦折行，那一段会明显比旁边两块臃肿，
-     而且下面的说明会被顶下去 */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  /* 分支名这一类文字值。只改字号，字重和颜色和数字保持一致 */
-  &--text {
-    font-size: 16px;
-  }
-}
-
-.stat-note {
-  margin-top: 4px;
-  font-size: 11px;
-  color: $color-text-secondary;
-}
+/* 外观和内部排布都在 StatsCard 里（三个页面共用）。
+   另外 ≤768px 那一档（2×2）也在那个组件里，这一页不用再写 */
 
 /* ---------- 两栏区 ---------- */
 .two-columns {

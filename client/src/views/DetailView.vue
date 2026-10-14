@@ -38,25 +38,15 @@
     </header>
 
     <!-- ---------- 统计方块 ---------- -->
-    <!-- 加载中和失败各占一条，高度和 .stats 一样（见 style），换上去时
-         下面的内容不会跳一下。
+    <!-- 加载中和失败各占一条，高度和上面那个 StatsCard 一样（见 style），
+         换上去时下面的内容不会跳一下。
          这四个数分属三个接口：完成率和当前节点来自 /stats，
          仓库来自最近一条快照，本次判断是 AI 评估（M3），恒为破折号 -->
     <div v-if="statsLoading" class="section-state">加载中...</div>
     <div v-else-if="statsError" class="section-state section-state--error">{{ statsError }}</div>
 
-    <!-- 和项目计划页（TasksMilestonesTab）/ Git 审查页同一套结构：
-         一张卡片内部四等分，相邻两份之间一条竖线。
-         不是四个方块各一张卡：这四个数是一组，拆开会被拉散 -->
-    <div v-else class="stats">
-      <div v-for="stat in stats" :key="stat.label" class="stat">
-        <div class="stat-label">{{ stat.label }}</div>
-        <div class="stat-value" :class="{ 'stat-value--text': stat.compact }">
-          {{ stat.value }}
-        </div>
-        <div class="stat-note">{{ stat.note }}</div>
-      </div>
-    </div>
+    <!-- 和项目计划页（TasksMilestonesTab）/ Git 审查页共用 StatsCard -->
+    <StatsCard v-else :items="stats" />
 
     <!-- 快照那条线自己的提示。统计方块本身还在——完成率和当前节点不依赖快照，
          只有「仓库」那一格跟着变成破折号。失败和「还没有记录」分开说：
@@ -256,6 +246,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+/* 统计方块的形状也跟着组件走：四个方块拼出来的东西直接喂给 StatsCard，
+   字段名只在那一个地方定义 */
+import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 import { getProjects, type Project } from '@/api/projects'
 import { getProjectStats, type ProjectStats } from '@/api/stats'
 import { getMilestones, type Milestone } from '@/api/milestones'
@@ -547,20 +540,10 @@ const activeTabLabel = computed(
 )
 
 /* ---------- 统计方块 ---------- */
-interface StatItem {
-  label: string
-  value: string
-  note: string
-  /* 文字值（节点名、提交号）比数字小一档。用一个标志位而不是去比 label 文案
-     ——文案是会被改的展示层内容，拿它当判断条件，改一个字就静默失效
-     （同 GitView 的 StatItem） */
-  compact?: boolean
-}
-
 /* 四个数分属三个来源，各自缺了都回破折号，谁也不顶替谁。
    计划完成率和当前节点来自 /stats，仓库来自最近一条快照；
    「本次判断」是 AI 评估，M1 没有，恒为破折号 */
-const stats = computed<StatItem[]>(() => {
+const stats = computed<StatsItem[]>(() => {
   const data = projectStats.value
   const snapshot = latest.value
   /* 只有采集成功的那条快照带得动事实。失败的那条里除 error_message 外
@@ -580,7 +563,7 @@ const stats = computed<StatItem[]>(() => {
       /* 说明只陈述另外两个计数，不拿它们去推上面那个百分比：
          完成率的分子分母都是**权重**之和（铁律 4），
          和任务条数之间本来就不该有算术关系（api/stats.ts 里写了这件事） */
-      note:
+      sub:
         data === null
           ? '—'
           : `${data.done_count} 项已完成 · ${data.in_progress_count} 项进行中`,
@@ -592,7 +575,7 @@ const stats = computed<StatItem[]>(() => {
          （见 server/src/routes/stats.ts 的 selectNextMilestone）。
          这里不重复显示日期——那要再查一次里程碑列表，
          而两个接口给的可能不是同一个里程碑 */
-      note: nextMilestone === null ? '—' : '未完成里最早到期',
+      sub: nextMilestone === null ? '—' : '未完成里最早到期',
       compact: true,
     },
     {
@@ -600,7 +583,7 @@ const stats = computed<StatItem[]>(() => {
       /* 空仓库拿得到分支名、拿不到 HEAD，两件事分开判：
          只有这个值真的没有时才显示破折号（同 GitView 的分支那格） */
       value: head === null ? '—' : head.slice(0, 7),
-      note: collected ? `${branch ?? '—'} · 工作区 ${changed?.length ?? 0} 处变更` : '—',
+      sub: collected ? `${branch ?? '—'} · 工作区 ${changed?.length ?? 0} 处变更` : '—',
       compact: true,
     },
     {
@@ -608,7 +591,7 @@ const stats = computed<StatItem[]>(() => {
       /* AI 评估（六字段里的 status）M3 才接。这里不给「按计划」这类兜底值：
          那是个具体判断，没有证据就不该替系统表态（铁律 7） */
       value: '—',
-      note: '—',
+      sub: '—',
       compact: true,
     },
   ]
@@ -902,23 +885,10 @@ const gitRows = computed<GitRow[]>(() => {
 }
 
 /* ---------- 统计方块 ---------- */
-/* 一张卡片，内部四等分。边框和圆角在外层，内部分割靠 .stat 之间的竖线。
-   高度写定值而不是百分比：这一页拿不到一个稳定的比例参照
-   （项目计划页那边有 Tab 内容区的高度可用） */
-.stats {
-  display: flex;
-  /* shrink 写 0 而不是默认的 1：空间紧张时这一块不许被压扁，
-     要被压的是下面两栏里的卡片 */
-  flex: 0 0 auto;
-  height: 104px;
-  background: $color-bg-page;
-  border: 1px solid $color-border;
-  border-radius: 6px;
-}
-
-/* 统计方块那一整条的加载中 / 加载失败。高度和上下的边框、圆角都照抄 .stats：
-   它换掉的就是那一块，尺寸一样才不会在数据到的瞬间把下面内容顶一下。
-   两个值要一起改——这件事没法用一个变量表达得更清楚 */
+/* 外观和内部排布都在 StatsCard 里（三个页面共用），这里只留这一页的加载态。
+   它换掉的就是 StatsCard 那一块，所以高度、边框、圆角都照它抄一遍：
+   尺寸一样，数据到的瞬间下面的内容才不会跳一下。
+   104px 是 StatsCard 的默认高度，两边要一起改 */
 .section-state {
   display: flex;
   align-items: center;
@@ -935,53 +905,6 @@ const gitRows = computed<GitRow[]>(() => {
   &--error {
     color: $color-danger;
   }
-}
-
-.stat {
-  /* basis 为 0：四份平分整宽，和各自内容多长无关。
-     不写 0% 的话（即 flex: 1）basis 是 auto，会先按内容宽度分配余量，
-     说明文字最长的那份会被撑得比另外三份宽 */
-  flex: 1 1 0%;
-  /* min-width: 0 不能省：flex 项的最小宽度默认是 auto（= 内容宽度），
-     不加的话下面 .stat-value 的单行省略号不会生效，方块被长文本顶宽 */
-  min-width: 0;
-  padding: 16px;
-
-  /* 相邻两份之间的 1px 竖线。
-     用 & + & 而不是每份都加 border-left：第一份不用再抹掉自己的左边线，
-     「只有相邻之间才有线」这条规则本身就写在选择器里了 */
-  & + & {
-    border-left: 1px solid $color-border;
-  }
-}
-
-.stat-label {
-  font-size: 12px;
-  color: $color-text-secondary;
-}
-
-.stat-value {
-  margin-top: 8px;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: $color-text-primary;
-  /* 单行 + 省略号：22px 的数值一旦折行，那一段会明显比旁边两块臃肿，
-     而且下面的说明会被顶下去 */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  /* 节点名、提交号这一类文字值。只改字号，字重和颜色和数字保持一致 */
-  &--text {
-    font-size: 16px;
-  }
-}
-
-.stat-note {
-  margin-top: 4px;
-  font-size: 11px;
-  color: $color-text-secondary;
 }
 
 /* ---------- 提示行 ---------- */

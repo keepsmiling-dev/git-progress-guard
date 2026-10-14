@@ -8,17 +8,10 @@
        顶部四个统计方块走 GET /api/projects/:id/stats -->
   <div class="tab-content">
     <!-- ---------- 一、四个统计方块 ---------- -->
-    <!-- 一张卡片内部四等分，相邻两份之间一条竖线。
-         不是四个方块各一张卡：这四个数是一组，拆成四张卡会把它们拉散 -->
-    <div class="stats">
-      <div v-for="stat in stats" :key="stat.label" class="stat">
-        <div class="stat-label">{{ stat.label }}</div>
-        <div class="stat-value" :class="{ 'stat-value--text': stat.compact }">
-          {{ stat.value }}
-        </div>
-        <div class="stat-note">{{ stat.note }}</div>
-      </div>
-    </div>
+    <!-- 和项目详情页 / Git 审查页共用 StatsCard：外观、内部分割和移动端那一档
+         都在那个组件里。这一页比那两页多的只有高度——这里按容器高度的百分比走，
+         见下面 style 里的 .stats -->
+    <StatsCard class="stats" :items="stats" />
 
     <!-- ---------- 二、里程碑卡片 ---------- -->
     <section class="card">
@@ -421,6 +414,9 @@ import {
   type Milestone,
 } from '@/api/milestones'
 import { getProjectStats, type ProjectStats } from '@/api/stats'
+/* 统计方块的形状也跟着组件走：这一页拼出来的四个方块直接喂给 StatsCard，
+   字段名只在那一个地方定义 */
+import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 
 /* ---------- 状态映射 ---------- */
 /* 状态值用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
@@ -472,18 +468,6 @@ function statusLabel(status: string): string {
   return STATUS_OPTIONS.find((option) => option.value === status)?.label ?? status
 }
 
-interface PlanStat {
-  label: string
-  value: string
-  /* 数值下面那行小字：交代这个数的口径或来历。
-     是给人解释用的，不是数值的重复 */
-  note: string
-  /* 里程碑名是文字不是数字，字号要小一档。
-     用一个标志位而不是去比 label 文案——文案是会被改的展示层内容，
-     拿它当判断条件，改一个字就静默失效（同 PlanView 里 Tab 名的处理） */
-  compact?: boolean
-}
-
 /* ---------- 三个请求的加载 ---------- */
 /* 里程碑、任务、统计都挂在一个项目下，共用这个写死的 id。
 
@@ -506,7 +490,7 @@ const statsData = ref<ProjectStats | null>(null)
    写成 computed 而不是在请求回来时拼一个数组存进 ref：拼一遍等于把
    「哪个字段进哪个方块」这层对应关系搬进请求回调，而回调离 template 很远，
    下次改展示就得去另一个地方改 */
-const stats = computed<PlanStat[]>(() => {
+const stats = computed<StatsItem[]>(() => {
   const data = statsData.value
 
   /* 四个方块是一组（见 template 上的注释），没拿到数就整组回「—」：
@@ -519,7 +503,7 @@ const stats = computed<PlanStat[]>(() => {
     {
       label: '计划完成率',
       value: data ? `${data.completion_rate}%` : '—',
-      note: '按任务权重计算',
+      sub: '按任务权重计算',
     },
     /* 「用户已验收」这个口径来自铁律 3：完成只能由用户确认，
        系统不能自己把任务标成完成。下面任务表的「验收」列
@@ -527,7 +511,7 @@ const stats = computed<PlanStat[]>(() => {
     {
       label: '已完成',
       value: data ? String(data.done_count) : '—',
-      note: '用户已验收',
+      sub: '用户已验收',
     },
     /* 原来那句「其中1项本周到期」是假数据编的，接上真接口就没有出处了：
        这个接口只回一个计数，不带到期信息。所以换成口径说明，
@@ -535,7 +519,7 @@ const stats = computed<PlanStat[]>(() => {
     {
       label: '进行中',
       value: data ? String(data.in_progress_count) : '—',
-      note: '状态为进行中',
+      sub: '状态为进行中',
     },
     /* 没有未完成的里程碑时 next_milestone 是 null，显示「—」。
        data 还没到时走的是同一条：undefined ?? '—' 也是「—」，
@@ -543,7 +527,7 @@ const stats = computed<PlanStat[]>(() => {
     {
       label: '下一里程碑',
       value: data?.next_milestone ?? '—',
-      note: '最近的未完成里程碑',
+      sub: '最近的未完成里程碑',
       compact: true,
     },
   ]
@@ -1152,76 +1136,22 @@ defineExpose({ openForm, openMilestoneForm })
 }
 
 /* ---------- 一、统计方块 ---------- */
-/* 一张卡片，内部四等分。边框和圆角在外层，内部分割靠 .stat 之间的竖线 */
-.stats {
-  display: flex;
-  /* 高度是定值、不参与伸缩。shrink 写 0 而不是默认的 1：
-     空间紧张时这一块不许被压扁，要被压的是下面两张卡的表格区 */
-  flex: 0 0 auto;
-  /* 高度按容器高度的百分比算（.tab-content 有确定的 100%）。
-     上下限的作用是「两头兜底」：窗口矮时不低于 80px，高时不超过 110px，
-     中间那段区间里就按 13.5% 走。
-     注意下限 80px < 内容实际需要的约 102px（标签 12px + 数值 22px +
-     说明 11px + 上下各 16px 内边距）。窗口矮到这个下限时说明那行会被裁掉，
-     这是「高度必须有界」换来的一致性，见交付说明 */
-  height: 13.5%;
-  min-height: 80px;
-  max-height: 110px;
-  background: $color-bg-page;
-  border: 1px solid $color-border;
-  border-radius: 6px;
-}
+/* 外观和内部排布都在 StatsCard 里（三个页面共用）。
+   这一页要覆盖的只有高度：那两页是 104px 定值，这里按容器高度的百分比算
+   （.tab-content 有确定的 100%），上下限两头兜底——窗口矮时不低于 80px，
+   高时不超过 110px，中间那段区间里按 13.5% 走。
+   注意下限 80px < 内容实际需要的约 102px（标签 12px + 数值 22px +
+   说明 11px + 上下各 16px 内边距）。窗口矮到这个下限时说明那行会被裁掉，
+   这是「高度必须有界」换来的一致性，见交付说明。
 
-.stat {
-  /* basis 为 0：四份平分整宽，和各自内容多长无关。
-     不写 0% 的话（即 flex: 1）basis 是 auto，会先按内容宽度分配余量，
-     「功能联调」那份会被撑得比另外三份宽 */
-  flex: 1 1 0%;
-  /* min-width: 0 不能省：flex 项的最小宽度默认是 auto（= 内容宽度），
-     不加的话下面 .stat-value 的单行省略号不会生效，方块被长文本顶宽 */
-  min-width: 0;
-  padding: 16px;
-
-  /* 相邻两份之间的 1px 竖线。
-     用 & + & 而不是每份都加 border-left：第一份不用再抹掉自己的左边线，
-     「只有相邻之间才有线」这条规则本身就写在选择器里了 */
-  & + & {
-    border-left: 1px solid $color-border;
-  }
-}
-
-.stat-label {
-  font-size: 12px;
-  color: $color-text-secondary;
-}
-
-.stat-value {
-  margin-top: 8px;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: $color-text-primary;
-  /* 单行 + 省略号：22px 的数值一旦折行，那一段会明显比旁边两块臃肿，
-     而且下面的说明会被顶下去 */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  /* 「下一里程碑」的值。只改字号，字重和颜色保持和数字一致 */
-  &--text {
-    font-size: 16px;
-  }
-}
-
-/* 说明。字号比标签再小一档，让它明显是附注而不是第二个数值。
-   这行允许折行：四份等高由 align-items 的默认 stretch 保证，
-   某一份的说明长到两行，其余的数值仍然和它对齐（各段顺序一样，
-   都从顶部开始排） */
-.stat-note {
-  margin-top: 4px;
-  font-size: 11px;
-  color: $color-text-secondary;
-}
+   选择器多写一层 .tab-content >：StatsCard 自己也有一条 .stats-card 的高度规则，
+   两份样的特异性本来就相同（类 + scoped 属性），谁生效取决于样式注入顺序。
+   多这一层就是把它压过去，不依赖那个顺序 */
+// .tab-content > .stats {
+//   height: 13.5%;
+//   min-height: 80px;
+//   max-height: 110px;
+// }
 
 /* ---------- 二、三、卡片 ---------- */
 /* 两张卡片外观完全一样，规则只写一份 */
@@ -1739,7 +1669,9 @@ defineExpose({ openForm, openMilestoneForm })
    高度退回 auto 之后 max-height 照样生效，会把三块硬夹在上下限之间，
    卡片里的行被直接切掉。所以这一档要专门把它们解除掉 */
 @media (max-width: $breakpoint-lg) {
-  .stats,
+  /* 选择器那一层 .tab-content > 的理由同上：要压过 StatsCard 的默认值。
+     ≤768px 那一档（2×2 网格）还要再压过这里的高度，见 StatsCard 里的注释 */
+  .tab-content > .stats,
   .card {
     /* height: auto 在这里其实是多余的一层保险（百分比本来就已失效），
        写出来是为了让「这一档回到内容高度」这件事在代码里看得见 */
@@ -1750,21 +1682,8 @@ defineExpose({ openForm, openMilestoneForm })
 }
 
 @media (max-width: $breakpoint-md) {
-  /* 四等分在窄屏放不下：375px 减掉页面内边距和边框，每份只有约 74px，
-     「功能联调」这三个字连同左右 16px 内边距都装不进去。
-     改成一行一列（CLAUDE.md 第六点五节），卡片结构不变。
-     竖排后四份加起来约 400px，比上面那一档的最小高度大得多，
-     高度完全由内容决定（那一档已经把高度和上限都解除了） */
-  .stats {
-    flex-direction: column;
-  }
-
-  .stat + .stat {
-    /* 竖排之后相邻两份是上下关系，分割线跟着从竖线改成横线。
-       只换边框方向，不去动 .stats 的边框和圆角 */
-    border-left: none;
-    border-top: 1px solid $color-border;
-  }
+  /* 统计方块的 2×2 网格、去掉分割线和 gap 都在 StatsCard 里，
+     这一页不用再写 */
 
   /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节）。默认那条约 18px 高，
      是给鼠标的尺寸 */
