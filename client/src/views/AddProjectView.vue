@@ -1,7 +1,8 @@
 <template>
   <!-- 表单已接上 v-model、前端必填校验和 POST /api/projects。
-       右边「连接检查」那一栏还是假数据：路径能不能读、是不是 Git 仓库，
-       要等后端能访问仓库之后才有真值 -->
+       右边「连接检查」点「下一步」后调 POST /api/projects/check，
+       三项的结果由后端给出（路径可访问 / 有效 Git 仓库 / 当前分支）；
+       「远端连接」M1 没有对应的后端检查，恒为「未检测」 -->
   <div class="add-project">
     <!-- 标题在左、取消在右，同一行垂直居中 -->
     <header class="page-header">
@@ -142,17 +143,18 @@
         </div>
 
         <!-- 用 ul / li：这四项是并列的检查结果，读屏会念出条数。
-             四项现在全是灰色的「未检测」——M1 后半段接上路径校验后，
-             只改数据里的 status，圆点、文字、详情三处的颜色一起变 -->
+             点击「下一步」之前四项全是灰色的「未检测」，回来后每项各自
+             变成绿或红——圆点、文字两处的颜色一起变（圆点走 currentColor） -->
         <ul class="check-list">
           <li v-for="item in checkItems" :key="item.label" class="check-row">
             <!-- 标题在左、状态在右，靠 .check-head 的 space-between 撑开。
                  圆点和状态文字写在同一个 span 里，颜色只由这一个类给出，
-                 两者用 gap 分开——圆点靠 currentColor 跟着文字变色 -->
+                 两者用 gap 分开——圆点靠 currentColor 跟着文字变色。
+                 statusClass 在 idle 时是空串，灰色写在基类上 -->
             <div class="check-head">
               <span class="check-label">{{ item.label }}</span>
-              <span class="check-status" :class="{ 'check-status--active': item.active }">
-                <span class="check-dot"></span>{{ statusTextOf(item) }}
+              <span class="check-status" :class="item.statusClass">
+                <span class="check-dot"></span>{{ item.text }}
               </span>
             </div>
             <p class="check-detail">{{ item.detail }}</p>
@@ -160,20 +162,22 @@
         </ul>
 
         <!-- 卡片最底部的一行说明。和检查项同一层级、不属于任何一项，
-             所以留在 ul 外面，靠自己的上边框和上面那组分开 -->
-        <p class="check-note">
-          没有任何任务或里程碑信息时，系统仅采集 Git 状态，不做进度判断。
-        </p>
+             所以留在 ul 外面，靠自己的上边框和上面那组分开。
+             同一块位置兼「检查没通过」的提示：只换底色、竖线色和文字，
+             字体和留白都不动，所以出错时卡片不会跳。
+             文案整体走插值、不写在标签之间：下面的 white-space: pre-line
+             会把缩进里的换行也当成断行，写在标签之间会多出一空行 -->
+        <p class="check-note" :class="{ 'check-note--error': checkError }">{{ noteText }}</p>
       </section>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError } from '@/api/error'
-import { createProject } from '@/api/projects'
+import { checkProjectRepo, createProject, type CheckRepoResult } from '@/api/projects'
 
 /* ---------- 步骤条 ---------- */
 const steps = ['连接仓库', '建立计划', '审查计划', '完成']
@@ -261,6 +265,13 @@ async function handleNext(): Promise<void> {
 
   submitting.value = true
   try {
+    /* 先检查连接，通过了才建项目。没通过就停在这里：
+       继续往下走的话，右边那几行红点用户一眼都看不到就已经跳回总览了，
+       而项目已经建出来——下次进这个页面才发现路径是坏的 */
+    if (!(await runCheck())) {
+      return
+    }
+
     await createProject({
       name: form.value.name.trim(),
       repoPath: form.value.repoPath.trim(),
@@ -270,8 +281,6 @@ async function handleNext(): Promise<void> {
       description: form.value.description.trim() || undefined,
     })
 
-    /* 回总览：新项目就在那张表里，这是唯一能一眼确认建成功了的地方 */
-    router.push('/overview')
   } catch (err) {
     /* createProject 抛的是 ApiError，后端 400 带 field，这里按字段名分派
        （见 src/api/error.ts 与 server/src/routes/projects.ts）。
@@ -306,56 +315,194 @@ function handleCancel(): void {
 }
 
 /* ---------- 连接检查 ---------- */
-interface CheckItem {
-  label: string
-  detail: string
-  /* 是否通过。四项都是「是 / 否」型检查（路径能不能访问、是不是 Git 仓库、
-     分支在不在、远端开没开），一个布尔就够，不需要三档状态 */
-  active: boolean
-  /* 通过 / 未通过两种文案随检查项各不相同（路径说「通过」、分支说「识别」、
-     远端说「启用」），所以两个变体都存下来，改的时候成对看得见。
-     注意颜色不跟着文案走，只跟着 active：绿 / 灰两档 */
-  activeText: string
-  inactiveText: string
+/* 三项检查的键，取值就是后端返回体的字段名（server/src/routes/check.ts）。
+   第四项「远端连接」不在里面：M1 没有对应的后端检查，它恒为「未检测」 */
+type CheckKey = 'pathAccessible' | 'isGitRepo' | 'branchExists'
+
+/* idle 是「还没查过」，和「查过了没通过」是两回事——两者都显示灰色系的话，
+   用户会把没查过的当成查过。所以这里是三档，不是一个 active 布尔 */
+type CheckStatus = 'idle' | 'pass' | 'fail'
+
+interface CheckState {
+  status: CheckStatus
+  /* 没通过时的一句话原因；通过和未检测时是空串。
+     单独存一份而不是从 status 推：一项检查失败的原因将来不止一种 */
+  message: string
 }
 
-/* M1 假数据：只有第一项是绿的，其余三项都是未激活。
-   detail 里那条路径是写死的示例，不是表单里填的那个——
-   要等后端能访问仓库（路径校验）之后，这四项才有真值 */
-const checkItems: CheckItem[] = [
+const checkResults = ref<Record<CheckKey, CheckState>>({
+  pathAccessible: { status: 'idle', message: '' },
+  isGitRepo: { status: 'idle', message: '' },
+  branchExists: { status: 'idle', message: '' },
+})
+
+/* 检查没通过时的提示文案（多条用 \n 拼），空字符串表示没有失败。
+   它同时就是「卡片底部那个框要不要变红」的开关 */
+const checkError = ref('')
+
+/* 卡片上四项的静态部分。key 缺省 = 后端没有这一项检查（目前只有远端连接） */
+interface CheckItemConfig {
+  key?: CheckKey
+  label: string
+  /* 通过 / 未通过两种文案随检查项各不相同（路径说「通过」、分支说「识别到」、
+     远端说「启用」），两个变体都存下来，改的时候成对看得见。
+     颜色不跟着文案走，只跟着 status */
+  passText: string
+  failText: string
+  /* 没通过时给用户的一句话。
+
+     写在前端，而不是直接用后端返回的 errors：那边给的是 git 的原文
+     （"fatal: not a git repository (or any of the parent directories): .git"），
+     既是英文，说的也是「这个路径不像仓库」，而不是「哪一项没通过」。
+     界面上要的是后者。代价是同一件事有两处文案，后端改措辞时要一起看 */
+  failReason: string
+}
+
+const CHECK_ITEMS: CheckItemConfig[] = [
   {
+    key: 'pathAccessible',
     label: '路径可访问',
-    detail: 'C:/Users/xxx/repo',
-    active: true,
-    activeText: '通过',
-    inactiveText: '未通过',
+    passText: '通过',
+    failText: '未通过',
+    failReason: '路径不存在或无法访问',
   },
   {
+    key: 'isGitRepo',
     label: '有效 Git 仓库',
-    detail: '未检测',
-    active: false,
-    activeText: '通过',
-    inactiveText: '未通过',
+    passText: '通过',
+    failText: '未通过',
+    failReason: '不是 Git 仓库',
   },
   {
+    key: 'branchExists',
     label: '当前分支',
-    detail: '未检测',
-    active: false,
-    activeText: '识别',
-    inactiveText: '未识别',
+    passText: '识别到',
+    failText: '未识别',
+    failReason: '分支不存在',
   },
+  /* 两个文案先摆着：远端检查接上后端时，只要把 key 补上，
+     亮起来的文案不用现想 */
   {
     label: '远端连接',
-    detail: '未检测',
-    active: false,
-    activeText: '启用',
-    inactiveText: '未启用',
+    passText: '启用',
+    failText: '未启用',
+    failReason: '',
   },
 ]
 
-/* 一行里 active 要用两次（类名和文案），提成函数免得模板里摆两个三元表达式 */
-function statusTextOf(item: CheckItem): string {
-  return item.active ? item.activeText : item.inactiveText
+/* 提示框的固定说明。检查没通过时整条被 checkError 换掉 */
+const DEFAULT_NOTE =
+  '没有任何任务或里程碑信息时，系统仅采集 Git 状态，不做进度判断。'
+
+const noteText = computed(() => checkError.value || DEFAULT_NOTE)
+
+/* 模板里真正要渲染的一行。status / text / statusClass 都是推出来的，
+   模板里就不再摆三元表达式了 */
+interface CheckRow {
+  label: string
+  statusClass: string
+  text: string
+  detail: string
+}
+
+/* 状态文字：查过之后才分通过 / 没通过，没查过一律「未检测」 */
+function textOf(item: CheckItemConfig, status: CheckStatus): string {
+  if (status === 'idle') return '未检测'
+  return status === 'pass' ? item.passText : item.failText
+}
+
+/* 第二行的灰色详情，显示的是「这一项检查的是哪个值」——
+   路径和分支是用户填的，其余两项没有可显示的值。
+   原来这里写死了 C:/Users/xxx/repo 这个示例路径：接上真检查之后，
+   一个假路径会和真结果并排显示，所以换成表单里实际填的那个 */
+function detailOf(item: CheckItemConfig): string {
+  if (item.key === 'pathAccessible') return form.value.repoPath.trim() || '未检测'
+  if (item.key === 'branchExists') return form.value.branch || '未检测'
+  return '未检测'
+}
+
+const checkItems = computed<CheckRow[]>(() =>
+  CHECK_ITEMS.map((item) => {
+    /* 没有 key 的那一项（远端连接）恒为 idle。
+       读 checkResults 要带 !：模板里那三行是写死的，但类型上 key 是可选的 */
+    const status: CheckStatus = item.key
+      ? checkResults.value[item.key].status
+      : 'idle'
+
+    return {
+      label: item.label,
+      /* idle 时给空串而不是 check-status--idle：灰色写在基类上，
+         修饰类只留给「变了色」的那两档 */
+      statusClass: status === 'idle' ? '' : `check-status--${status}`,
+      text: textOf(item, status),
+      detail: detailOf(item),
+    }
+  })
+)
+
+/* 把一次检查结果落到卡片上。按 CHECK_ITEMS 的顺序走，
+   卡片上哪一项在前，错误就按哪个顺序列，两边不会错位 */
+function applyCheckResult(result: CheckRepoResult): void {
+  const lines: string[] = []
+
+  CHECK_ITEMS.forEach((item) => {
+    if (!item.key) return
+
+    const ok = result[item.key]
+    checkResults.value[item.key] = {
+      status: ok ? 'pass' : 'fail',
+      message: ok ? '' : item.failReason,
+    }
+    if (!ok) {
+      /* 「哪一项：为什么」— 光有后半句，三条错误摆在一起分不清是哪条 */
+      lines.push(`${item.label}：${item.failReason}`)
+    }
+  })
+
+  /* 三个字段全通过、后端却报了错误：说明后端加了前端还不认识的检查项。
+     这种情况不能显示「全绿」，宁可把英文原文摆出来 */
+  if (lines.length === 0 && result.errors.length > 0) {
+    lines.push(...result.errors)
+  }
+
+  checkError.value = lines.join('\n')
+}
+
+/* 回到「未检测」。用在请求本身没成功的时候（服务没起、500）：
+   那三项确实没被检测过，标红等于替后端编一个结论出来 */
+function resetCheck(): void {
+  CHECK_ITEMS.forEach((item) => {
+    if (item.key) {
+      checkResults.value[item.key] = { status: 'idle', message: '' }
+    }
+  })
+  checkError.value = ''
+}
+
+/* 调一次连接检查，返回「能不能继续建项目」。请求失败也返回 false——
+   查不出结果就不建，否则会建出一个路径是坏的项目。
+
+   失败自己吞掉、写进 checkError，不往上传：外层那个 catch 是按
+   err.field 分派的（把错误钉到输入框下面），而这里的失败要显示在右边
+   这张卡片里。两条路混在一起，前端会拿着检查失败的字段名去标输入框 */
+async function runCheck(): Promise<boolean> {
+  /* 先把上一轮的红点清掉：新结果还没回来，卡片不该留着上一次的结论 */
+  resetCheck()
+
+  try {
+    const result = await checkProjectRepo({
+      repoPath: form.value.repoPath.trim(),
+      branch: form.value.branch,
+    })
+    applyCheckResult(result)
+    return checkError.value === ''
+  } catch (err) {
+    /* 不是 Error 的兜底（比如 fetch 内部抛了个普通对象）：
+       直接取 .message 会渲染出 "undefined" 给用户看 */
+    checkError.value =
+      err instanceof Error && err.message ? err.message : '连接检查失败'
+    return false
+  }
 }
 </script>
 
@@ -757,8 +904,8 @@ $check-dot-gap: 6px;
 
 /* 圆点 + 状态文字。颜色只在这一个类上给，圆点靠 currentColor 跟着走——
    状态一换，圆点和文字同时变色，不会出现只改了一处的情况。
-   灰色写在基础规则上而不是加个 --inactive 修饰类：未激活是默认态，
-   修饰类只留给「亮起来」的那一档，模板里也就只绑一个类名 */
+   灰色写在基础规则上而不是加个 --idle 修饰类：未检测是默认态，
+   修饰类只留给「查出了结果」的那两档，模板里也就是状态类给空串 */
 .check-status {
   display: flex;
   align-items: center;
@@ -769,8 +916,12 @@ $check-dot-gap: 6px;
   color: $color-text-secondary;
 }
 
-.check-status--active {
+.check-status--pass {
   color: $color-success;
+}
+
+.check-status--fail {
+  color: $color-danger;
 }
 
 .check-dot {
@@ -792,7 +943,9 @@ $check-dot-gap: 6px;
 
 /* 卡片最底部的说明：浅灰底的提示框 + 左侧一条竖线。
    上面那条通栏分割线去掉了——改成灰底块之后，靠底色和 12px 留白
-   就能和检查项分开，再画一条线是三道分割挤在一起 */
+   就能和检查项分开，再画一条线是三道分割挤在一起。
+   检查没通过时整块换成红的（见下面的 &--error），三处一起变：
+   底色、竖线、文字 */
 .check-note {
   /* 左右 16px 让提示框离开卡片边缘、露出 4px 圆角。
      下 16px 是需求没写的那一侧：不留给的话灰底会贴着卡片底边，
@@ -806,6 +959,20 @@ $check-dot-gap: 6px;
      整块内容的高度，不用再量一次高度 */
   border-left: 2px solid $color-note-line;
   /* 4px 比卡片的 6px 小一档，嵌在卡片里才有「块中有块」的层次 */
+
+  /* 多条失败原因是用 \n 拼成一个字符串传进来的，靠这一条才真的断行。
+     不用把每条拆成一个 <p>：拆开就得给每条写间距，而这里
+     pre-line 的换行间距正好是行高本身，和单个 <p> 里换行长得一样 */
+  white-space: pre-line;
+
+  &--error {
+    /* 用 rgba($color-danger, 0.08) 而不是写死 #d92d20 那串数字：
+       同一个红色在别处（.field-error、星号）也是同一个变量，
+       颜色要调的时候只有一处 */
+    color: $color-danger;
+    background: rgba($color-danger, 0.08);
+    border-left-color: $color-danger;
+  }
 }
 
 /* ---------- 按钮 ---------- */

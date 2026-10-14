@@ -51,3 +51,33 @@ export function createProject(data: CreateProjectInput): Promise<Project> {
     body: JSON.stringify(data),
   })
 }
+
+/* 连接检查的请求体。branch 也是必填（后端对空值回 400），
+   不像 CreateProjectInput 那样可选 */
+export interface CheckRepoInput {
+  repoPath: string
+  branch: string
+}
+
+/* 这一个响应体是 camelCase，上面那条「响应体不转 camelCase」的规矩
+   在它身上不适用：它不是 projects 表的行，后端返回的就是和请求体
+   一一对应的这四个字段（说明见 server/src/routes/check.ts 顶部）。
+   前端照抄，同样不转名字 */
+export interface CheckRepoResult {
+  pathAccessible: boolean
+  isGitRepo: boolean
+  branchExists: boolean
+  /* 每项为什么没通过。界面上的短句看不懂时靠它定位，
+     目前只在提示框里做兜底用（见 AddProjectView 的 applyCheckResult） */
+  errors: string[]
+}
+
+/* 建项目之前先问一句「这个路径和分支能不能用」。它不落库、不改任何记录，
+   所以失败了也不会留下痕迹，可以随便重试 */
+export function checkProjectRepo(data: CheckRepoInput): Promise<CheckRepoResult> {
+  return request<CheckRepoResult>(`${BASE_URL}/check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  })
+}
