@@ -175,7 +175,10 @@
           <div class="card-body">
             <!-- 数据源是最近一条快照的 recent_commits（解析见 script 的 commitRows）。
                  只有 hash 和提交信息两行：作者和时间采集时没取，后端也没有 -->
-            <div class="commit-list">
+            <div
+              class="commit-list"
+              :class="{ 'commit-list--expanded': commitsExpanded }"
+            >
               <div
                 v-for="commit in commitRows"
                 :key="commit.hash"
@@ -188,6 +191,18 @@
                 <div class="commit-subject">{{ commit.subject }}</div>
               </div>
             </div>
+
+            <!-- 窄屏的「展开全部 / 收起」。桌面端整条按钮不出现（见 style）：
+                 大屏是卡片内滚动，条数再多也只是拖动滚动条。
+                 提交不超过 5 条时没什么可展开的，也不渲染 -->
+            <button
+              v-if="commitRows.length > COMMIT_PREVIEW_COUNT"
+              type="button"
+              class="commit-toggle"
+              @click="toggleCommits"
+            >
+              {{ commitsExpanded ? '收起 ▴' : `展开全部 ${commitRows.length} 条 ▾` }}
+            </button>
 
             <!-- 近 14 天提交活动。后端没有按天统计提交的接口
                  （快照里只有最近 20 条提交的原始行，没有日期），这一块保留假数据 -->
@@ -584,6 +599,18 @@ const commitRows = computed<CommitRow[]>(() =>
     return { hash: line.slice(0, space), subject: line.slice(space + 1) }
   })
 )
+
+/* 窄屏下「最近提交」默认显示几条。连同这个数和它加一的关系写在这里：
+   style 里那条 nth-child(n + 6) 就是它加一，改这里要一起改那边 */
+const COMMIT_PREVIEW_COUNT = 5
+
+/* 窄屏的展开状态。初值 false = 收起，只看前几条。
+   大屏用不到它：那边是卡片内滚动（见 style 里的 .commit-toggle） */
+const commitsExpanded = ref(false)
+
+function toggleCommits(): void {
+  commitsExpanded.value = !commitsExpanded.value
+}
 
 /* ---------- 近 14 天提交活动（仍是假数据） ---------- */
 /* 14 根柱子，对应 9月15日 到 9月28日（今天）。
@@ -1083,6 +1110,13 @@ const activityFrom = '9月15日'
   overflow-y: auto;
 }
 
+/* 「展开全部 / 收起」按钮。桌面端整条不出现：大屏的列表自己滚，
+   条数再多也只是拖动滚动条，没有折叠这回事。
+   这里只负责藏起来，外观全在窄屏那一段里写 */
+.commit-toggle {
+  display: none;
+}
+
 .commit-item {
   /* 下面那条分割线要绝对定位到条目的上边缘 */
   position: relative;
@@ -1262,6 +1296,37 @@ const activityFrom = '9月15日'
   /* 提交列表不再需要自己滚 */
   .commit-list {
     overflow: visible;
+  }
+
+  /* 收起时只留前 5 条。第 6 条起藏起来，点「展开全部」再放出来。
+     6 = script 里的 COMMIT_PREVIEW_COUNT + 1，改那个常量要一起改这里 */
+  .commit-list:not(.commit-list--expanded) .commit-item:nth-child(n + 6) {
+    display: none;
+  }
+
+  /* 展开后卡片变高，滚动交给整页——列表本来就是 overflow: visible
+     （上面那条），不用额外做「取消滚动限制」 */
+  .commit-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* 不被上面的列表压扁 */
+    flex: 0 0 auto;
+    width: 100%;
+    /* 移动端触控目标下限 44px（CLAUDE.md 第六点五节）。
+       文字居中靠 align-items 和 justify-content，不用 padding */
+    min-height: 44px;
+    padding: 0;
+    font-size: 12px;
+    /* button 默认用系统 UI 字体，中文会跟页面其他文字不一致 */
+    font-family: inherit;
+    color: $color-primary;
+    background: transparent;
+    border: none;
+    /* 按钮上方那条分割线。条目之间的分割线是 .commit-item 画的
+       （& + &::before），最后一条没有下边线，这一条正好接在下面 */
+    border-top: 1px solid $color-border;
+    cursor: pointer;
   }
 }
 </style>
