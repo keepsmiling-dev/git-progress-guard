@@ -90,6 +90,11 @@
                 <div class="project-placeholder">—</div>
                 <div class="project-placeholder">—</div>
                 <div class="project-placeholder">—</div>
+                <!-- 移动端精简列的行末箭头，桌面上 display: none。
+                     用 span 而不是 div：桌面这一行是五列网格，多一个 div
+                     会多出一格；OverviewView.spec.ts 也按「行内 div 数 = 5」
+                     断言（见那条「后三列都是破折号占位」） -->
+                <span class="project-row-arrow" aria-hidden="true">&gt;</span>
               </div>
             </div>
           </div>
@@ -101,10 +106,21 @@
             <button type="button" class="card-action">全部记录</button>
           </header>
           <div class="card-body">
-            <!-- M1 未接后端：先用 script 里的 mockReviews 假数据。
-                 表头行和数据行套用同一套列宽（$review-table-columns），
+            <!-- 四种状态互斥，按「加载 → 失败 → 空 → 表格」排优先级，同项目卡片。
+                 数据源是 GET /api/projects/:id/snapshots（最近 5 条，见 script 的
+                 loadReviews）——不是 reviews 表：M1 还没写入 reviews，
+                 这一列说的是每次采集本身成没成 -->
+            <div v-if="reviewsLoading" class="project-state">加载中...</div>
+            <div v-else-if="reviewsError" class="project-state project-state--error">
+              {{ reviewsError }}
+            </div>
+            <div v-else-if="snapshots.length === 0" class="project-state">
+              还没有审查记录
+            </div>
+
+            <!-- 表头行和数据行套用同一套列宽（$review-table-columns），
                  六列才会上下对齐 -->
-            <div class="review-table">
+            <div v-else class="review-table">
               <div class="review-table-head">
                 <div>时间</div>
                 <div>项目</div>
@@ -116,7 +132,7 @@
               </div>
 
               <div
-                v-for="review in mockReviews"
+                v-for="review in reviewRows"
                 :key="review.id"
                 class="review-table-row"
               >
@@ -126,12 +142,19 @@
                 <div>
                   <span class="collect" :class="`collect--${review.collect}`">
                     <span class="collect-dot"></span>
-                    {{ collectText[review.collect] }}
+                    {{ review.collectText }}
                   </span>
                 </div>
-                <div>{{ review.verdict }}</div>
+                <div class="review-verdict">{{ review.verdict }}</div>
+                <!-- 失败原因摘要。两端都不显示（见 style 里的 .review-error），
+                     元素先留着。位置仍然要卡在「进度判断」之后、「操作」之前，
+                     不放到行尾：放到行尾的话最后一位就成了它，上面那条
+                     `> :last-child` 的 16px 右内边距会从操作列转到它身上——
+                     而桌面正是靠那条把操作按钮和卡片右边缘分开的 -->
+                <div v-if="review.error" class="review-error">{{ review.error }}</div>
                 <div>
-                  <!-- M1 未接后端，暂不绑定点击事件 -->
+                  <!-- M1 未接后端，暂不绑定点击事件：success 要看的报告页、
+                       failed 要看的失败原因，两处都还没有落脚的地方 -->
                   <button type="button" class="table-action">{{ review.action }}</button>
                 </div>
               </div>
@@ -169,26 +192,41 @@
             <button type="button" class="card-action">查看计划</button>
           </header>
           <div class="card-body">
-            <!-- M1 未接后端：先用 script 里的 mockMilestones 假数据。
-                 每条 = 左侧标记区（竖线 + 圆点）+ 右侧内容。
-                 竖线是一条独立元素线，不是条目的边框——它要跨过条目间距
-                 连到下一个圆点，挂在边框上做不到 -->
-            <div class="timeline">
-              <div
-                v-for="milestone in mockMilestones"
-                :key="milestone.id"
-                class="timeline-item"
-              >
-                <div class="timeline-marker">
-                  <span class="timeline-dot"></span>
-                </div>
-                <div class="timeline-content">
-                  <div class="timeline-title">{{ milestone.title }}</div>
-                  <div class="timeline-meta">{{ milestone.meta }}</div>
-                  <div class="timeline-meta">{{ milestone.date }}</div>
+            <!-- 四种状态互斥，按「加载 → 失败 → 空 → 时间线」排优先级，同项目卡片。
+                 加载态里那个 loading 是**项目列表**的：类型行要写项目名，
+                 不等它的话节点会先渲染出来、项目名后到，
+                 中间那一瞬间是一行没有项目名的文字 -->
+            <div v-if="nodesLoading || loading" class="project-state">加载中...</div>
+            <div v-else-if="nodesError" class="project-state project-state--error">
+              {{ nodesError }}
+            </div>
+            <div v-else-if="nodes.length === 0" class="project-state">本周没有节点</div>
+
+            <template v-else>
+              <!-- 每条 = 左侧标记区（竖线 + 圆点）+ 右侧内容。
+                   竖线是一条独立元素线，不是条目的边框——它要跨过条目间距
+                   连到下一个圆点，挂在边框上做不到。
+                   --capped 由条数决定：超过 10 条时才能限高滚动，
+                   见 script 的 hasMore 和 style 里那两条规则 -->
+              <div class="timeline" :class="{ 'timeline--capped': hasMore }">
+                <div v-for="node in visibleNodes" :key="node.key" class="timeline-item">
+                  <div class="timeline-marker">
+                    <span class="timeline-dot"></span>
+                  </div>
+                  <div class="timeline-content">
+                    <div class="timeline-title">{{ node.title }}</div>
+                    <div class="timeline-meta">{{ node.meta }}</div>
+                    <div class="timeline-meta">{{ node.date }}</div>
+                  </div>
                 </div>
               </div>
-            </div>
+
+              <!-- 出口行：只在超过 10 条时出现。第 11 条起不渲染——
+                   渲染出来也看不见，只是白给浏览器一堆节点，全量留给计划页 -->
+              <button v-if="hasMore" type="button" class="timeline-more" @click="goPlan">
+                还有 {{ hiddenCount }} 条 · 查看计划 →
+              </button>
+            </template>
           </div>
         </section>
       </aside>
@@ -251,9 +289,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { getMilestones, type Milestone } from '@/api/milestones'
 import { getProjects, type Project } from '@/api/projects'
+import { getSnapshots, type Snapshot } from '@/api/snapshots'
+import { getTasks, type Task } from '@/api/tasks'
 
 const router = useRouter()
 
@@ -313,55 +354,188 @@ function judgeLevel(enabled: number): JudgeLevel {
   return enabled === 1 ? 'enabled' : 'disabled'
 }
 
-/* M1 未接后端：总览页审查记录表格的假数据。
-   id 对应后端 reviews 表的主键，这里只用来当 v-for 的 key——
-   时间可能重复，不能拿来当标识 */
-interface MockReview {
-  id: number
-  time: string
-  project: string
-  mode: string
-  collect: 'success' | 'failed'
-  verdict: string
-  action: string
+/* ---------- 当前项目：项目表格的下游两张卡片共用 ---------- */
+/* M1 只跑单项目：这一页写死项目 1，和 Git 审查页、项目计划页保持一致
+   （路由改成 /projects/:id 之后，这几处一起换）。
+   审查记录和本周节点两张卡片都挂在它下面 */
+const PROJECT_ID = 1
+
+/* 项目记录取不到时用的时区，取值和 projects 表的默认值一致
+   （见 docs/数据模型.md），不是这里凭空定的 */
+const DEFAULT_TIMEZONE = 'Asia/Shanghai'
+
+/* 当前项目。取不到时项目名留空、时区走默认值——不让卡片停在这里等：
+   项目名称和时区都是「有更好、没有也能显示」的东西，缺了不该整卡片不显示 */
+const project = computed(() => projects.value.find((item) => item.id === PROJECT_ID) ?? null)
+
+/* 项目时区。审查记录的时间、本周节点的周范围都按它算（铁律 9：存 UTC，
+   界面按项目时区展示）。时区为空串（后端允许存空）时也走默认值 */
+const projectTimezone = computed(() => project.value?.timezone || DEFAULT_TIMEZONE)
+
+/* ---------- 时间换算 ---------- */
+/* 后端的时间存的是 UTC，SQLite 的 datetime('now') 输出形如 "2026-10-12 01:23:45"：
+   中间是空格、末尾不带时区标记。这种写法不属于 ISO 8601，new Date() 会按
+   **本地时间**兜底解析，于是 UTC 的 01:23 会当成 01:23 直接显示出来——
+   在东八区差的正是那 8 小时（铁律 9）。把空格换成 T、末尾补 Z 之后
+   才是明确带时区标记的时刻，再由下面这几个函数换算到项目时区。
+   和 GitView.vue 里的同名函数是同一套做法，两处各留一份是已知的账 */
+function parseUtc(createdAt: string): Date | null {
+  const ms = Date.parse(`${createdAt.replace(' ', 'T')}Z`)
+  return Number.isNaN(ms) ? null : new Date(ms)
 }
 
-const mockReviews: MockReview[] = [
-  {
-    id: 1,
-    time: '09:02',
-    project: 'Moonlight API',
-    mode: '定时',
-    collect: 'failed',
-    verdict: '未生成',
-    action: '原因',
-  },
-  {
-    id: 2,
-    time: '09:00',
-    project: 'Atlas 工作台',
-    mode: '定时',
-    collect: 'success',
-    verdict: '按计划推进',
-    action: '报告',
-  },
-  {
-    id: 3,
-    time: '昨天 09:00',
-    project: 'UI 组件库',
-    mode: '定时',
-    collect: 'success',
-    verdict: '按计划推进',
-    action: '报告',
-  },
-]
+/* 某个时刻在项目时区里的年月日时分。用 formatToParts 取数字，不拼 toLocaleString
+   再切字符串——输出顺序和分隔符由语言环境定，换个环境就可能变。
+
+   时区名 Intl 认不出会抛 RangeError，兜一层退回浏览器本地时区：
+   按一个不太对的时区算出的时间，也比整张卡片白屏强 */
+function zoneDateTime(
+  date: Date,
+  timeZone: string,
+): { year: number; month: number; day: number; hour: number; minute: number } {
+  const options: Intl.DateTimeFormatOptions = {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    /* hourCycle 用 h23，不用 hour12: false：后者在部分 ICU 版本上会把午夜
+       输出成 "24"，h23 明确保证 0～23（GitView.vue 里那段注解说的是同一件事） */
+    hourCycle: 'h23',
+  }
+
+  let formatter: Intl.DateTimeFormat
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone })
+  } catch {
+    formatter = new Intl.DateTimeFormat('en-US', options)
+  }
+
+  const parts = formatter.formatToParts(date)
+  /* 取不到就按 0 算。真走到这一步说明 Intl 的行为和预期不符，
+     给 0 至少是个能看的值，不会在界面上渲染出 NaN */
+  const pick = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0)
+
+  return {
+    year: pick('year'),
+    month: pick('month'),
+    day: pick('day'),
+    hour: pick('hour'),
+    minute: pick('minute'),
+  }
+}
+
+/* ---------- 审查记录卡片：接 GET /api/projects/:id/snapshots ---------- */
+/* 只取最近 5 条：这一张是总览上的缩略，完整历史在 Git 审查页（那边取 10 条） */
+const REVIEW_LIMIT = 3
+
+/* 触发方式。快照表里没有这一列，reviews 表的 trigger_type 这一阶段也还没写入，
+   所以这里恒为「定时」是 M1 的占位。
+   注意它和当下的事实是矛盾的：M1 的审查只有「手动审查」一个入口，
+   产生的记录其实都是手动触发的。等 reviews 表写入了再换成真实值
+   ——Git 审查页对同一件事是留空显示破折号（见那边的 ReviewRow.trigger），
+   两页取舍不同是知道的账 */
+const REVIEW_MODE = '定时'
+
+const snapshots = ref<Snapshot[]>([])
+
+/* 和项目卡片、本周节点卡片各用一套状态，不共用：
+   三个请求是三条独立的失败路径，快照取不到不该把另外两张卡片一起变成错误文字。
+   loading 初值给 true、不给 false，理由同上面那个 loading
+   ——组件挂载后会先渲染一次，初值给 false 会闪一下「还没有审查记录」 */
+const reviewsLoading = ref(true)
+const reviewsError = ref('')
+
+/* 「时间」列：今天只给 HH:mm，不是今天就带上日期（「10月13日 09:02」）。
+
+   日期和「今天」都按**项目时区**算（铁律 9），和本周节点同一个口径。
+   直接用 new Date() 取「今天」用的是浏览器时区，跨日前后的几小时里
+   会把昨天的记录显示成今天 */
+function formatReviewTime(at: Date, timeZone: string): string {
+  const { year, month, day, hour, minute } = zoneDateTime(at, timeZone)
+  const clock = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+
+  const today = zoneDateTime(new Date(), timeZone)
+  const isToday = year === today.year && month === today.month && day === today.day
+  return isToday ? clock : `${month}月${day}日 ${clock}`
+}
 
 /* 采集结果用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
-   键名同时用于 .collect--<collect> 的类名后缀 */
-const collectText: Record<MockReview['collect'], string> = {
+   键名同时用于 .collect--<key> 的类名后缀。写成 Record<string, string>
+   而不是收窄的联合类型：查表用的键是后端给的 status，而它声明成 string
+   （见 api/snapshots.ts），前端不替后端保证只有这两个值。
+   真出现第三种时下面会原样显示它，而不是因为查不到键就说成「失败」
+   ——把一种没见过的状态报成一次明确的失败，比显示原始值更糟（同 GitView） */
+const collectText: Record<string, string> = {
   success: '成功',
   failed: '失败',
 }
+
+/* 「采集」列的颜色档。非 success 一律按 failed 上色，含后端将来新增的状态 */
+type CollectLevel = 'success' | 'failed'
+
+interface ReviewRow {
+  /* 快照主键，用来当 v-for 的 key：时间可能重复（同一秒内连点两次审查），
+     不能拿它当标识 */
+  id: number
+  time: string
+  /* 项目名。M1 只跑单项目，六列都指向同一个项目，值取 projects 列表里
+     id=1 那条；项目列表还没回来、或者没有这一条时给破折号，不填空串——
+     那一列是个独立的格子，空着看不出是「没有数据」还是这一列本来就留空 */
+  project: string
+  mode: string
+  collect: CollectLevel
+  collectText: string
+  /* 进度判断来自 reviews 表的 AI 评估，M3 才写入，这一阶段恒为破折号。
+     不写「未生成」这类文案：现在连评估都还没跑过，说「未生成」
+     像是本来该有一份却没生成 */
+  verdict: string
+  /* 采集失败的原因（snapshots.error_message），只在移动端的精简列里
+     以第二行显示（见 style 里那一档）。成功行给 null——那一行没有
+     「失败原因」可说，给空串会在行里多出一个空 div，
+     把「失败行才有第二行」这件事从样式问题变成结构问题 */
+  error: string | null
+  action: string
+}
+
+const reviewRows = computed<ReviewRow[]>(() =>
+  snapshots.value.map((snapshot) => {
+    const at = parseUtc(snapshot.created_at)
+    return {
+      id: snapshot.id,
+      time: at === null ? '—' : formatReviewTime(at, projectTimezone.value),
+      project: project.value?.name ?? '—',
+      mode: REVIEW_MODE,
+      collect: snapshot.status === 'success' ? 'success' : 'failed',
+      collectText: collectText[snapshot.status] ?? snapshot.status,
+      verdict: '—',
+      /* 判据和上面 collect 那一行同一处：只有 success 算采集成功，
+         其余一律算失败（前端不替后端保证只有这两个值）。
+         这样「标红的那一行」和「有第二行失败原因的那一行」永远是同一批——
+         两处各写各的判断，将来多出一种状态就会错开 */
+      error: snapshot.status === 'success' ? null : snapshot.error_message,
+      action: snapshot.status === 'failed' ? '原因' : '报告',
+    }
+  }),
+)
+
+/* 快照和项目列表并发取，不互相等：项目名要等 projects 回来才有值，
+   但项目列表失败时这一列显示破折号，比整张表跟着变成错误文字要好 */
+async function loadReviews(): Promise<void> {
+  try {
+    snapshots.value = await getSnapshots(PROJECT_ID, REVIEW_LIMIT)
+  } catch (err) {
+    /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
+       fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
+    reviewsError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    /* 放在 finally：成功和失败都要收掉加载态 */
+    reviewsLoading.value = false
+  }
+}
+
+onMounted(loadReviews)
 
 /* M1 未接后端：总览页「需要处理」卡片的假数据。
    level 是严重程度，只用来定圆点的颜色，界面上不显示这个值本身，
@@ -391,43 +565,165 @@ const mockTodos: MockTodo[] = [
   },
 ]
 
-/* M1 未接后端：总览页「本周节点」时间线的假数据。
-   meta 那一行是「仓库 · 任务/里程碑 · 状态」三段拼起来的，三段在
-   后端分别来自项目、任务、里程碑，M1 不接后端就先当一个整串，
-   不做拼接，也就不拆成三个字段 */
-interface MockMilestone {
-  id: number
-  title: string
-  meta: string
-  date: string
+/* ---------- 本周节点卡片：接里程碑和任务两个接口 ---------- */
+/* 一屏最多渲染 10 条，多出来的交给下面那行出口指向计划页 */
+const MAX_WEEK_NODES = 10
+
+/* 里程碑和任务两个接口的原样结果（含本周之外的、已完成的），
+   过滤和合并都在下面的 nodes 里做 */
+const milestones = ref<Milestone[]>([])
+const tasks = ref<Task[]>([])
+const nodesLoading = ref(true)
+const nodesError = ref('')
+
+/* 类型行里的项目名。取不到时给空串，由 nodeMeta 过滤掉，
+   不会渲染出「 · 里程碑」这种开头吊着一个点的文字 */
+const repoName = computed(() => project.value?.name ?? '')
+
+/* 本周一到本周日，两端都是 'YYYY-MM-DD'。
+
+   不拿 new Date() 直接算：那是按**浏览器时区**取「今天」，和项目时区不是
+   一回事（铁律 9：存 UTC，界面按项目时区展示）。这里先用 zoneDateTime 把
+   「今天」换算到项目时区，再拿这个年月日去定星期一。
+
+   算的时候把当地年月日拼成 UTC 刻度上的整数当一把中性的尺子
+   （同 DetailView 的 dueDateTick）：它表示「哪一天」、不含时刻，
+   加减天数和取星期几都与时区无关，也不会踩到夏令时那两天一天 23 小时。
+   最后用 toISOString 取日期段——刻度本身就是 UTC 零点，
+   取出来的正是那一天，不会被本地时区挪走 */
+function weekRange(timeZone: string): { from: string; to: string } {
+  const today = zoneDateTime(new Date(), timeZone)
+  const tick = Date.UTC(today.year, today.month - 1, today.day)
+
+  /* getUTCDay 里 0 是周日。往前退到本周一：周三(3) 退 2 天、周日(0) 退 6 天 */
+  const backToMonday = (new Date(tick).getUTCDay() + 6) % 7
+  const monday = tick - backToMonday * 86_400_000
+
+  return {
+    from: new Date(monday).toISOString().slice(0, 10),
+    to: new Date(monday + 6 * 86_400_000).toISOString().slice(0, 10),
+  }
 }
 
-const mockMilestones: MockMilestone[] = [
-  {
-    id: 1,
-    title: '数据看板图表接入',
-    meta: 'Atlas 工作台 · 任务 #25 · 进行中',
-    date: '9月30日',
-  },
-  {
-    id: 2,
-    title: '功能联调',
-    meta: 'Atlas 工作台 · 里程碑 · 1/3 任务完成',
-    date: '10月3日',
-  },
-  {
-    id: 3,
-    title: '接口冻结',
-    meta: 'Moonlight API · 里程碑 · 2 项待验收',
-    date: '10月5日',
-  },
-  {
-    id: 4,
-    title: '接口冻结4',
-    meta: 'Moonlight API · 里程碑 · 2 项待验收',
-    date: '10月5日',
-  },
-]
+/* 周范围跟着项目时区走。时区为空串（后端允许存空）时也走默认值。
+
+   注意这一份是**每次计算时现取「现在」**，页面开着不刷新就不会翻周：
+   跨过周日 24 点还挂着这一页，看到的仍是上一周。要自动翻得挂个定时器，
+   M1 不做——这一页本来就是打开看一眼的场景 */
+const week = computed(() => weekRange(projectTimezone.value))
+
+interface WeekNode {
+  /* v-for 的 key。任务和里程碑的 id 是两张表各自自增的，会撞
+     （任务 3 和里程碑 3 同时落在本周），所以拼个前缀把两套 id 分开 */
+  key: string
+  title: string
+  /* 类型行：「Atlas 工作台 · 里程碑」/「Atlas 工作台 · 任务 #25」 */
+  meta: string
+  /* 展示用的日期，'10月15日' */
+  date: string
+  /* 排序用的原值。date 是给人看的文案，比不了大小 */
+  dueDate: string
+}
+
+/* 类型行。项目名取不到时只留后半段 */
+function nodeMeta(kind: string): string {
+  return [repoName.value, kind].filter((part) => part !== '').join(' · ')
+}
+
+/* 目标日期。due_date 在库里就是日期、不含时刻，所以直接切字符串，不走 Date
+   ——按 UTC 解析再按本地时区取年月日，西半球会把 10月15日 显示成 10月14日。
+   和 DetailView.vue 里的同名函数是同一套做法，两处各留一份是已知的账：
+   抽公共函数要动 DetailView，第三处用到时再抽（同 .btn 在四个页面各一份） */
+function formatDueDate(dueDate: string): string {
+  const parts = dueDate.split('-')
+  const month = parts[1]
+  const day = parts[2]
+  /* 不是 YYYY-MM-DD 就把原值摆出来，不猜。走到这里时它已经在周范围内，
+     形状基本都是对的，这一支只是兜底 */
+  if (month === undefined || day === undefined) return dueDate
+  return `${Number(month)}月${Number(day)}日`
+}
+
+/* 本周的节点：里程碑和任务两个接口的结果合并成一个列表，按日期升序。
+
+   过滤分两层：
+   1. 日期落在本周一到本周日之间。due_date 和两个边界都是 'YYYY-MM-DD'，
+      长度固定、字典序等于时间序，所以直接比字符串，不用解析成 Date
+   2. 任务的 status 不是 done / cancelled，里程碑的 status 不是 done。
+      里程碑没有 cancelled 这一档（后端白名单只有三档，见 api/milestones.ts），
+      所以这里不比它——多判一个不存在的值，读起来像是它真会出现 */
+const nodes = computed<WeekNode[]>(() => {
+  const { from, to } = week.value
+  const rows: WeekNode[] = []
+
+  for (const milestone of milestones.value) {
+    const due = milestone.due_date
+    if (milestone.status === 'done') continue
+    if (due === null || due < from || due > to) continue
+    rows.push({
+      key: `milestone-${milestone.id}`,
+      title: milestone.title,
+      meta: nodeMeta('里程碑'),
+      date: formatDueDate(due),
+      dueDate: due,
+    })
+  }
+
+  for (const task of tasks.value) {
+    const due = task.due_date
+    if (task.status === 'done' || task.status === 'cancelled') continue
+    if (due === null || due < from || due > to) continue
+    rows.push({
+      key: `task-${task.id}`,
+      title: task.title,
+      meta: nodeMeta(`任务 #${task.id}`),
+      date: formatDueDate(due),
+      dueDate: due,
+    })
+  }
+
+  /* 升序。同一天的按上面加入的顺序（里程碑在前）——sort 是稳定的，
+     同一天里谁先谁后不影响结论 */
+  return rows.sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0))
+})
+
+/* 第 11 条起不渲染。截断放在这里，模板不用再关心条数 */
+const visibleNodes = computed(() => nodes.value.slice(0, MAX_WEEK_NODES))
+
+/* 出口行里的 N：没有渲染出来的那些 */
+const hiddenCount = computed(() => Math.max(nodes.value.length - MAX_WEEK_NODES, 0))
+
+/* 两种形态由它分：≤10 条滚动区高度按内容、不出现出口行；
+   >10 条滚动区限高内部滚动、下方是固定的出口行（见 style 里的 .timeline--capped） */
+const hasMore = computed(() => hiddenCount.value > 0)
+
+/* 出口行整行跳计划页。写成具名函数而不是内联 @click="router.push(...)"，
+   理由同 goAddProject */
+function goPlan(): void {
+  router.push('/plan')
+}
+
+/* 两个接口并发取，各自回来各自赋值——谁先到都不影响结果 */
+async function loadWeekNodes(): Promise<void> {
+  try {
+    const [milestoneList, taskList] = await Promise.all([
+      getMilestones(PROJECT_ID),
+      getTasks(PROJECT_ID),
+    ])
+    milestones.value = milestoneList
+    tasks.value = taskList
+    nodesError.value = ''
+  } catch (err) {
+    /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
+       fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
+    nodesError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    /* 放在 finally：成功和失败都要收掉加载态 */
+    nodesLoading.value = false
+  }
+}
+
+onMounted(loadWeekNodes)
 
 /* M1 未接后端：总览页「近 14 天活动」热力图的假数据。
    counts 是这 14 天里每一天的「提交或任务更新次数」，只用来定方块深浅，
@@ -468,7 +764,6 @@ const legendLevels: ActivityLevel[] = ['none', 'low', 'mid', 'high']
 @use '@/styles/variables' as *;
 
 // 右栏两张卡片的高度下限，按 180:260 比例设置。
-// 只在本页使用，不放进全局 variables
 $project-card-min-height:240px;
 $review-card-min-height:160px;
 $todo-card-min-height: 100px;
@@ -704,7 +999,10 @@ $milestone-card-min-height: 145px;
    两张表只有列宽和表头对齐方式不同，其余声明合并成组选择器，
    免得各抄一份之后各自漂移 */
 $project-table-columns: 2fr 1fr 1.5fr 2fr 1fr;
-$review-table-columns: 1fr 1.5fr 1fr 1fr 1.5fr 0.8fr;
+/* 第一列比原先宽一档：接了真实数据后「时间」列要放得下「10月13日 09:02」，
+   1fr 的位置只够「09:02」，带日期就会折成两行。
+   其余各列相应收一点，总和仍是 6.8fr */
+$review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
 
 /* 两张表都要填满卡片内容区：三行平分的是「内容区高度减去表头」，
    不填满就没有余量可分，flex 也就无从分配。
@@ -909,8 +1207,33 @@ $review-table-columns: 1fr 1.5fr 1fr 1fr 1.5fr 0.8fr;
   color: $color-text-secondary;
 }
 
-/* 表格的三种非数据状态：加载中 / 请求失败 / 还没有项目。
-   和 .project-table 互斥，所以没必要撑满高度——它就是个贴着
+/* 行末箭头只在移动端的精简列里出现（见文件末尾那一档）。
+   桌面那张五列表不需要「这一行可点」的提示——项目名自己就是可点的，
+   再挂一个箭头是多余的信号 */
+.project-row-arrow {
+  display: none;
+}
+
+/* 「进度判断」列。AI 评估要 M3 才写入（见 script 的 reviewRows），
+   这一列现在恒为破折号。比同一行的其他文字再淡一档
+   ——一眼能看出这是「还没有值」而不是一个真的判断。
+   用 $color-text-disabled，不另配色值（同 GitView 的 .history-empty） */
+.review-verdict {
+  color: $color-text-disabled;
+}
+
+/* 失败原因摘要：两端都不显示，桌面本来就不显示（它不占那六列网格的位置），
+   移动端的精简列里也不再铺它——失败行和成功行外观保持一致，
+   行里只有三格，不加第二行。模板里的 v-if 和 ReviewRow.error 暂时留着 */
+.review-error {
+  display: none;
+}
+
+/* 卡片的三种非数据状态：加载中 / 请求失败 / 空。
+   项目、审查记录、本周节点三张卡片共用——三处的位置、字号、颜色都一样，
+   没有第二种外观。类名里的 project 是历史包袱（原先只有项目卡片用），
+   要改名的话得连 OverviewView.spec.ts 里的选择器一起改。
+   和数据区互斥，所以没必要撑满高度——它就是个贴着
    内容区左上角的普通块。
    内边距挂在这里而不是 .card-body：后者要兜住表格那条横贯整卡的
    表头底线，不能有内边距（见 .card-body 里注释掉的那行） */
@@ -1040,10 +1363,67 @@ $timeline-dot-size: 6px;
 $timeline-title-line-height: 18px;
 $timeline-dot-center: $timeline-title-line-height * 0.5;
 
+/* 超过 10 条时滚动区的高度上限，按 4 条算：
+   一条 = 标题行 18px + 4px + 两行说明各 16px（中间还夹 4px）= 58px，
+   4 条再加 3 个 16px 的条目间距 = 280px。
+   含时间线上下各 16px 的内边距（全局 box-sizing: border-box），
+   所以实际露出约 3 条半，落在「3～4 条」之间。
+   改标题行高或条目间距时这个数要跟着重算 */
+$timeline-cap-height: 280px;
+
+/* 内容区改成竖向 flex：下面是「滚动区 + 出口行」两段，
+   出口行要固定在下沿、不跟着滚（同 GitView 的 .commit-card .card-body）。
+   ≤10 条时这层没有实际作用——只有 .timeline 一个孩子，高度就是内容高度 */
+.milestone-card .card-body {
+  display: flex;
+  flex-direction: column;
+}
+
 /* 内边距挂在这里而不是 .card-body：挂外层会把滚动区域一起缩进，
-   竖线滚到两端时到不了卡片边缘 */
+   竖线滚到两端时到不了卡片边缘。
+   flex: 0 0 auto：基态是「高度按内容」，在内容区里不参与伸缩
+   （超过 10 条时由下面那条改成可收缩） */
 .timeline {
+  flex: 0 0 auto;
   padding: 16px;
+}
+
+/* 超过 10 条（见 script 的 hasMore）：给滚动区限高，内部滚动，
+   让出口行固定贴在卡片底部。
+
+   flex: 1 1 auto 而不是写死高度：桌面布局里这张卡片的高度由右栏的 180:260
+   定死，内容区比 $timeline-cap-height 还矮时，让滚动区跟着缩到「剩下多少算
+   多少」（min-height: 0 是能收缩的前提），出口行才贴得住卡片底部。
+   窄屏（≤ $breakpoint-lg）下卡片高度交还内容，那时 max-height 才是真正
+   生效的那条：内容再多也只长到 280px，多出来的自己滚 */
+.timeline--capped {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: $timeline-cap-height;
+  overflow-y: auto;
+}
+
+/* 出口行：整行可点，跳计划页。
+   button 而不是 div + @click：只有 button 自带键盘焦点和回车触发，
+   不用自己补 tabindex 和 keydown（同项目表里的项目名）。
+   分割线用 border-top 而不是伪元素：这是内容区里一行实打实的内容，
+   不是绝对定位的装饰，没必要脱开文档流 */
+.timeline-more {
+  flex: 0 0 auto;
+  /* 左右 16px = .timeline 的内边距，文字才和上方条目标题同一起点。
+     上下 8px 让这一行有 44px 上下的可点高度（触控目标 ≥ 44px） */
+  padding: 8px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  /* button 默认用系统 UI 字体，中文会跟页面其他文字不一致 */
+  font-family: inherit;
+  /* 按钮文字默认居中，这里要左对齐才和上方条目标题对齐 */
+  text-align: left;
+  color: $color-primary;
+  background: transparent;
+  border: none;
+  border-top: 1px solid $color-border;
+  cursor: pointer;
 }
 
 .timeline-item {
@@ -1290,6 +1670,142 @@ $heat-level-high: $color-success;
          （它没有确定高度，overflow-y: auto 不会生效） */
       overflow: visible;
     }
+  }
+}
+
+/* ---------- 移动端（≤ $breakpoint-md）：项目表改精简列 ---------- */
+/* 桌面那张五列表在 375px 宽的屏上每列只剩几十像素，项目名会折行，
+   后几列的破折号也排得零零散散。这一档按 CLAUDE.md 第六点五节改成
+   「隐藏表头 + 只留关键列」，不做成卡片——数据表转成卡片后，
+   一屏能看的行数掉太多。
+
+   两张表都在这一档里：项目表在上，审查记录表在下半段 */
+@media (max-width: $breakpoint-md) {
+  /* 表头整条去掉。精简列之后列宽不再由表头定义，
+     留着也只剩「项目 / 分支」这种和实际内容对不上的标签 */
+  .project-table-head {
+    display: none;
+  }
+
+  /* 分支收起来（桌面上是项目名下面那行小字），
+     下一节点、最后审查两列整体不参与移动端。
+     后两列只能用 :nth-child 定位：它们在模板里和「计划完成」
+     共用 .project-placeholder 一个类名，从类名分不出来 */
+  .project-branch,
+  .project-table-row > div:nth-child(4),
+  .project-table-row > div:nth-child(5) {
+    display: none;
+  }
+
+  /* 行从网格改成横向 flex，两端对齐、内容垂直居中 */
+  .project-table-row,
+  /* :last-child 必须一起写：上面那条 flex: 1.2 多一个伪类，
+     优先级高于单类，不覆盖的话最后一行会被拉高成 1fr */
+  .project-table-row:last-child {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    /* 定高 56px，不让内容撑：一行一个触控目标（CLAUDE.md 第六点五节
+       要求 ≥ 44px），且行高一致，扫一列时不会参差。
+       flex: 0 0 auto 同时压掉两个基准——basis 用 height 的值 56px，
+       grow 为 0，行不再去分卡片里可能存在的富余高度 */
+    flex: 0 0 auto;
+    height: 56px;
+    /* 「整行可点」那一层的定位参照，见下面 .project-name::after */
+    position: relative;
+  }
+
+  /* 「判断」贴着项目名留在左半边；「计划完成」推到底部右端。
+     单靠 space-between 会把四个元素摊成 0/33/66/100% 四档，
+     百分比数字会悬在中间、和右边的箭头之间空出难看的一块。
+     改用 auto 外边距：富余空间全被它吃掉，justify-content 不再参与分配 */
+  .project-table-row > div:nth-child(3) {
+    margin-left: auto;
+    text-align: right;
+  }
+
+  /* 行末箭头。只有一个字符，不参与伸缩，颜色用次色——
+     它提示「这一行能点进去」，但不该和项目名抢眼 */
+  .project-row-arrow {
+    display: block;
+    flex: 0 0 auto;
+    /* 行高 1：箭头本身是符号，不跟着 13px 的行高撑出额外高度 */
+    font-size: 14px;
+    line-height: 1;
+    color: $color-text-secondary;
+  }
+
+  /* 整行可点。没有在模板里给行加 @click：那会连桌面一起变成可点，
+     而桌面上点「判断」那一格不该跳页（那一行有五列，
+     点哪一格算点这一行的意图并不成立）。
+     改成让项目名这颗按钮的伪元素铺满整行——点击最终落到同一个 button，
+     键盘焦点和回车触发都还在，也不用另补 tabindex 和 keydown
+     （理由见模板里 .project-name 上面那段注解）。
+     铺满之后右侧的百分比和箭头都在它下面，而两者本来也不可点 */
+  .project-name::after {
+    content: '';
+    position: absolute;
+    /* 四边贴住 .project-table-row：行是定位元素，中间那层 div 是 static，
+       不构成参照 */
+    inset: 0;
+  }
+
+  /* ---------- 审查记录表：同一档里做精简列 ---------- */
+  /* 只留 时间 / 采集 / 进度判断。桌面那张六列表的后三格（项目、方式、操作）
+     在 375px 上各自只剩几十像素，留着只会把时间挤到折行 */
+
+  /* 表头整条去掉，理由同项目表 */
+  .review-table-head {
+    display: none;
+  }
+
+  /* 项目这一列 M1 只跑单项目，几行全是同一个项目名，没有信息量；
+     方式这一列恒为「定时」（见 script 的 REVIEW_MODE），也是同样的空转。
+     这两格都挨着行首，前面没有 v-if 元素，:nth-child 的下标是稳的 */
+  .review-table-row > div:nth-child(2),
+  .review-table-row > div:nth-child(3) {
+    display: none;
+  }
+
+  /* 操作那一格按 :last-child 收，不写 :nth-child(6)。
+     模板里它前面恰好是 时间/项目/方式/采集/进度判断 五格，第六个正好是它，
+     但只要任何一格带上 v-if，下标就整体错位——上一版正是这么错的：
+     失败行多出一个失败原因格，第六格变成了原因格，操作格滑到第七格没被隐藏，
+     于是失败行底下多出一颗「原因」按钮，三列的对齐也一起被顶掉 */
+  .review-table-row > div:last-child {
+    display: none;
+  }
+
+  /* 行用 grid，不用 flex。
+     三格的宽度必须由列定义、而不是由各自的内容撑：flex 里
+     「时间」「采集」的宽度各看各的内容，行与行一不一样，
+     三列就左边、右边都对不上——这正是这一版要修的对齐问题。
+     grid 里 auto auto 1fr 是行与行共用的一套轨道，
+     第二行的「采集」永远起在第一行同一个 x 上。
+     第三格 1fr 吃掉剩余宽度并贴右端，四行的「进度判断」右边缘齐平。
+
+     :last-child 必须一起写：上面那条 flex: 1.2 多一个伪类，
+     优先级高于单类，不覆盖的话最后一行会被拉高 */
+  .review-table-row,
+  .review-table-row:last-child {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    align-items: center;
+    column-gap: 12px;
+    /* 下限 56px，一个触控目标的高度（CLAUDE.md 第六点五节要求 ≥ 44px）。
+       行只有一行内容，padding 只是给 56px 里的文字留上下余量 */
+    min-height: 56px;
+    padding: 12px 0;
+    flex: 0 0 auto;
+  }
+
+  /* 「进度判断」落在第三列。1fr 已经把它推到最右，这里只把文字也右对齐 */
+  .review-table-row > div:nth-child(5) {
+    text-align: right;
+    /* 这一格右边没有别的格子了，但共用那条 `> :last-child` 的
+       16px 右内边距落在隐藏的操作格上，不补的话文字顶到卡片右边缘 */
+    padding-right: 16px;
   }
 }
 </style>

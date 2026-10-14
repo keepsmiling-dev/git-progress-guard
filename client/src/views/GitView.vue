@@ -27,12 +27,22 @@
         </div>
       </div>
 
-      <!-- 第二行：副标题。三态和总览页的副标题同一套写法：加载中说「正在加载」，
+      <!-- 第二行：副标题。和总览页的副标题同一套写法：加载中说「正在加载」，
            失败说「暂时不可用」，两种情况下都不显示可能过期的数。
-           三个分支各自独立成段，不留跨 </template> 的空白（见 OverviewView 的注解） -->
+           采集成功（或还没审查过）时说的是「上次成功审查」那个时刻。
+           各分支独立成段，不留跨 </template> 的空白（见 OverviewView 的注解） -->
       <p class="page-subtitle">
         <template v-if="loading">正在加载审查数据...</template>
         <template v-else-if="error">审查数据暂时不可用。</template>
+        <!-- 最近一次采集失败：副标题换成两行。这时不能说「上次成功审查 ...」
+             ——那是另一条快照的时刻，写在这次失败的结论旁边，
+             会让人以为刚刚也采到了东西。
+             第一行前半是采集口径（仍是副标题的灰色），后半是失败结论（危险色）；
+             第二行是原因全文，本行独立成段，不留 </template> 前的空白 -->
+        <template v-else-if="latest?.status === 'failed'">
+          {{ repoName }} · 本地只读采集 · <span class="page-subtitle-fail"><van-icon name="warn-o" class="page-subtitle-fail-icon" />本次采集失败</span>
+          <span class="page-subtitle-reason">{{ failureReason }}</span>
+        </template>
         <template v-else>{{ repoName }} · 本地只读采集 · 上次成功审查 {{ lastSuccessText }}</template>
       </p>
     </header>
@@ -225,6 +235,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { Icon as VanIcon } from 'vant'
+import 'vant/es/icon/style/index'
 import { getSnapshots, runReview, type Snapshot } from '@/api/snapshots'
 
 /* ---------- 当前项目 ---------- */
@@ -235,7 +247,8 @@ const PROJECT_ID = 1
 const repoName = 'Atlas 工作台'
 
 /* ---------- 状态 ---------- */
-/* latest 是**最近一条**快照，不论采集成功还是失败：统计方块和几张表都跟着它走。
+/* latest 是**最近一条**快照，不论采集成功还是失败：统计方块、几张表
+   和采集失败时的副标题都跟着它走。
    失败的那条里除 error_message 外全是 null，界面上显示「—」而不是 0
    （见 stats 里的判断）。副标题里的「上次成功审查」取的是另一条，见 lastSuccessText */
 const latest = ref<Snapshot | null>(null)
@@ -269,6 +282,11 @@ const lastSuccessText = computed(() => {
   const at = parseUtc(success.created_at)
   return at === null ? '暂无' : formatMoment(at)
 })
+
+/* 副标题第二行的失败原因全文。最近那条快照采集失败时 error_message 一定有值
+   （collector.ts 的 failed() 就是拿它构造的），兜一个文案是防后端漏给：
+   整行空着看起来像这一行本来就不该有字，而不是「原因没记下来」 */
+const failureReason = computed(() => latest.value?.error_message ?? '原因未记录')
 
 /* 标题下面那行提示。三种情况互斥，按优先级取第一个成立的，
    写成 computed 而不是模板里串 v-if：三者之间的关系只在这一处交代。
@@ -671,6 +689,36 @@ const activityFrom = '9月15日'
     margin: 0;
     font-size: 13px;
     color: $color-text-secondary;
+
+    /* 采集失败时第一行末尾那半句「⚠ 本次采集失败」。
+       前半句（项目名 · 采集口径）还是副标题本身的灰色，只有这半句染成危险色：
+       一行里两段颜色不同，扫一眼先拿到结论 */
+    &-fail {
+      color: $color-danger;
+
+      /* 失败结论前面那个感叹号图标（Vant 的 warn-o）。颜色不写——
+         .van-icon 不设 color，跟着这半句的 currentColor 就是危险色。
+         字号得显式写：.van-icon 的 font 简写把它定在 14px，不跟父级走。
+         vertical-align 下移 1px：它是 line-height: 1 的行内块，
+         默认坐在基线上会比旁边的汉字显得高 */
+      &-icon {
+        margin-right: 2px;
+        font-size: 15px;
+        vertical-align: -1px;
+      }
+    }
+
+    /* 失败原因全文，独占第二行。12px 比第一行小一档——
+       它是原因的全文，比结论更需要往后退。
+       允许换行、不截断：这行就是原因的全文，截断等于把原因说了一半。
+       显式写 white-space 是因为同页别处一片 nowrap + ellipsis，
+       不写容易被读成漏了一条 */
+    &-reason {
+      display: block;
+      font-size: 12px;
+      color: $color-danger;
+      white-space: normal;
+    }
   }
 }
 
