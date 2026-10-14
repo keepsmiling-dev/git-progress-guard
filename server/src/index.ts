@@ -1,4 +1,5 @@
 import express from 'express'
+import checkRouter from './routes/check'
 import projectsRouter from './routes/projects'
 import tasksRouter from './routes/tasks'
 import milestonesRouter from './routes/milestones'
@@ -13,6 +14,12 @@ const app = express()
 
 app.use(cors())
 app.use(express.json())
+/* check 是 /api/projects/check，只有这一条路径，挂在 /api/projects 上、
+   路由内部写 /check，和 stats / reviews 一个挂法。
+   位置放在 projectsRouter 之前是有意的：projectsRouter 现在只有 GET / 和
+   POST /，POST /check 匹配不上会放行到这里；但将来它要是加一条 POST /:id，
+   /check 就会被当成 id 截走，排在前面就没有这个可能 */
+app.use('/api/projects', checkRouter)
 app.use('/api/projects', projectsRouter)
 /* tasks 路由挂在 /api 下而不是 /api/projects：
    它的路径有两条不同前缀——列表和创建在 /api/projects/:projectId/tasks，

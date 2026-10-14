@@ -43,7 +43,11 @@ const RECENT_COMMIT_LIMIT = 20
    reset / checkout等 */
 type ReadOnlySubcommand = 'rev-parse' | 'log' | 'status' | 'ls-files' | 'symbolic-ref'
 
-interface GitCommand {
+/* 导出给 check.ts 用：那边要跑 rev-parse 但不需要一份采集结果，
+   与其把 spawn／超时／utf8 解码那套再抄一遍，不如共用这一个执行器。
+   只读的保证跟着 GitCommand 的类型走——subcommand 仍是白名单联合类型，
+   调用方传不进 add / commit 这些写命令 */
+export interface GitCommand {
   subcommand: ReadOnlySubcommand
   args: string[]
 }
@@ -80,7 +84,7 @@ const COMMANDS: Record<
   },
 }
 
-interface CommandOutcome {
+export interface CommandOutcome {
   ok: boolean
   stdout: string
   error: string | null
@@ -93,7 +97,7 @@ function firstLine(text: string): string {
 }
 
 // 运行git命令
-function runGit(
+export function runGit(
   command: GitCommand,
   repoPath: string,
   extraArgs: string[] = []
