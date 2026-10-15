@@ -68,7 +68,8 @@ export interface CheckRepoResult {
   isGitRepo: boolean
   branchExists: boolean
   /* 每项为什么没通过。界面上的短句看不懂时靠它定位，
-     目前只在提示框里做兜底用（见 AddProjectView 的 applyCheckResult） */
+     目前只在提示框里做兜底用
+     （见 components/AddProject/Step1Connect.vue 的 applyCheckResult） */
   errors: string[]
 }
 
