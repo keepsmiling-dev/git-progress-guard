@@ -39,28 +39,28 @@
       </li>
     </ol>
 
-    <!-- mode="out-in"：旧的先淡出、新的再淡入，两步不会同时挂在页面上。
-         不加的话两个组件会有 200ms 的重叠期，而卡片高度是内容撑的，
-         整页会先长后短地抖一下。
-         这里是一串 v-else-if 而不是几个独立的 v-if：transition 要求
-         每次只有一个子节点，独立的 v-if 在中间状态下会凑出两个 -->
-    <!-- <transition name="fade" mode="out-in"> -->
-      <Step1Connect
-        v-if="currentStep === 1"
-        v-model:form="form"
-        :project-id="createdProjectId"
-        @created="onCreated"
-      />
-      <Step2Plan
-        v-else-if="currentStep === 2"
-        :project-id="createdProjectId"
-        @back="currentStep = 1"
-        @next="currentStep = 3"
-      />
-      <Step3Review v-else-if="currentStep === 3" />
-      <Step4Done v-else />
-    <!-- </transition> -->
+    <!-- 原先这里套着 <transition name="fade" mode="out-in">：旧的先淡出、
+         新的再淡入，两步不会同时挂在页面上。切到第 2 步时整页会抖一下，
+         原因还没找到，先把它去掉——.fade-* 那几条样式还留在文件末尾，
+         要恢复就把两层重新包上，样式不用动。
 
+         这里仍是一串 v-else-if 而不是几个独立的 v-if：同一时刻只该有
+         一个步骤挂在页面上，独立的 v-if 在中间状态下会凑出两个
+         （这条也是 transition 的要求，所以去掉它之后照旧留着） -->
+    <Step1Connect
+      v-if="currentStep === 1"
+      v-model:form="form"
+      :project-id="createdProjectId"
+      @created="onCreated"
+    />
+    <Step2Plan
+      v-else-if="currentStep === 2"
+      :project-id="createdProjectId"
+      @back="currentStep = 1"
+      @next="currentStep = 3"
+    />
+    <Step3Review v-else-if="currentStep === 3" />
+    <Step4Done v-else />
   </div>
 </template>
 

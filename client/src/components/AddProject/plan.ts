@@ -76,13 +76,20 @@ export function createTaskForm(): TaskForm {
   return { title: '', weight: String(DEFAULT_TASK_WEIGHT), dueDate: '', doneCriteria: '' }
 }
 
-/* 把输入框里的字符串转成权重。
-   空着算默认值 1；填了但不是 0 或正数（写了字、写了负数）返回 null，
-   由调用方去显示提示。返回 null 而不是「悄悄按 1 算」：
+/* 把权重转成一个能存进库的数字。
+   入参两种都接：第 2 步的输入框给的是字符串，手里已经拿着数字的地方
+   （表格、后端回来的值）不用先自己拼成字符串再传进来。
+
+   空着算默认值 1；填了但不是 0 或正数（写了字、写了 NaN、写了负数）
+   返回 null，由调用方去显示提示。返回 null 而不是「悄悄按 1 算」：
    用户填了 -3 却存成 1，完成率的算法会给出一个他解释不了的结果 */
-export function parseWeight(input: string): number | null {
-  const text = input.trim()
-  /* 先判空：Number('') 是 0，不拦住的话「没填」会被当成「权重 0」 */
+export function parseWeight(input: string | number): number | null {
+  /* 先归一成字符串，再走下面那一条路。
+     两种入参各写一段判断的话，「负数算不算错」这种规则就会有两个说法
+     （数字那段原来就漏了负数这一条）。归一之后规则只有一份 */
+  const text = String(input).trim()
+
+  /* 判空放在转数字之前：Number('') 是 0，不拦住的话「没填」会被当成「权重 0」 */
   if (!text) return DEFAULT_TASK_WEIGHT
 
   const value = Number(text)
