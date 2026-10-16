@@ -108,10 +108,8 @@ const router = useRouter()
 /* Step1Connect 说「可以往下走了」的时候调它。
    带 id 过来是因为只有那个组件知道刚建出来的是哪一条 */
 function onCreated(projectId: number): void {
-  console.log('onCreated 触发，projectId =', projectId)
   createdProjectId.value = projectId
   currentStep.value = 2
-  console.log('currentStep 现在是', currentStep.value)
 }
 
 /* ---------- 取消 ---------- */
@@ -327,6 +325,30 @@ $step-width: 72px;
     color: $color-text-primary;
     background: $color-bg-page;
     border: 1px solid $color-border;
+  }
+}
+
+/* ---------- 窄屏（≤1200px） ---------- */
+/* 这一页只动步骤条。标题区在窄屏下本来就排得开（标题 + 一个「取消」），
+   步骤条总宽 288px，内容区最窄（320px 视口减去左右各 16px）也是 288px，
+   刚好装得下，所以不用退到「隐藏文字只留圆圈」那一档 */
+@media (max-width: $breakpoint-lg) {
+  /* 圆圈直径从 18px 收到 16px。
+     注意下面那条连线规则：它的竖位置是「半个圆圈减半个线宽」，
+     而它写在媒体查询外面、早就按 18px 编译完了，所以这里得重写一遍 */
+  $step-circle-size-sm: 16px;
+
+  .stepper-circle {
+    width: $step-circle-size-sm;
+    height: $step-circle-size-sm;
+  }
+
+  /* 选择器和外层那条一模一样（都是 .stepper-item + .stepper-item::before，
+     见上面用 & 拼出来的那句），靠写在后面取胜。
+     顺带说一句：圈小了，上一个圆圈的右边缘往左挪 2px，
+     两个圆圈之间那段连线反而长了 2px，这是同一条算法自动跟上的 */
+  .stepper-item + .stepper-item::before {
+    top: calc(#{$step-circle-size-sm} / 2 - #{$step-line-width} / 2);
   }
 }
 </style>

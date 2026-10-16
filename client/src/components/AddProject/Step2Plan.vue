@@ -330,8 +330,11 @@ async function handleNext(): Promise<void> {
   }
 }
 
-/* ---------- 窄屏 ---------- */
-@media (max-width: $breakpoint-md) {
+/* ---------- 窄屏（≤1200px） ---------- */
+/* 这一段原先挂在 $breakpoint-md（768px）上。两栏堆叠提前到 1200px 之后，
+   768 那一档被它整个盖住，两块合成一块：留两份的话改一处忘一处，
+   窄屏到底以哪份为准就说不清了 */
+@media (max-width: $breakpoint-lg) {
   /* 两栏堆叠，预览区落在下面（DOM 顺序就是左栏在前，这里只改方向）。
      堆叠之后主轴变成竖直方向，那两个 flex 份数会跑去分「高度」，
      所以归零按内容高度排——顺便把「靠子项 min-height: auto 兜着」
@@ -346,27 +349,36 @@ async function handleNext(): Promise<void> {
     }
   }
 
-  /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节） */
-  .btn {
-    min-height: 44px;
-  }
+  /* 三个按钮竖排、每个独占一行。
+     横排走到 1200px 以下时，三个按钮加上中间的间距已经把这个宽度
+     分完了，「上一步」三个字加左右 16px 内边距就贴到边，触控目标
+     也压不到 44px。
 
-  /* 错误文案夹在三个按钮中间会把它们挤扁，所以让它自己占一行：
-     换行之后「跳过 / 下一步」仍然靠右 */
+     这里不需要动模板：外层转成列之后，里面 .plan-actions-right
+     这一层跟着竖过来，它装的三个元素（错误文案、跳过、下一步）
+     就自然排到了「上一步」下面，DOM 顺序正好是想要的顺序 */
   .plan-actions {
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .plan-actions-right {
-    /* 剩下那点宽度全给它，里面的错误才有地方折行 */
-    flex: 1;
-    justify-content: flex-end;
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
   }
 
+  /* 提交失败的原因：竖排下它独占一行，居中之后读起来是「整组按钮的说明」；
+     左对齐会被当成「跳过」这一个按钮的提示 */
   .plan-error {
-    /* 占满一行（flex-basis 100%），把两个按钮挤到下一行 */
-    flex: 1 0 100%;
+    text-align: center;
+  }
+
+  /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节）。min-height 会盖过基类的
+     height: 32px，不去改 height 是为了留住「32 是桌面值」这件事。
+     宽度撑满整行，三个按钮左右边缘对齐 */
+  .btn {
+    width: 100%;
+    min-height: 44px;
   }
 }
 </style>
