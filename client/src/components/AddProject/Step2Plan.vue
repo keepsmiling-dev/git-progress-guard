@@ -21,20 +21,18 @@
          一路「往前走」的两个是一组，「退回去」和它们不是一类，
          摆在一起容易点错 -->
     <div class="plan-actions">
-      <button type="button" class="btn btn--ghost" @click="emit('back')">上一步</button>
+      <!-- <p v-show="submitError" class="plan-error" role="alert">{{ submitError }}</p> -->
+      <p :style="{visibility: submitError ? 'visible' : 'hidden'}" class="plan-error" role="alert">
+        {{ submitError }}
+      </p>
 
-      <div class="plan-actions-right">
-        <!-- 提交失败时的整体错误。加 v-if 而不是留一个固定高度的空位：
-             它出现时用户正盯着这一行，不需要防跳动；
-             平时也不该凭空占着按钮左边的位置 -->
-        <p v-if="submitError" class="plan-error" role="alert">{{ submitError }}</p>
-
-        <!-- 跳过不提交任何数据，直接进下一步。提交期间一起禁用：
-             请求还在飞的时候跳走，那批里程碑会建到一半，
-             用户却已经在第 3 步上了 -->
-        <button type="button" class="btn btn--ghost" :disabled="submitting" @click="emit('next')">
-          跳过
-        </button>
+      <div class="plan-actions-row">
+        <div class="plan-actions-left">
+          <button type="button" class="btn btn--ghost" @click="emit('back')">上一步</button>
+          <button type="button" class="btn btn--ghost" :disabled="submitting" @click="emit('next')">
+            跳过
+          </button>
+        </div>
 
         <!-- 请求期间禁用并换文案，防连点发出两批 POST（同 Step1Connect）。
              变灰只是个颜色，换文案才说明这次点击确实生效了 -->
@@ -239,8 +237,7 @@ async function handleNext(): Promise<void> {
 .plan {
   display: flex;
   flex-direction: column;
-  /* 16px 和两栏之间的一致 */
-  gap: 16px;
+  gap: 8px;
 }
 
 /* ---------- 两栏 ---------- */
@@ -270,22 +267,26 @@ async function handleNext(): Promise<void> {
 /* ---------- 底部按钮 ---------- */
 .plan-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  /* 窄屏下左右两组会挤在一起，留一道底 */
-  gap: 16px;
+  flex-direction: column;
+  gap: 5px;
 }
 
-.plan-actions-right {
+.plan-actions-row {
   display: flex;
+  justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+.plan-actions-left{
+  display: flex;
+  gap: 6px;
 }
 
 /* 提交失败的原因。和 .field-error 用同一个 $color-danger：
    在用户看来都是「这里有问题」，不该有两种红 */
 .plan-error {
   /* p 默认有 margin */
+  height: 15px;
   margin: 0;
   font-size: 12px;
   color: $color-danger;
@@ -362,7 +363,8 @@ async function handleNext(): Promise<void> {
     align-items: stretch;
   }
 
-  .plan-actions-right {
+  .plan-actions-row,
+  .plan-actions-left {
     flex-direction: column;
     align-items: stretch;
   }
@@ -370,6 +372,7 @@ async function handleNext(): Promise<void> {
   /* 提交失败的原因：竖排下它独占一行，居中之后读起来是「整组按钮的说明」；
      左对齐会被当成「跳过」这一个按钮的提示 */
   .plan-error {
+    display: block;
     text-align: center;
   }
 
