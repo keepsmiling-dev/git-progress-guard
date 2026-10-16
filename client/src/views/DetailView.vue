@@ -131,45 +131,80 @@
           </div>
         </section>
 
-        <!-- ---------- 任务 ---------- -->
+        <!-- ---------- 当前里程碑的任务 ---------- -->
         <section class="block task-card">
           <header class="card-header">
-            <h2 class="card-title">任务</h2>
+            <h2 class="card-title">当前里程碑的任务</h2>
             <!-- M1 未接后端，暂不绑定点击事件 -->
             <button type="button" class="card-action">全部任务</button>
           </header>
 
+          <!-- 五种状态互斥，按「加载 → 失败 → 空 → 内容」排优先级（同上，
+               注释只写在这一行上面）。
+
+               这一块比原来多依赖一个接口：得先说清「现在是哪个里程碑」，
+               才谈得上「它下面有哪些任务」（原来列的是全项目的任务）。
+               所以里程碑那一路的加载中和失败也算进来——少了它们，
+               里程碑还在路上（或者压根没问到）时 currentMilestone 是 null，
+               这里就会写出「没有进行中的里程碑」这句结论，
+               而这一刻系统并不知道有没有（铁律 7 的道理：
+               没问到和确实没有是两回事） -->
           <div class="card-body">
-            <div v-if="tasksLoading" class="card-state">加载中...</div>
+            <div v-if="tasksLoading || milestonesLoading" class="card-state">加载中...</div>
             <div v-else-if="tasksError" class="card-state card-state--error">{{ tasksError }}</div>
-            <div v-else-if="tasks.length === 0" class="card-state">还没有任务。</div>
+            <div v-else-if="milestonesError" class="card-state card-state--error">
+              {{ milestonesError }}
+            </div>
+            <div v-else-if="currentMilestone === null" class="card-state">
+              没有进行中的里程碑。
+            </div>
+            <div v-else-if="milestoneTasks.length === 0" class="card-state">
+              该里程碑下还没有任务。
+            </div>
 
             <!-- 表头行和数据行套用同一个 --cols（见 style），四列才对得齐。
-                 列宽全部用 fr：按剩余空间分配，行里文字长短不改变列宽 -->
-            <div v-else class="task-table">
-              <div class="task-table-head">
-                <div>任务</div>
-                <div>负责人</div>
-                <div>截止</div>
-                <div>状态</div>
-              </div>
+                 列宽全部用 fr：按剩余空间分配，行里文字长短不改变列宽
 
-              <div v-for="task in tasks" :key="task.id" class="task-table-row">
-                <!-- 编号就是 tasks 表的主键，后面接任务标题 -->
-                <div class="task-title">#{{ task.id }} {{ task.title }}</div>
-                <!-- 负责人这一列后端没有这个概念：数据模型里 tasks 表没有这个
-                     字段，本地单人使用，任务不派给谁。留着这一列是因为版面
-                     是既定的四列，不是等着接一个还不存在的接口 -->
-                <div>—</div>
-                <div>{{ formatDueDate(task.due_date) }}</div>
-                <div>
-                  <!-- 圆点和文字同色：文字继承 .status--* 的 color，
-                       圆点取 currentColor，不会出现只改了一边的情况 -->
-                  <span class="status" :class="`status--${task.status}`">
-                    <span class="status-dot"></span>
-                    {{ statusLabel(task.status) }}
-                  </span>
+                 表头贴在滚动容器的最上面、靠 sticky 钉住，行从它下面滑过。
+                 表头不放在滚动容器外面：那样两者宽度不同——有滚动条时
+                 容器的内容宽度要减掉滚动条那十几像素，外面的表头却是整卡宽度，
+                 灰底和列头会比数据行多出那一条（同 TasksMilestonesTab 的两张表） -->
+            <div v-else class="task-table">
+              <div class="task-table-scroll">
+                <div class="task-table-head">
+                  <div>任务</div>
+                  <div>负责人</div>
+                  <div>截止</div>
+                  <div>状态</div>
                 </div>
+
+                <!-- 第 11 条起不渲染：渲染出来也看不见，只是白给浏览器一堆节点，
+                     全量留给计划页（同 OverviewView 的出口行） -->
+                <div v-for="task in visibleTasks" :key="task.id" class="task-table-row">
+                  <!-- 编号就是 tasks 表的主键，后面接任务标题 -->
+                  <div class="task-title">#{{ task.id }} {{ task.title }}</div>
+                  <!-- 负责人这一列后端没有这个概念：数据模型里 tasks 表没有这个
+                       字段，本地单人使用，任务不派给谁。留着这一列是因为版面
+                       是既定的四列，不是等着接一个还不存在的接口 -->
+                  <div>—</div>
+                  <div>{{ formatDueDate(task.due_date) }}</div>
+                  <div>
+                    <!-- 圆点和文字同色：文字继承 .status--* 的 color，
+                         圆点取 currentColor，不会出现只改了一边的情况 -->
+                    <span class="status" :class="`status--${task.status}`">
+                      <span class="status-dot"></span>
+                      {{ statusLabel(task.status) }}
+                    </span>
+                  </div>
+                </div>
+
+              <!-- 出口行：只在超过 10 条时出现。整行跳计划页看全量。
+                   放在滚动容器**外面**：它说的是「底下还有几条」，
+                   跟着数据一起滚走的话，得先滚到底才知道有这回事。
+                   代价是它上面那条分隔线得自己画（见 style 里的 .task-more） -->
+              <button v-if="hiddenCount > 0" type="button" class="task-more" @click="goPlan">
+                还有 {{ hiddenCount }} 条 · 查看全部
+              </button>
               </div>
             </div>
           </div>
@@ -245,7 +280,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 /* 统计方块的形状也跟着组件走：四个方块拼出来的东西直接喂给 StatsCard，
    字段名只在那一个地方定义 */
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
@@ -262,6 +297,11 @@ import { getSnapshots, type Snapshot } from '@/api/snapshots'
    数据不会跟着换。眼下没有从这一页跳到另一个项目的入口，
    但那是路由的事，不该由这个组件替它兜着 */
 const route = useRoute()
+
+/* 出口行「查看全部」跳计划页。这一页目前只有这一处跳转，
+   和 route 放在一起——两个都是「这一页怎么和路由打交道」 */
+const router = useRouter()
+
 const projectId = computed(() => Number(route.params.id))
 
 /* ---------- 五块数据 ---------- */
@@ -607,6 +647,17 @@ const currentMilestone = computed<Milestone | null>(
   () => milestones.value.find((item) => item.status !== 'done') ?? null,
 )
 
+/* 这个里程碑下面的任务。任务表格、进度条、催办提示要的都是它，
+   三处各筛一次就等于把「哪些任务算这个里程碑的」定义了三次，
+   改口径时得同时想起三处。
+
+   currentMilestone 为 null 时 `?.id` 给的是 undefined，而 milestone_id
+   是 number | null——两个值不相等，筛出来正好是空数组。
+   不必再写一次 null 判断（写了反而多一条分支要维护） */
+const milestoneTasks = computed(() =>
+  tasks.value.filter((task) => task.milestone_id === currentMilestone.value?.id),
+)
+
 /* 里程碑进度条那一行要的两样东西：填充条宽度、右侧文字。
    一起算、一起返回——两者的取值条件一模一样（都要任务加载完、都要分母），
    拆成两个 computed 就得把同一套条件写两遍，改一处漏一处
@@ -624,13 +675,13 @@ const milestoneProgress = computed<{ percent: number | null; text: string }>(() 
     return { percent: null, text: '—' }
   }
 
-  const milestone = currentMilestone.value
-  if (milestone === null) {
+  /* 没有未完成的里程碑就没有进度可言。这里不报错——里程碑那一张卡片
+     已经把失败原因写在页面上了，同一件事说两遍不解决问题（同上） */
+  if (currentMilestone.value === null) {
     return { percent: null, text: '—' }
   }
 
-  const related = tasks.value.filter((task) => task.milestone_id === milestone.id)
-  const valid = related.filter((task) => task.status !== 'cancelled')
+  const valid = milestoneTasks.value.filter((task) => task.status !== 'cancelled')
   const done = valid.filter((task) => task.status === 'done')
 
   /* 一条任务都没有：「0 / 0」是已知的事实（任务确实加载完了，就是这个数），
@@ -688,16 +739,11 @@ const milestoneNotice = computed<string | null>(() => {
      不拦着就会拿着上一个项目的任务催这个项目 */
   if (tasksLoading.value || tasksError.value) return null
 
-  const milestone = currentMilestone.value
-  if (milestone === null) return null
+  /* 没有未完成的里程碑就没什么可催的，也不用报错（同上） */
+  if (currentMilestone.value === null) return null
 
-  const pending = tasks.value
-    .filter(
-      (task) =>
-        task.milestone_id === milestone.id &&
-        task.status !== 'done' &&
-        task.status !== 'cancelled',
-    )
+  const pending = milestoneTasks.value
+    .filter((task) => task.status !== 'done' && task.status !== 'cancelled')
     .map((task) => ({
       task,
       tick: task.due_date === null ? null : dueDateTick(task.due_date),
@@ -727,6 +773,23 @@ const milestoneNotice = computed<string | null>(() => {
 })
 
 /* ---------- 任务表格 ---------- */
+/* 表格最多显示 10 条。这个数只出现这一次——截断和出口行里的 N
+   是从同一个数推出来的，写成两个字面值迟早对不上 */
+const MAX_TASK_ROWS = 10
+
+/* 第 11 条起不渲染。渲染出来也看不见，只是白给浏览器一堆节点，
+   全量留在计划页（同 OverviewView 的 visibleNodes） */
+const visibleTasks = computed(() => milestoneTasks.value.slice(0, MAX_TASK_ROWS))
+
+/* 出口行里的 N：没有渲染出来的那些 */
+const hiddenCount = computed(() => Math.max(milestoneTasks.value.length - MAX_TASK_ROWS, 0))
+
+/* 出口行整行跳计划页。写成具名函数而不是内联 @click="router.push(...)"：
+   模板里留一个动词，改跳转目标只动这一处（同 OverviewView 的 goPlan） */
+function goPlan(): void {
+  router.push('/plan')
+}
+
 /* 状态用英文枚举、界面映射中文（CLAUDE.md 铁律 10），
    键名同时用于 .status--<status> 的类名后缀。
    写成 Record<string, string> 而不是联合类型：status 在 api/tasks.ts 里
@@ -1216,27 +1279,52 @@ const gitRows = computed<GitRow[]>(() => {
    四列全部用 fr——按剩余空间分配，行里文字长短不改变列宽 */
 .task-table {
   --cols: 2.6fr 1fr 1fr 1.2fr;
-}
-
-/* 填满卡片内容区：三行平分的是「内容区高度减去表头」，
-   不填满就没有余量可分，flex 也就无从分配 */
-.task-table {
+  /* 竖直两块：滚动区（吃掉标题栏之外的全部高度）+ 出口行（自己那一行高）。
+     填满卡片内容区是必须的：不留高度就没有余量可分，
+     下面滚动区的 flex: 1 也就无从分配 */
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100%;
 }
 
+/* 出口行之外的高度上限，只在窄屏生效（见文件末尾那一档）。
+   窄屏下卡片高度交给内容，十条任务能把它拉到五百多像素，
+   整页滚动和表格内滚动缠在一起很难用。320px 是十条任务里大约七行半的高度：
+   够看到「底下还有」，剩下的交给出口行 */
+$task-table-max-height: 320px;
+
+/* 滚动区：装表头和数据行两部分，行放不下时自己滚。
+
+   桌面下高度是确定的——.card-body 是 flex: 1 且卡片高度由两栏布局定死，
+   上面那句 height: 100% 才有参照；窄屏下卡片退回内容高度，
+   由文件末尾那一档给个上限。
+
+   用普通块容器而不是 flex 列，是为了让行高是硬的：flex 项默认可收缩，
+   空间不够时会被压矮到文字高度，那几行就变形了——要的是
+   「行不变形，改由这一层出现滚动条」（同 TasksMilestonesTab 的 .table-scroll）。
+   表头是唯一不受这条约束的子元素，它由自己的 sticky 定位 */
+.task-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* 表头行：浅灰底、加粗、左对齐 + 底部贯穿整卡的分割线。
    左对齐是必须的：表头文字要和下方数据行同一列的左边缘贴齐，
-   居中的话文字左右留白随列宽变化，对不上数据那一列 */
+   居中的话文字左右留白随列宽变化，对不上数据那一列。
+
+   sticky 钉在滚动区顶部（它是 .task-table-scroll 的第一个子元素）。
+   灰底必须是不透明的——行从它下面滑过，半透明的话会从字缝里透出来 */
 .task-table-head {
   display: grid;
   grid-template-columns: var(--cols);
   align-items: center;
   column-gap: 12px;
-  /* 表头固定占 36px，不许被三行挤矮 */
-  flex: 0 0 auto;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  /* 表头固定占 36px，不许被行挤矮 */
   height: 36px;
   font-size: 12px;
   font-weight: 600;
@@ -1255,12 +1343,9 @@ const gitRows = computed<GitRow[]>(() => {
   /* 整行灰色，只有「任务」列和「状态」列自带颜色（在下面两条规则里） */
   color: $color-text-secondary;
   border-bottom: 1px solid $color-border;
-  /* flex: 1 = 1 1 0%。basis 为 0 意味着余量全由 flex-grow 决定，
-     行里文字多少都不改变分行结果。
-     刻意不写 min-height: 0：自动最小高度等于内容高度，正好当窄屏的兜底
-     ——那时 .card-body 变成 auto 高度、没有余量可分，
-     靠它把行托在文字高度上，而不是塌成 0 */
-  flex: 1;
+  /* 高度由内容决定，不参与分配：行在滚动容器里，容器高度是死的，
+     分也分不出余量来。要的是「行不变形，容器出滚动条」 */
+  padding: 12px 0;
 }
 
 /* 表格左右各内缩 16px，和 .card-header 里的标题左边缘对齐。
@@ -1279,7 +1364,8 @@ const gitRows = computed<GitRow[]>(() => {
   }
 }
 
-/* 最后一行不画底边线：它下面紧挨着卡片下边框，再画一条会叠成双线 */
+/* 最后一行不画底边线：它下面要么是卡片下边框，要么是出口行自己的上边框，
+   再画一条会叠成双线 */
 .task-table-row:last-child {
   border-bottom: none;
 }
@@ -1292,6 +1378,35 @@ const gitRows = computed<GitRow[]>(() => {
   white-space: nowrap;
   font-weight: 600;
   color: $color-text-primary;
+}
+
+/* 出口行：超过 10 条时才有的一行，整行可点跳计划页。
+   尺寸和画法与 OverviewView 的 .timeline-more 一致，两处出口行进长一个样。
+
+   它在滚动区**外面**（见 template），所以它上面那条分隔线得自己画。
+   最后一条数据行正好是 .task-table-scroll 的 :last-child，上面那条
+   .task-table-row:last-child { border-bottom: none } 把它的底边线拿掉了，
+   这条 border-top 就是两者之间唯一的那条线 */
+.task-more {
+  /* 高度由内容决定，不参与行与行之间的余量分配 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  /* 左右 16px 与上方数据行的首格起点对齐（表头首格的 padding-left 也是 16px）；
+     上下 8px 把可点区域撑高一些 */
+  padding: 12px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  width: 100%;
+  /* button 默认用系统 UI 字体，中文会跟页面其他文字不一致 */
+  font-family: inherit;
+  /* 按钮文字默认居中，左对齐才和上方数据行同一列的起点对齐 */
+  text-align: left;
+  color: $color-primary;
+  background: transparent;
+  border: none;
+  cursor: pointer;
 }
 
 /* ---------- 状态标签（圆点 + 文字） ---------- */
@@ -1496,11 +1611,18 @@ const gitRows = computed<GitRow[]>(() => {
     }
   }
 
-  /* 表格没有确定高度，三行不再是「平分剩余空间」，各自回到内容高度。
-     卡片高度因此由行数撑开——这正是窄屏想要的形态 */
-  .task-table-row {
-    flex: none;
-    padding: 12px 0;
+  /* 表格高度交还内容，由行数撑开卡片——这正是窄屏想要的形态。
+     height: 100% 在父级高度不定时本来就退回 auto，写出来是让这件事看得见 */
+  .task-table {
+    height: auto;
+  }
+
+  /* 但撑开得有尽头：十条任务能把卡片拉到五百多像素，
+     整页滚动和表格内滚动缠在一起很难用。给滚动区一个上限，
+     超过就自己滚。表头仍然 sticky 钉在滚动区顶部——它钉的是这一层，
+     和这一层多高无关 */
+  .task-table-scroll {
+    max-height: $task-table-max-height;
   }
 }
 
