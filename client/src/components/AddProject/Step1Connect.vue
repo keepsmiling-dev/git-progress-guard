@@ -150,7 +150,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { ApiError } from '@/api/error'
 import { checkProjectRepo, createProject, type CheckRepoResult } from '@/api/projects'
 import { DEFAULT_BRANCH, type ProjectForm } from './form'
@@ -540,10 +540,6 @@ async function runCheck(): Promise<boolean> {
     return false
   }
 }
-
-onMounted(()=>{
-  console.log('111')
-})
 </script>
 
 <style scoped lang="scss">
