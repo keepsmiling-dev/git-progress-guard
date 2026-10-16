@@ -1268,7 +1268,7 @@ defineExpose({ openForm, openMilestoneForm })
      而上面 > * 里的 overflow: hidden 会直接裁掉它们——按钮是文字，
      裁了不会显示省略号，只会少半个字。auto 让这一列按内容走
      （按钮写了 flex: 0 0 auto，不收缩），被压的是别的列，它们有省略号兜底 */
-  --cols: 2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr 1fr;
+  --cols: 1.2fr 1.2fr 0.8fr 1fr 0.9fr 0.9fr 1fr;
 }
 
 /* 表头和数据行的排布规则完全一致，只有列宽来源不同，所以共用这一组 */
@@ -1363,7 +1363,7 @@ defineExpose({ openForm, openMilestoneForm })
   font-size: 13px;
   color: $color-text-secondary;
   border-bottom: 1px solid $color-border;
-  padding: 16px 0;
+  padding: 11px 0;
 
   /* 最后一行不画底边线：它下面紧挨着卡片下边框，再画一条会叠成双线 */
   &:last-child {
@@ -1681,6 +1681,67 @@ defineExpose({ openForm, openMilestoneForm })
     min-height: 0;
     max-height: none;
   }
+
+  /* ---------- 两张表改成横向滚动 ---------- */
+  /* 卡片铺满整行、高度交给内容之后，纵向是没有东西可滚的：滚动区的高度
+     由内容撑出来，两者一样高。要说的是横向——列数没变（里程碑 6 列、
+     任务 7 列），375px 的屏硬塞进去只能把字压小或者把列删掉。
+     删列等于丢信息，一列都去不掉，所以横向滚：一次多滚一下，比看不清强。
+
+     纵向那一档在这里写明关掉，不是因为眼下有东西可滚——是没有，
+     而是因为 overflow-x 一旦不是 visible，overflow-y 按规范会自动变成
+     auto，表格会被误判成能纵向滚的容器，横向滚动条那十几像素的高度
+     就能给它凑出一条多余的纵向滚动条（同 GitView 两张表的同一笔账） */
+  .table-scroll {
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  /* overflow-x 挂在滚动容器上、min-width 挂在表头行和数据行上——
+     这两处分工不能对调。容器留着 width: 100% 当滚动窗口，行比它宽
+     才有东西可滚；把 min-width 写在容器上，容器自己会被撑到那么宽、
+     等于没滚（同 GitView） */
+  /* 列的宽度按「最挤的那一列够不够」估，不是取整数：
+     里程碑表 6 列，扣掉首尾各 16px 内边距和 5 个 12px 列间距（共 92px），
+     700px 下「验收标准」按 2fr 分到约 171px，末列那两枚按钮要的约 64px
+     也放得下；
+     任务表 7 列，扣掉 32 + 6×12 = 104px，800px 下「任务」按 2fr 分到约 178px，
+     中等的标题不用省略号 */
+  .milestone-table .table-header,
+  .milestone-table .table-row {
+    min-width: 700px;
+  }
+
+  .task-table .table-header,
+  .task-table .table-row {
+    min-width: 800px;
+  }
+
+  /* 第一列钉在左边：横向滚动时它不动，滚到右边仍知道这一行说的是谁。
+     行本身是网格，sticky 加在首格上即可，剩下的列照常跟着滚——
+     操作列在最后一格，跟其他列一样随表格滚，不另做固定 */
+  .table-header,
+  .table-row {
+    > :first-child {
+      position: sticky;
+      left: 0;
+      /* 别的内容要从它底下滑过去，底色必须不透明，否则两行文字会叠在一起。
+         它的层级要压过同行的其他格子，而不是同行之间比大小 */
+      z-index: 1;
+    }
+  }
+
+  /* 底色跟着所在的行走，不能用 background: inherit 一句带过：
+     inherit 取的是父级的计算值，数据行的背景是透明的，
+     继承过来等于没底色。表头那条浅灰和数据行的白得分开写 */
+  .table-header > :first-child {
+    background: $color-bg-th;
+  }
+
+  .table-row > :first-child {
+    background: $color-bg-page;
+  }
 }
 
 @media (max-width: $breakpoint-md) {
@@ -1703,11 +1764,14 @@ defineExpose({ openForm, openMilestoneForm })
     min-height: 44px;
   }
 
-  /* 两张表的「几列网格转卡片布局」是另一件事，M1 没做：
-     ≤768px 这两张表会挤。
+  /* 两张表的横向滚动在上面 ≤1200px 那一档已经做完了（表头保留、
+     首列钉住、其余列跟着滚），这一档不用重复。
+     还没做的是「几列网格转卡片布局」——那个要动模板，不是一层媒体查询
+     能盖住的，M1 不做。
 
      行里的「编辑 / 删除」也够不到 44px 的触控目标，但这一档救不了它们：
-     行高就 35px，按钮再高就会溢出被裁。分开解决——表格转卡片时
-     按钮自然跟着变大，这里硬加 min-height 只是个假的合规 */
+     行高由上下各 11px 的 padding 撑开（约 42px），按钮再高就会溢出被裁。
+     分开解决——表格转卡片时按钮自然跟着变大，这里硬加 min-height
+     只是个假的合规 */
 }
 </style>
