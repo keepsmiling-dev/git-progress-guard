@@ -1,7 +1,6 @@
 # GitProgressGuard
 
-项目进度与 Git 定时审查系统。本地单人使用，采集本地 Git 快照，
-对照用户维护的任务与里程碑，生成有证据的进度评估与风险提醒。
+项目进度与 Git 定时审查系统。本地单人使用，采集本地 Git 快照，对照用户维护的任务与里程碑，生成有证据的进度评估与风险提醒。
 
 ## 功能
 
@@ -20,22 +19,20 @@
 
 ## 快速开始
 
-\`\`\`bash
-# 后端
-npx tsx server/src/index.ts
+后端：
 
-# 前端
-cd client && npm run dev
-\`\`\`
+    npx tsx server/src/index.ts
+
+前端：
+
+    cd client && npm run dev
 
 ## 目录结构
 
-\`\`\`
-client/     前端
-server/     后端
-docs/       项目文档
-CLAUDE.md   AI 上下文
-\`\`\`
+    client/     前端
+    server/     后端
+    docs/       项目文档
+    CLAUDE.md   AI 上下文
 
 ## 文档
 
