@@ -1293,6 +1293,69 @@ const activityFrom = '9月15日'
     padding: 12px 0;
   }
 
+  /* ---------- 两张表改成横向滚动 ---------- */
+  /* 窄屏下卡片铺满整行，但列数没变，硬塞进去只能把字压小或者把列删掉。
+     删列等于丢信息（审查历史那五列一列都去不掉），所以横向滚：
+     一次多滚一下，比看不清强。
+
+     overflow-x 挂在表格容器上、min-width 挂在表头行和数据行上——
+     这两处分工不能对调。容器留着 width: 100% 当滚动窗口，
+     行比它宽才有东西可滚；把 min-width 写在容器上，容器自己会被撑到
+     那么宽、等于没滚，滚动会落到 .card-body 上（它的 overflow-y: auto
+     按规范会把 overflow-x 也算成 auto）。那样滚是能滚，
+     但滚动容器和 sticky 元素分在两处，以后再动 .card-body 就会散架 */
+  .file-table,
+  .history-table {
+    overflow-x: auto;
+    /* overflow-x 一旦不是 visible，overflow-y 按规范会自动变成 auto，
+       表格会被误判成能纵向滚的容器。行高已经由上面的 padding 撑开，
+       这里写明 hidden 把纵向关掉 */
+    overflow-y: hidden;
+  }
+
+  /* 列宽按「最挤的那一列够不够」估，不是取整数：
+     文件表 3 列，扣掉首尾各 16px 内边距和两个 12px 列间距（共 56px），
+     420px 下文件列按 6fr 分到约 218px，中等长度的路径不用省略号；
+     历史表 5 列，扣掉 32 + 4×12 = 80px，560px 下「执行时间」按 2.4fr
+     分到约 137px，「10月16日 09:00」放得下，HEAD 那列也有 80px 装 7 位短 hash */
+  .file-table-head,
+  .file-table-row {
+    min-width: 420px;
+  }
+
+  .history-table-head,
+  .history-table-row {
+    min-width: 560px;
+  }
+
+  /* 第一列钉在左边：横向滚动时它不动，滚到右边仍知道这一行说的是谁。
+     行本身是网格，sticky 加在首格上即可，剩下的列照常跟着滚 */
+  .file-table-head,
+  .file-table-row,
+  .history-table-head,
+  .history-table-row {
+    > :first-child {
+      position: sticky;
+      left: 0;
+      /* 别的内容要从它底下滑过去，底色必须不透明，否则两行文字会叠在一起。
+         它的层级要压过同行的其他格子，而不是同行之间比大小 */
+      z-index: 1;
+    }
+  }
+
+  /* 底色跟着所在的行走，不能用 background: inherit 一句带过：
+     inherit 取的是父级的计算值，数据行的背景是透明的，
+     继承过来等于没底色。表头那条浅灰和数据行的白得分开写 */
+  .file-table-head > :first-child,
+  .history-table-head > :first-child {
+    background: $color-bg-th;
+  }
+
+  .file-table-row > :first-child,
+  .history-table-row > :first-child {
+    background: $color-bg-page;
+  }
+
   /* 提交列表不再需要自己滚 */
   .commit-list {
     overflow: visible;
