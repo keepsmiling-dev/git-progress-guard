@@ -27,11 +27,17 @@
 
            最后一行不能拆：三个 </template> 和「最近一次定时审查」之间必须首尾相接。
            Vue 默认的 whitespace: 'condense' 会把含换行的空白压成一个空格，
-           拆行就会渲染出「监控。 最近一次定时审查」——句号后面多一个空格 -->
+           拆行就会渲染出「监控。 最近一次定时审查」——句号后面多一个空格。
+           末尾那个「首次审查，暂无趋势」同理，必须紧跟在句号后面；
+           它自己的类名让它单独走主色（见 style 的 .page-subtitle-hint），
+           和前面那段灰色文字形成对比，所以不能并进上面那个纯文本节点 -->
       <p class="page-subtitle">
         <template v-if="loading">正在加载项目...</template>
         <template v-else-if="error">项目列表暂时不可用。</template>
-        <template v-else>{{ projects.length }} 个项目正在监控。</template>最近一次定时审查：今天 09:02。
+        <template v-else>{{ projects.length }} 个项目正在监控。</template>最近一次定时审查：今天 09:02。<span
+          v-if="isFirstReview"
+          class="page-subtitle-hint"
+        > · 首次审查，暂无趋势</span>
       </p>
     </header>
 
@@ -54,8 +60,8 @@
             <div v-else-if="projects.length === 0" class="project-state">还没有项目</div>
 
             <!-- 表头行和数据行套用同一套列宽（$project-table-columns），
-                 五列才会上下对齐。后端 projects 表只有 name / branch 这些字段，
-                 后三列还没有数据源，统一显示破折号占位 -->
+                 五列才会上下对齐。数据来自 GET /api/projects/overview：
+                 项目名/分支来自 projects 表，后三列是后端算好的数 -->
             <div v-else class="project-table">
               <div class="project-table-head">
                 <div>项目 / 分支</div>
@@ -79,7 +85,17 @@
                   <button type="button" class="project-name" @click="goDetail(project.id)">
                     {{ project.name }}
                   </button>
-                  <div class="project-branch">{{ project.branch }}</div>
+                  <!-- 第二行「分支 · 短 sha」。两个值来自同一条快照：
+                       从来没审查过时只有分支，不补破折号——分支本身已经把
+                       这一格填上了，再挂一个破折号像是本来该有 HEAD 却没采到
+                       （同「下一节点」那列的处理）。
+                       中间那个点写在 span 里面，和分支之间不能换行，
+                       理由同下面 milestone-date 那段 -->
+                  <div class="project-branch">
+                    {{ project.branch }}<span
+                      v-if="project.latest_head !== null"
+                    > · {{ shortHead(project.latest_head) }}</span>
+                  </div>
                 </div>
                 <div>
                   <span class="status" :class="`status--${judgeLevel(project.enabled)}`">
@@ -87,13 +103,50 @@
                     {{ judgeText[judgeLevel(project.enabled)] }}
                   </span>
                 </div>
-                <div class="project-placeholder">—</div>
-                <div class="project-placeholder">—</div>
-                <div class="project-placeholder">—</div>
+                <!-- 后三列：有值时用行的主色，值是空的时候挂 .project-placeholder
+                     换成次色——破折号跟真实数据一样黑的话，扫一眼分不出
+                     哪一列有值。类名写在同一个 div 上而不是拆成 v-if/v-else
+                     两个分支：这一行是五列网格，格数必须稳定在 5，
+                     移动端的 nth-child 定位也靠它（见文件末尾那一档） -->
+                <div>
+                  <div class="progress">
+                    <span class="progress-text">{{ project.completion_rate }}%</span>
+                    <span v-if="false" class="progress-track">
+                      <!-- 宽度由后端给的整数直接当百分比用，前端不参与计算
+                           （铁律 4：完成率只按任务权重算，规则在后端一处）。
+                           两个 span 之间不能有空白节点，否则内联元素间会出现
+                           一个空格、把进度条从文字旁边挤开 -->
+                      <span
+                        class="progress-bar"
+                        :style="{ width: `${project.completion_rate}%` }"
+                      ></span>
+                    </span>
+                  </div>
+                </div>
+                <!-- 有日期时是「标题 · 日期」，日期走 .milestone-date 换成次色。
+                     里程碑没填日期时只显示标题，不补破折号——标题已经把这一格
+                     填上了，再挂一个破折号像是本来该有日期却没填上。
+
+                     日期那一整段（含中间的点）写在同一个 <span> 里，不拆成
+                     「点 + 日期」两个节点：拆了的话两个内联元素之间会多出一个
+                     空白节点，渲染成「M1 可观测 · 10月25日」中间多一个空格。
+                     标题和这个 <span> 之间也不能换行——同理 -->
+                <div :class="{ 'project-placeholder': project.next_milestone === null }">
+                  <template v-if="project.next_milestone === null">—</template>
+                  <template v-else>
+                    {{ project.next_milestone }}<span
+                      v-if="project.next_milestone_due_date !== null"
+                      class="milestone-date"
+                    > · {{ formatDueDate(project.next_milestone_due_date) }}</span>
+                  </template>
+                </div>
+                <div :class="{ 'project-placeholder': project.last_review_at === null }">
+                  {{ formatLastReview(project) }}
+                </div>
                 <!-- 移动端精简列的行末箭头，桌面上 display: none。
                      用 span 而不是 div：桌面这一行是五列网格，多一个 div
                      会多出一格；OverviewView.spec.ts 也按「行内 div 数 = 5」
-                     断言（见那条「后三列都是破折号占位」） -->
+                     断言 -->
                 <span class="project-row-arrow" aria-hidden="true">&gt;</span>
               </div>
             </div>
@@ -292,7 +345,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getMilestones, type Milestone } from '@/api/milestones'
-import { getProjects, type Project } from '@/api/projects'
+import { getProjectsOverview, type OverviewItem } from '@/api/projects'
 import { getSnapshots, type Snapshot } from '@/api/snapshots'
 import { getTasks, type Task } from '@/api/tasks'
 
@@ -311,8 +364,11 @@ function goDetail(id: number): void {
   router.push(`/projects/${id}`)
 }
 
-/* ---------- 项目表格：接 GET /api/projects ---------- */
-const projects = ref<Project[]>([])
+/* ---------- 项目表格：接 GET /api/projects/overview ---------- */
+/* 用的是 overview 接口而不是 getProjects：表格后三列（计划完成 / 下一节点 /
+   最后审查）要的数都由它一次带回来。原先拿项目列表、再由页面自己去算，
+   完成率就得在这里再抄一份规则——和 stats 接口那份迟早对不上 */
+const projects = ref<OverviewItem[]>([])
 
 /* loading / error 同时被副标题和项目表格使用，有意共用同一份状态，
    保证两处显示一致。不要为其中一处单独维护第二套状态 */
@@ -324,7 +380,7 @@ const error = ref('')
    「还没有项目」再跳到表格 */
 onMounted(async () => {
   try {
-    projects.value = await getProjects()
+    projects.value = await getProjectsOverview()
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
        fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案，
@@ -336,6 +392,22 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+/* 副标题末尾那句「首次审查，暂无趋势」显不显示。
+
+   依据是**所有项目里最大的** review_count：只要还没有哪个项目做过第二次审查，
+   这份数据里就没有可比的历史，说一句「暂无趋势」。
+   取最大值而不是求和——两个项目各审过一次时求和是 2，会判成「已经有趋势了」，
+   而实际两边都只有一次，谁也不比谁多出什么可看的东西。
+
+   项目列表为空时不显示：「0 个项目正在监控。…首次审查，暂无趋势」读不通。
+   加载中和失败时 projects 也是空的，于是那句话只在真有数据可判断时才出现
+   ——和上面那三态判断是同一条边界 */
+const isFirstReview = computed(
+  () =>
+    projects.value.length > 0 &&
+    Math.max(...projects.value.map((item) => item.review_count)) <= 1,
+)
 
 /* 「判断」列的取值。enabled 是 SQLite 的 INTEGER 而不是布尔
    （SQLite 没有布尔类型），只有 1 算启用。
@@ -459,6 +531,31 @@ function formatReviewTime(at: Date, timeZone: string): string {
   const today = zoneDateTime(new Date(), timeZone)
   const isToday = year === today.year && month === today.month && day === today.day
   return isToday ? clock : `${month}月${day}日 ${clock}`
+}
+
+/* 项目表格「最后审查」列：从来没审查过时是破折号，
+   有的话按时间列同一套规则显示（今天给时刻，更早带日期）。
+
+   时区取**这一行项目自己的** timezone，不是上面那个 projectTimezone：
+   后者说的是 id=1 那个项目，多项目时会把别的项目的时间按错的时区显示。
+   时区为空串（后端允许存空）时也走默认值 */
+function formatLastReview(item: OverviewItem): string {
+  if (item.last_review_at === null) return '—'
+
+  const at = parseUtc(item.last_review_at)
+  /* 解析不出来就给破折号，不把原始 UTC 串摆到界面上：那一串是
+     "2026-10-16 08:13:50" 的形式，显示出来像是另一套时间体系 */
+  if (at === null) return '—'
+
+  return formatReviewTime(at, item.timezone || DEFAULT_TIMEZONE)
+}
+
+/* 项目表格第二行里的 HEAD：库里存的是完整 sha（40 位），界面上只留前 7 位
+   ——git 自己显示短 sha 用的就是 7 位，一眼认得出是哪次提交，
+   又把这一行控制在「分支 · 7 位」的宽度里。
+   截断放在这里而不是后端：截几位是显示的事，接口发原值（见 api/projects.ts） */
+function shortHead(head: string): string {
+  return head.slice(0, 7)
 }
 
 /* 采集结果用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
@@ -820,6 +917,13 @@ $milestone-card-min-height: 145px;
     font-size: 13px;
     color: $color-text-secondary;
   }
+
+  // 副标题末尾的「首次审查，暂无趋势」。用主色，和前面那段灰色文字分开：
+  // 那一段是「现在到了哪一步」的正文，这一句是「还没有东西可看」的提示，
+  // 颜色不同，扫一眼就知道该读哪半句
+  .page-subtitle-hint {
+    color: $color-primary;
+  }
 }
 
 /* 按钮基类。不用 Vant 的 van-button：设计稿上是 32px 高的小按钮，
@@ -998,7 +1102,10 @@ $milestone-card-min-height: 145px;
    「上下对齐」只取决于那一处，不会再出现两边各算一次宽度的情况。
    两张表只有列宽和表头对齐方式不同，其余声明合并成组选择器，
    免得各抄一份之后各自漂移 */
-$project-table-columns: 2fr 1fr 1.5fr 2fr 1fr;
+/* 最后一列比原先宽一档：这一列接上真实数据后要放得下「10月13日 09:02」，
+   1fr 的位置只够「09:02」，带日期就会折成两行（同下面审查记录表第一列）。
+   其余各列相应收一点，总和仍是 7.8fr */
+$project-table-columns: 2fr 1fr 1.4fr 1.9fr 1.5fr;
 /* 第一列比原先宽一档：接了真实数据后「时间」列要放得下「10月13日 09:02」，
    1fr 的位置只够「09:02」，带日期就会折成两行。
    其余各列相应收一点，总和仍是 6.8fr */
@@ -1129,11 +1236,13 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
   }
 }
 
-/* 项目列第二行：分支，小字灰色。
-   原来是「分支 · commit」，改了真实接口后后端还没返回 commit，
-   先把 commit 那段从文案里去掉，等有字段了再加回来 */
+/* 项目列第二行：「分支 · 短 sha」，小字灰色。
+   两段同一个大小、同一个颜色——它们讲的是同一件事（当前在哪条线的哪个点），
+   不再像上一版那样只显示分支。
+   字号 12px、行高 16px：行高和上一版一样，这一列的占位不变，
+   项目名那一行不会因为这里变高而被挤压 */
 .project-branch {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: $color-text-secondary;
 }
@@ -1200,9 +1309,9 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
   color: $color-text-secondary;
 }
 
-/* 项目表后三列的占位破折号（计划完成 / 下一节点 / 最后审查）。
-   后端 projects 表还没有这三个字段的数据源，先统一用次色——
-   破折号跟真实数据一样黑的话，扫一眼分不出哪列有值 */
+/* 项目表里「没有值」的那两格（下一节点 / 最后审查）显示破折号时用次色。
+   破折号跟真实数据一样黑的话，扫一眼分不出哪列有值。
+   计划完成不在此列：它由后端算好、恒为数字（没任务时是 0），不存在空值 */
 .project-placeholder {
   color: $color-text-secondary;
 }
@@ -1689,8 +1798,9 @@ $heat-level-high: $color-success;
 
   /* 分支收起来（桌面上是项目名下面那行小字），
      下一节点、最后审查两列整体不参与移动端。
-     后两列只能用 :nth-child 定位：它们在模板里和「计划完成」
-     共用 .project-placeholder 一个类名，从类名分不出来 */
+     后两列只能按 :nth-child 定位，不能按 .project-placeholder 收：
+     那个类名是「这一格没值」时才挂上的，有值的行拿不到它，
+     按类名收会漏掉那些行 */
   .project-branch,
   .project-table-row > div:nth-child(4),
   .project-table-row > div:nth-child(5) {

@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { existsSync } from 'node:fs'
 import { runGit } from '../git/collector'
+import { badRequest, toRequiredText } from '../utils/http'
 
 /* 连接检查：保存项目之前先回答「这个路径 + 这个分支能不能用」。
    和 review 的区别是它什么都不落库——检查失败不该在快照表里留痕，
@@ -41,19 +42,19 @@ router.post('/check', async (req, res) => {
 
   /* 缺字段回 400 而不是「三个 false + 一句错误」：那不是检查没通过，
      是请求本身不成立，和 projects.ts 的必填校验同一套处理 */
-  const repoPath = typeof body.repoPath === 'string' ? body.repoPath.trim() : ''
+  const repoPath = toRequiredText(body.repoPath)
   if (!repoPath) {
-    res.status(400).json({ error: 'repoPath 为必填项', field: 'repoPath' })
+    badRequest(res, 'repoPath 为必填项', 'repoPath')
     return
   }
 
-  const branch = typeof body.branch === 'string' ? body.branch.trim() : ''
+  const branch = toRequiredText(body.branch)
   if (!branch) {
-    res.status(400).json({ error: 'branch 为必填项', field: 'branch' })
+    badRequest(res, 'branch 为必填项', 'branch')
     return
   }
   if (!isBranchName(branch)) {
-    res.status(400).json({ error: 'branch 不是合法的分支名', field: 'branch' })
+    badRequest(res, 'branch 不是合法的分支名', 'branch')
     return
   }
 

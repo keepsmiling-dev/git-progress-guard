@@ -1,5 +1,12 @@
-import { Router, type Response } from 'express'
+import { Router } from 'express'
 import { db } from '../db'
+import {
+  badRequest,
+  parseId,
+  requireProject,
+  toNullableText,
+  toRequiredText,
+} from '../utils/http'
 
 /* 任务状态白名单，值取自 CLAUDE.md 铁律 10 和 db.ts 的列默认值。
    列是 TEXT，数据库不会拦错值：写成 'doing' 也能存进去，
@@ -40,16 +47,6 @@ interface Task {
   updated_at: string
 }
 
-/* 路径参数和请求体里的 id 都是字符串，转成数字再用。
-   正整数以外（非数字、0、负数、小数）一律 null：
-   id 是自增主键、从 1 开始，其余值不可能对应任何一行，
-   与其拿去查一次库，不如直接当「不存在」 */
-function parseId(value: unknown): number | null {
-  if (typeof value !== 'number' && typeof value !== 'string') return null
-  const n = Number(value)
-  return Number.isInteger(n) && n > 0 ? n : null
-}
-
 /* weight 是 REAL，允许小数（0.5 这类）。
    「有没有传」由调用方判断，这里只回答「给了值，值是不是数字」 */
 function parseNumber(value: unknown): number | null {
@@ -79,29 +76,12 @@ function parseWeight(value: unknown): { value: number } | { error: string } {
   return { value: parsed }
 }
 
-/* 选填文本字段：null、空串、只有空白一律当「没填」，存 NULL。
-   非字符串（数字、对象…）也当没填，不报 400——
-   这几个字段既不参与计算也不参与判断，为一个写错类型的花括号
-   打断整次保存不值得 */
-function toNullableText(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value.trim() : null
-}
-
-/* 400 一律带 field，指名是哪个字段有问题（同 projects.ts）。
-   前端靠它把错误钉到对应的输入框下面，不去猜中文文案——
-   文案改一个字，猜法就静默失效了。
-   500 不带：那是服务端自己的问题，改哪个输入框都没用 */
-function badRequest(res: Response, message: string, field: string): void {
-  res.status(400).json({ error: message, field })
-}
-
 const router = Router()
 
 const selectByProject = db.prepare(
   'SELECT * FROM tasks WHERE project_id = ? ORDER BY id ASC',
 )
 const selectTaskById = db.prepare('SELECT * FROM tasks WHERE id = ?')
-const selectProjectById = db.prepare('SELECT id FROM projects WHERE id = ?')
 const selectMilestoneById = db.prepare(
   'SELECT project_id FROM milestones WHERE id = ?',
 )
@@ -139,18 +119,14 @@ function resolveMilestone(
 
 // GET /api/projects/:projectId/tasks
 router.get('/projects/:projectId/tasks', (req, res) => {
-  const projectId = parseId(req.params.projectId)
-
   /* 项目不存在时回 404，不回空数组：空数组看着像「这个项目还没建任务」，
      和「projectId 传错了」长得一模一样，前端分不出哪个是哪个，
      错了也不会有人发现 */
-  if (projectId === null || !selectProjectById.get(projectId)) {
-    res.status(404).json({ error: '项目不存在' })
-    return
-  }
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
 
   try {
-    const rows = selectByProject.all(projectId) as Task[]
+    const rows = selectByProject.all(project.id) as Task[]
     res.json(rows)
   } catch (err) {
     console.error('GET /api/projects/:projectId/tasks failed:', err)
@@ -160,19 +136,15 @@ router.get('/projects/:projectId/tasks', (req, res) => {
 
 // POST /api/projects/:projectId/tasks
 router.post('/projects/:projectId/tasks', (req, res) => {
-  const projectId = parseId(req.params.projectId)
-
   /* 显式查一次项目，不让外键约束去抛错：FK 违例在 better-sqlite3 里
      是个普通异常，落到下面的 catch 会变成 500，
      把「项目 id 传错了」报成「服务器出错」，排查方向就歪了 */
-  if (projectId === null || !selectProjectById.get(projectId)) {
-    res.status(404).json({ error: '项目不存在' })
-    return
-  }
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
 
   const body = (req.body ?? {}) as Record<string, unknown>
 
-  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  const title = toRequiredText(body.title)
   if (!title) {
     badRequest(res, 'title 为必填项', 'title')
     return
@@ -200,7 +172,7 @@ router.post('/projects/:projectId/tasks', (req, res) => {
     weight = parsed.value
   }
 
-  const milestone = resolveMilestone(body.milestoneId, projectId)
+  const milestone = resolveMilestone(body.milestoneId, project.id)
   if ('error' in milestone) {
     badRequest(res, milestone.error, 'milestoneId')
     return
@@ -208,7 +180,7 @@ router.post('/projects/:projectId/tasks', (req, res) => {
 
   try {
     const info = insertTask.run({
-      projectId,
+      projectId: project.id,
       milestoneId: milestone.id,
       title,
       status,
@@ -249,7 +221,7 @@ router.put('/tasks/:id', (req, res) => {
   const patch: Record<string, string | number | null> = {}
 
   if (body.title !== undefined) {
-    const title = typeof body.title === 'string' ? body.title.trim() : ''
+    const title = toRequiredText(body.title)
     if (!title) {
       badRequest(res, 'title 不能为空', 'title')
       return

@@ -1,5 +1,6 @@
 import express from 'express'
 import checkRouter from './routes/check'
+import overviewRouter from './routes/overview'
 import projectsRouter from './routes/projects'
 import tasksRouter from './routes/tasks'
 import milestonesRouter from './routes/milestones'
@@ -20,6 +21,12 @@ app.use(express.json())
    POST /，POST /check 匹配不上会放行到这里；但将来它要是加一条 POST /:id，
    /check 就会被当成 id 截走，排在前面就没有这个可能 */
 app.use('/api/projects', checkRouter)
+/* overview 是 /api/projects/overview，只有这一条路径，挂法和 check 一样。
+   排在 projectsRouter 之前也是同样的理由：projectsRouter 现在只有 GET /
+   和 POST /，匹配不上会放行到这里；将来它要是加一条 GET /:id，
+   /overview 就会被当成 id 截走（id 解析失败会回 404「项目不存在」，
+   看着像数据没了，其实是路由被抢了） */
+app.use('/api/projects', overviewRouter)
 app.use('/api/projects', projectsRouter)
 /* tasks 路由挂在 /api 下而不是 /api/projects：
    它的路径有两条不同前缀——列表和创建在 /api/projects/:projectId/tasks，

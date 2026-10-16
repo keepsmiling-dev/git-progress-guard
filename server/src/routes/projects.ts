@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { db } from '../db'
+import { badRequest, toNullableText, toRequiredText } from '../utils/http'
 
 export interface Project {
   id: number
@@ -48,32 +49,25 @@ router.post('/', (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>
 
   // 判断类型正确并去空赋值
-  const name = typeof body.name === 'string' ? body.name.trim() : ''
-  const repoPath = typeof body.repoPath === 'string' ? body.repoPath.trim() : ''
+  const name = toRequiredText(body.name)
+  const repoPath = toRequiredText(body.repoPath)
 
   // 安全判断
   if (!name) {
-    res.status(400).json({ error: 'name 为必填项', field: 'name' })
+    badRequest(res, 'name 为必填项', 'name')
     return
   }
   if (!repoPath) {
-    res.status(400).json({ error: 'repoPath 为必填项', field: 'repoPath' })
+    badRequest(res, 'repoPath 为必填项', 'repoPath')
     return
   }
 
-  const branch =
-    typeof body.branch === 'string' && body.branch.trim()
-      ? body.branch.trim()
-      : 'main'
-  const timezone =
-    typeof body.timezone === 'string' && body.timezone.trim()
-      ? body.timezone.trim()
-      : 'Asia/Shanghai'
-
-  const description =
-    typeof body.description === 'string' && body.description.trim()
-      ? body.description.trim()
-      : null
+  /* 选填字段没传时给什么：branch / timezone 补默认值，description 存 NULL
+     ——「没填」和「填了空串」在库里是两回事。
+     toNullableText 把空串和只有空白的都归到 null，所以 ?? 两边一起兜住 */
+  const branch = toNullableText(body.branch) ?? 'main'
+  const timezone = toNullableText(body.timezone) ?? 'Asia/Shanghai'
+  const description = toNullableText(body.description)
 
   try {
     const info = insertProject.run({ name, repoPath, branch, timezone, description })
@@ -81,7 +75,7 @@ router.post('/', (req, res) => {
     res.status(201).json(project)
   } catch (err) {
     if (isUniqueViolation(err)) {
-      res.status(400).json({ error: 'repoPath 已存在', field: 'repoPath' })
+      badRequest(res, 'repoPath 已存在', 'repoPath')
       return
     }
     console.error('POST /api/projects failed:', err)

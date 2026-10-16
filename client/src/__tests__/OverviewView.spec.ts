@@ -1,18 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import type { VueWrapper } from '@vue/test-utils'
+import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Router } from 'vue-router'
-import { getProjects } from '@/api/projects'
-import type { Project } from '@/api/projects'
+import { getProjectsOverview } from '@/api/projects'
+import type { OverviewItem } from '@/api/projects'
 import OverviewView from '@/views/OverviewView.vue'
 
-/* 挡掉真实请求：OverviewView 在 onMounted 里调 getProjects，
+/* 挡掉真实请求：OverviewView 在 onMounted 里调 getProjectsOverview，
    不 mock 的话测试会去打 localhost:3000，结果取决于后端有没有起 */
-vi.mock('@/api/projects', () => ({ getProjects: vi.fn() }))
+vi.mock('@/api/projects', () => ({ getProjectsOverview: vi.fn() }))
 
-const mockGetProjects = vi.mocked(getProjects)
+const mockGetProjects = vi.mocked(getProjectsOverview)
 
 /* 路由匹配到就要渲染，给个什么都不画的空组件占位。
    用 render 而不是 template 字符串：测试里跑的是不含模板编译器的
@@ -49,27 +49,40 @@ async function mountOverview(): Promise<{ wrapper: VueWrapper; router: Router }>
 }
 
 /* 数据已经回来的常见形态。需要检查路由的用例直接用 mountOverview */
-async function mountLoaded(projects: Project[]): Promise<{ wrapper: VueWrapper; router: Router }> {
+async function mountLoaded(
+  projects: OverviewItem[],
+): Promise<{ wrapper: VueWrapper; router: Router }> {
   mockGetProjects.mockResolvedValue(projects)
   const { wrapper, router } = await mountOverview()
   await flushPromises()
   return { wrapper, router }
 }
 
-function makeProject(overrides: Partial<Project> = {}): Project {
+/* 40 位完整 sha：库里存的就是这个长度（见 api/projects.ts 的 latest_head），
+   前 7 位是界面要显示的那一截 */
+const FULL_SHA = 'aa89ef10123456789abcdef0123456789abcdef0'
+
+/* 默认给一个「什么都有」的行：三列都有真实值，项目名下方是「分支 · 短 sha」。
+   要看空值形态的用例自己把对应字段覆盖成 null。
+   review_count 默认给 2（已经审过不止一次）：这样默认的行不触发副标题末尾
+   那句「首次审查，暂无趋势」，不至于让每个用例都带上它——要那句的用例
+   自己传 0 / 1 */
+function makeProject(overrides: Partial<OverviewItem> = {}): OverviewItem {
   return {
     id: 1,
     name: 'Atlas 工作台',
     repo_path: 'C:/repo/atlas',
     branch: 'main',
     timezone: 'Asia/Shanghai',
-    /* description 是 Project 上的必填键（值为 string | null），
-       不能省——省掉的话展开 Partial<Project> 会带出 undefined，
-       和 string | null 对不上，vue-tsc 会报错 */
-    description: null,
     enabled: 1,
-    created_at: '2026-09-29 02:29:57',
-    updated_at: '2026-09-29 02:29:57',
+    completion_rate: 29,
+    next_milestone: 'M1 可观测',
+    /* 日期不含时刻，和库里存的 due_date 形式一致（见 api/projects.ts） */
+    next_milestone_due_date: '2026-10-25',
+    /* UTC，和库里存的形式一致（见 api/projects.ts 的 OverviewItem） */
+    last_review_at: '2026-10-16 08:13:50',
+    latest_head: FULL_SHA,
+    review_count: 2,
     ...overrides,
   }
 }
@@ -147,6 +160,59 @@ describe('标题区副标题', () => {
       '项目列表暂时不可用。最近一次定时审查：今天 09:02。',
     )
   })
+
+  /* 末尾那句「首次审查，暂无趋势」只看 review_count，和项目数、
+     最后审查时间都无关。它单独挂在 .page-subtitle-hint 上——
+     要跟前面那段灰色文字分成两种颜色，就不能并进同一个文本节点 */
+  it('只审过一次时在末尾追加「首次审查，暂无趋势」', async () => {
+    const { wrapper } = await mountLoaded([makeProject({ review_count: 1 })])
+
+    expect(wrapper.get('.page-subtitle').text()).toBe(
+      '1 个项目正在监控。最近一次定时审查：今天 09:02。 · 首次审查，暂无趋势',
+    )
+    expect(wrapper.get('.page-subtitle-hint').text()).toBe('· 首次审查，暂无趋势')
+  })
+
+  it('一次都没审过（review_count 0）同样算首次审查', async () => {
+    const { wrapper } = await mountLoaded([makeProject({ review_count: 0 })])
+
+    expect(wrapper.find('.page-subtitle-hint').exists()).toBe(true)
+  })
+
+  it('审过两次就不说这句了', async () => {
+    const { wrapper } = await mountLoaded([makeProject({ review_count: 2 })])
+
+    expect(wrapper.find('.page-subtitle-hint').exists()).toBe(false)
+    expect(wrapper.get('.page-subtitle').text()).toBe(
+      '1 个项目正在监控。最近一次定时审查：今天 09:02。',
+    )
+  })
+
+  it('判断依据是所有项目里最大的那个数，不是总和', async () => {
+    /* 两个项目各审过一次，加起来是 2，但谁也不比谁多出可看的历史，
+       仍然是首次审查。求和的话这条会挂 */
+    const { wrapper } = await mountLoaded([
+      makeProject({ id: 1, review_count: 1 }),
+      makeProject({ id: 2, name: 'Moonlight API', review_count: 1 }),
+    ])
+
+    expect(wrapper.find('.page-subtitle-hint').exists()).toBe(true)
+  })
+
+  it('只要有一个项目审过两次，整句就不显示', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({ id: 1, review_count: 1 }),
+      makeProject({ id: 2, name: 'Moonlight API', review_count: 2 }),
+    ])
+
+    expect(wrapper.find('.page-subtitle-hint').exists()).toBe(false)
+  })
+
+  it('一个项目都没有时不显示：0 个项目正在监控 + 首次审查读不通', async () => {
+    const { wrapper } = await mountLoaded([])
+
+    expect(wrapper.find('.page-subtitle-hint').exists()).toBe(false)
+  })
 })
 
 describe('项目卡片：四种状态', () => {
@@ -183,7 +249,10 @@ describe('项目卡片：四种状态', () => {
       makeProject({ id: 2, name: 'Moonlight API', branch: 'develop', enabled: 0 }),
     ])
 
-    expect(wrapper.find('.project-state').exists()).toBe(false)
+    /* 限定在项目卡片里找：审查记录卡片有自己的 .project-state，
+       那几个接口在这里没有 mock，会各自落到加载中/失败态，
+       不限定的话这条断言查的是别的卡片 */
+    expect(wrapper.find('.project-card .project-state').exists()).toBe(false)
     expect(wrapper.findAll('.project-table-row').length).toBe(2)
   })
 })
@@ -193,7 +262,29 @@ describe('项目卡片：字段映射', () => {
     const { wrapper } = await mountLoaded([makeProject({ branch: 'release/1.0' })])
 
     expect(wrapper.find('.project-name').text()).toBe('Atlas 工作台')
-    expect(wrapper.find('.project-branch').text()).toBe('release/1.0')
+    /* 接口给的是 40 位 sha，这一行只显示前 7 位 */
+    expect(wrapper.find('.project-branch').text()).toBe('release/1.0 · aa89ef1')
+  })
+
+  it('HEAD 取前 7 位：切多了这一行会宽出一截，切少了认不出是哪个提交', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({ branch: 'main', latest_head: 'c0ffee12' + '3'.repeat(32) }),
+    ])
+
+    expect(wrapper.find('.project-branch').text()).toBe('main · c0ffee1')
+  })
+
+  it('没有快照时只显示分支，不补破折号', async () => {
+    /* 分支本身已经把这一格填上了，再挂破折号像是本来该有 HEAD 却没采到
+       （同「下一节点」那列） */
+    const { wrapper } = await mountLoaded([
+      makeProject({ branch: 'release/1.0', latest_head: null }),
+    ])
+    const branch = wrapper.get('.project-branch')
+
+    expect(branch.text()).toBe('release/1.0')
+    /* 那个点连同 sha 整段都没渲染出来，不是渲染了一个空 span */
+    expect(branch.element.children.length).toBe(0)
   })
 
   it('enabled === 1 映射成「启用」，0 映射成「停用」', async () => {
@@ -215,12 +306,16 @@ describe('项目卡片：字段映射', () => {
     expect(wrapper.find('.status').text()).toBe('停用')
   })
 
-  it('后三列都是破折号占位（后端还没有这些字段）', async () => {
-    const { wrapper } = await mountLoaded([makeProject()])
+  it('每行固定五格：后三列有没有值都只占一格', async () => {
+    /* 空值形态也要占一格，不能因为没值就少一个 div——
+       移动端的精简列按 nth-child 定位（见 OverviewView 末尾那一档） */
+    const { wrapper } = await mountLoaded([
+      makeProject({ completion_rate: 0, next_milestone: null, last_review_at: null }),
+    ])
     const cells = wrapper.findAll('.project-table-row > div')
 
     expect(cells.length).toBe(5)
-    expect(cells[2]?.text()).toBe('—')
+    expect(cells[2]?.text()).toBe('0%')
     expect(cells[3]?.text()).toBe('—')
     expect(cells[4]?.text()).toBe('—')
   })
@@ -232,6 +327,149 @@ describe('项目卡片：字段映射', () => {
     ])
 
     expect(wrapper.findAll('.project-table-row').length).toBe(2)
+  })
+})
+
+describe('项目卡片：计划完成 / 下一节点 / 最后审查三列', () => {
+  /* 后三格的取值都来自 GET /api/projects/overview，页面不自己算 */
+  function cells(wrapper: VueWrapper): DOMWrapper<Element>[] {
+    return wrapper.findAll('.project-table-row > div')
+  }
+
+  it('计划完成列是完成率加百分号，下一节点列是「里程碑 · 日期」', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({
+        completion_rate: 29,
+        next_milestone: 'M1 可观测',
+        next_milestone_due_date: '2026-10-25',
+      }),
+    ])
+
+    expect(cells(wrapper)[2]?.text()).toBe('29%')
+    /* 中间那个点和日期属于同一个 <span>。断言里带上空格，
+       模板里那两个节点被拆开、多渲染一个空白时这条会挂 */
+    expect(cells(wrapper)[3]?.text()).toBe('M1 可观测 · 10月25日')
+  })
+
+  it('下一节点列：日期是「10月25日」这种文案，不是接口原值', async () => {
+    /* 接口给的是 'YYYY-MM-DD'。原值直接摆出来的话这一列会显示
+       "2026-10-25"，和旁边「最后审查」列的口径对不上 */
+    const { wrapper } = await mountLoaded([
+      makeProject({ next_milestone_due_date: '2026-03-05' }),
+    ])
+
+    expect(cells(wrapper)[3]?.text()).toBe('M1 可观测 · 3月5日')
+  })
+
+  it('里程碑没填日期时只显示标题，不补破折号', async () => {
+    /* 有里程碑但没日期是正常的（due_date 是选填列）。
+       这一格已经被标题填上了，再挂破折号像是本来该有日期却没填 */
+    const { wrapper } = await mountLoaded([
+      makeProject({ next_milestone: 'M1 可观测', next_milestone_due_date: null }),
+    ])
+
+    expect(cells(wrapper)[3]?.text()).toBe('M1 可观测')
+    expect(cells(wrapper)[3]?.find('.milestone-date').exists()).toBe(false)
+  })
+
+  it('日期挂在 .milestone-date 上（次色），没日期时那一格不挂占位类', async () => {
+    const { wrapper } = await mountLoaded([makeProject()])
+
+    /* 取到的是 span 里的内容，text() 会去掉首尾空白（那个空格是跟标题
+       之间的分隔，在 span 里面）。整格的文案由上面那条断言锁住 */
+    const date = cells(wrapper)[3]?.get('.milestone-date')
+    expect(date?.text()).toBe('· 10月25日')
+    expect(date?.classes()).toContain('milestone-date')
+    /* 有里程碑就说明这一格有值，日期缺了也不该整格变灰 */
+    expect(cells(wrapper)[3]?.classes()).not.toContain('project-placeholder')
+  })
+
+  it('完成率 0 也显示「0%」，不是破折号', async () => {
+    /* 0 是个真实的数（这个项目还没完成任务），不是「没有值」 */
+    const { wrapper } = await mountLoaded([makeProject({ completion_rate: 0 })])
+
+    expect(cells(wrapper)[2]?.text()).toBe('0%')
+  })
+
+  it('计划完成列带进度条，宽度按完成率', async () => {
+    /* 宽度是在行内 style 上写死的百分比。断言取 style 而不是
+       计算后的像素宽度：jsdom 不做布局，读 offsetWidth 恒为 0 */
+    const { wrapper } = await mountLoaded([makeProject({ completion_rate: 29 })])
+
+    const bar = cells(wrapper)[2]?.get('.progress-bar')
+    expect(bar?.attributes('style')).toContain('width: 29%')
+  })
+
+  it('完成率 100 时进度条铺满轨道', async () => {
+    const { wrapper } = await mountLoaded([makeProject({ completion_rate: 100 })])
+
+    expect(
+      cells(wrapper)[2]?.get('.progress-bar').attributes('style'),
+    ).toContain('width: 100%')
+  })
+
+  it('进度条不参与列宽：百分比数字和轨道都在同一格里', async () => {
+    /* 计划完成列始终只占一格（移动端的 nth-child 定位靠它）。
+       进度条的 div 是这一格的**子孙**，不是行的子元素 */
+    const { wrapper } = await mountLoaded([makeProject()])
+    const cell = cells(wrapper)[2]
+
+    expect(cells(wrapper).length).toBe(5)
+    expect(cell?.find('.progress-text').text()).toBe('29%')
+    expect(cell?.find('.progress-track').exists()).toBe(true)
+  })
+
+  it('没有未完成里程碑时下一节点是破折号，并换成次色', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({ next_milestone: null, next_milestone_due_date: null }),
+    ])
+
+    expect(cells(wrapper)[3]?.text()).toBe('—')
+    expect(cells(wrapper)[3]?.classes()).toContain('project-placeholder')
+  })
+
+  it('有值时那两格不挂占位类（颜色用行的主色）', async () => {
+    const { wrapper } = await mountLoaded([makeProject()])
+
+    expect(cells(wrapper)[3]?.classes()).not.toContain('project-placeholder')
+    expect(cells(wrapper)[4]?.classes()).not.toContain('project-placeholder')
+  })
+
+  it('最后审查列把 UTC 时间按项目时区换算', async () => {
+    /* 2026-01-02 03:04:05 UTC 在 Asia/Shanghai 是 11:04。
+       刻意挑一个早已过去的日期：它不落在「今天」那一支上，
+       断言就不用管测试跑在哪一天 */
+    const { wrapper } = await mountLoaded([
+      makeProject({ last_review_at: '2026-01-02 03:04:05' }),
+    ])
+
+    expect(cells(wrapper)[4]?.text()).toBe('1月2日 11:04')
+  })
+
+  it('最后审查用的是这一行自己的 timezone，不是页面那个项目的', async () => {
+    /* 同一个时刻，时区换成 UTC 就该显示 03:04。
+       若误用了页面默认的 Asia/Shanghai，这里会得到 11:04 */
+    const { wrapper } = await mountLoaded([
+      makeProject({ timezone: 'UTC', last_review_at: '2026-01-02 03:04:05' }),
+    ])
+
+    expect(cells(wrapper)[4]?.text()).toBe('1月2日 03:04')
+  })
+
+  it('今天的审查只显示时刻，不带日期', async () => {
+    /* 把「此刻」的 UTC 字符串塞进去，换算回来必然是项目时区里的今天，
+       和测试跑在哪一天无关 */
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ')
+    const { wrapper } = await mountLoaded([makeProject({ last_review_at: now })])
+
+    expect(cells(wrapper)[4]?.text()).toMatch(/^\d{2}:\d{2}$/)
+  })
+
+  it('从来没审查过时最后审查是破折号，并换成次色', async () => {
+    const { wrapper } = await mountLoaded([makeProject({ last_review_at: null })])
+
+    expect(cells(wrapper)[4]?.text()).toBe('—')
+    expect(cells(wrapper)[4]?.classes()).toContain('project-placeholder')
   })
 })
 

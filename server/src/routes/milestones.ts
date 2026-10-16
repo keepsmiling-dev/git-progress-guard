@@ -1,5 +1,12 @@
-import { Router, type Response } from 'express'
+import { Router } from 'express'
 import { db } from '../db'
+import {
+  badRequest,
+  parseId,
+  requireProject,
+  toNullableText,
+  toRequiredText,
+} from '../utils/http'
 
 /* 里程碑状态白名单，三档。
    需求文档只在计划与完成率那节给「任务」定了五档（未开始/进行中/受阻/已完成/取消），
@@ -31,36 +38,12 @@ interface Milestone {
   updated_at: string
 }
 
-/* 路径参数和请求体里的 id 都是字符串，转成数字再用。
-   正整数以外（非数字、0、负数、小数）一律 null：id 是自增主键、从 1 开始，
-   其余值不可能对应任何一行，与其拿去查一次库，不如直接当「不存在」 */
-function parseId(value: unknown): number | null {
-  if (typeof value !== 'number' && typeof value !== 'string') return null
-  const n = Number(value)
-  return Number.isInteger(n) && n > 0 ? n : null
-}
-
-/* 选填文本字段：null、空串、只有空白一律当「没填」，存 NULL。
-   非字符串（数字、对象…）也当没填，不报 400——
-   这几个字段既不参与计算也不参与判断，为一个写错类型的花括号
-   打断整次保存不值得 */
-function toNullableText(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value.trim() : null
-}
-
-/* 400 一律带 field，指名是哪个字段有问题（同 tasks.ts / projects.ts）。
-   前端靠它把错误钉到对应的输入框下面，不去猜中文文案 */
-function badRequest(res: Response, message: string, field: string): void {
-  res.status(400).json({ error: message, field })
-}
-
 const router = Router()
 
 const selectByProject = db.prepare(
   'SELECT * FROM milestones WHERE project_id = ? ORDER BY id ASC',
 )
 const selectMilestoneById = db.prepare('SELECT * FROM milestones WHERE id = ?')
-const selectProjectById = db.prepare('SELECT id FROM projects WHERE id = ?')
 const insertMilestone = db.prepare(`
   INSERT INTO milestones (project_id, title, due_date, status, done_criteria)
   VALUES (@projectId, @title, @dueDate, @status, @doneCriteria)
@@ -69,17 +52,13 @@ const deleteMilestone = db.prepare('DELETE FROM milestones WHERE id = ?')
 
 // GET /api/projects/:projectId/milestones
 router.get('/projects/:projectId/milestones', (req, res) => {
-  const projectId = parseId(req.params.projectId)
-
   /* 项目不存在时回 404，不回空数组：空数组看着像「这个项目还没建里程碑」，
      和「projectId 传错了」长得一模一样，前端分不出哪个是哪个 */
-  if (projectId === null || !selectProjectById.get(projectId)) {
-    res.status(404).json({ error: '项目不存在' })
-    return
-  }
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
 
   try {
-    const rows = selectByProject.all(projectId) as Milestone[]
+    const rows = selectByProject.all(project.id) as Milestone[]
     res.json(rows)
   } catch (err) {
     console.error('GET /api/projects/:projectId/milestones failed:', err)
@@ -89,19 +68,15 @@ router.get('/projects/:projectId/milestones', (req, res) => {
 
 // POST /api/projects/:projectId/milestones
 router.post('/projects/:projectId/milestones', (req, res) => {
-  const projectId = parseId(req.params.projectId)
-
   /* 显式查一次项目，不让外键约束去抛错：FK 违例在 better-sqlite3 里
      是个普通异常，落到下面的 catch 会变成 500，
      把「项目 id 传错了」报成「服务器出错」，排查方向就歪了 */
-  if (projectId === null || !selectProjectById.get(projectId)) {
-    res.status(404).json({ error: '项目不存在' })
-    return
-  }
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
 
   const body = (req.body ?? {}) as Record<string, unknown>
 
-  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  const title = toRequiredText(body.title)
   if (!title) {
     badRequest(res, 'title 为必填项', 'title')
     return
@@ -120,7 +95,7 @@ router.post('/projects/:projectId/milestones', (req, res) => {
 
   try {
     const info = insertMilestone.run({
-      projectId,
+      projectId: project.id,
       title,
       dueDate: toNullableText(body.dueDate),
       status,
@@ -158,7 +133,7 @@ router.put('/milestones/:id', (req, res) => {
   const patch: Record<string, string | number | null> = {}
 
   if (body.title !== undefined) {
-    const title = typeof body.title === 'string' ? body.title.trim() : ''
+    const title = toRequiredText(body.title)
     if (!title) {
       badRequest(res, 'title 不能为空', 'title')
       return

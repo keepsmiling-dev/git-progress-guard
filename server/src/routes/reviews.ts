@@ -1,26 +1,13 @@
 import { Router } from 'express'
 import { db } from '../db'
 import { collectSnapshot } from '../git/collector'
+import { parseId, requireProject } from '../utils/http'
 /* 快照的对外形状（SnapshotRow / SnapshotResponse / toSnapshotResponse）
-   定义在 snapshots.ts，那边是读快照的接口，这边是写快照的。
+   定义在 utils/response.ts，读取方 snapshots.ts 从同一个地方 import。
    两边共用同一份序列化，POST 和 GET 返回的字段才不会各长一样 */
-import { toSnapshotResponse, type SnapshotRow } from './snapshots'
-
-/* 路径参数是字符串，转成数字再用。正整数以外（非数字、0、负数、小数）一律 null：
-   id 是自增主键、从 1 开始，其余值不可能对应任何一行（同 tasks.ts / milestones.ts） */
-function parseId(value: unknown): number | null {
-  if (typeof value !== 'number' && typeof value !== 'string') return null
-  const n = Number(value)
-  return Number.isInteger(n) && n > 0 ? n : null
-}
+import { toSnapshotResponse, type SnapshotRow } from '../utils/response'
 
 const router = Router()
-
-/* 只取 repo_path，不 SELECT *：这条 SQL 的用途就是采集要的路径，
-   多取的列没人读，改表时还得跟着看 */
-const selectProjectById = db.prepare(
-  'SELECT id, repo_path FROM projects WHERE id = ?'
-)
 
 /* 一条 INSERT 新增一条，不做任何「先删旧的」或 UPSERT：
    每次审查都要留下独立快照，改写成 upsert 就等于把历史抹了。
@@ -53,7 +40,10 @@ const selectSnapshotById = db.prepare('SELECT * FROM snapshots WHERE id = ?')
    同一秒内连点两次手动审查会得到两条 created_at 完全相同的快照，
    只按时间排序时返回哪条由查询计划决定，不保证是最新那条——
    而「上次成功快照永远能查到」是 docs/数据模型.md 的硬性要求。
-   见 CLAUDE.md 第八节。 */
+   见 CLAUDE.md 第八节。
+
+   同形但不带 status 筛选的版本在 utils/snapshots.ts 的 getLatestSnapshot，
+   那个是「最新的一条，成功失败都算」，两者别混用 */
 
 
 /* JSON 列入参可能是 null。不能直接 JSON.stringify：
@@ -67,21 +57,11 @@ function toJsonColumn(value: string[] | null): string | null {
 
 // POST /api/projects/:projectId/review
 router.post('/:projectId/review', async (req, res) => {
-  const projectId = parseId(req.params.projectId)
-  const project =
-    projectId === null
-      ? undefined
-      : (selectProjectById.get(projectId) as
-          | { id: number; repo_path: string }
-          | undefined)
-
   /* 项目不存在回 404，不假装采集成了一条失败快照：
      project_id 有外键（db.ts），拿一个不存在的 id 去插会直接抛约束错误，
      变成 500——那看着像服务端出了故障，而实际只是 projectId 传错了 */
-  if (projectId === null || !project) {
-    res.status(404).json({ error: '项目不存在' })
-    return
-  }
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
 
   try {
     /* collectSnapshot 不抛异常（见 collector.ts 顶部说明），
@@ -90,7 +70,7 @@ router.post('/:projectId/review', async (req, res) => {
     const result = await collectSnapshot(project.repo_path)
 
     const info = insertSnapshot.run({
-      projectId,
+      projectId: project.id,
       status: result.status,
       branch: result.branch,
       head: result.head,

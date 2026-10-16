@@ -1,92 +1,56 @@
 import { Router } from 'express'
 import { db } from '../db'
-
-/* 路径参数是字符串，转成数字再用。正整数以外（非数字、0、负数、小数）一律 null：
-   id 是自增主键、从 1 开始，其余值不可能对应任何一行（同 tasks.ts / milestones.ts） */
-function parseId(value: unknown): number | null {
-  if (typeof value !== 'number' && typeof value !== 'string') return null
-  const n = Number(value)
-  return Number.isInteger(n) && n > 0 ? n : null
-}
+import { parseId, requireProject } from '../utils/http'
+/* 完成率和 next_milestone 的算法都不在这个文件里：总览接口也要用同样的数，
+   两处各写一份 SQL，改规则时容易只改一处，两个页面对同一个项目报出
+   不同的完成率。见 utils/stats.ts 和 utils/milestones.ts */
+import { calcCompletionRate } from '../utils/stats'
+import { getNextMilestone } from '../utils/milestones'
 
 /* 聚合结果。列名和下面 SQL 的别名一一对应，接口自己用，不对外暴露 */
 interface TaskAggregate {
-  done_weight: number
-  valid_weight: number
   done_count: number
   in_progress_count: number
 }
 
 const router = Router()
 
-const selectProjectById = db.prepare('SELECT id FROM projects WHERE id = ?')
+/* 两个计数从同一条 SQL 出，不拆成两条：分开查的话两次查询之间任务可能被改，
+   一个数来自改动前、另一个来自改动后，界面上就会出现「3 个已完成、
+   0 个进行中」这种对不上的组合。SQLite 单条语句跑在一个隐式事务里，
+   这两个数取自同一时刻。
 
-/* 一条 SQL 出四个数，不拆成三条查询拼结果：
-   分开查的话两次查询之间任务可能被改，分子来自旧的、分母来自新的，
-   完成率和计数会互相打架。SQLite 单条语句跑在一个隐式事务里，
-   这几个数取自同一时刻。
-
-   完成率只按任务权重算（CLAUDE.md 铁律 4），不看提交数、不看任务条数，
-   也不看里程碑状态——里程碑只用来出 next_milestone 那一个字段 */
+   完成率不在这条 SQL 里了。它按权重算（CLAUDE.md 铁律 4），
+   规则和查询都在 utils/stats.ts，总览接口共用同一份；
+   于是这个接口的完成率和上面两个计数来自两条语句。这没有引入新问题：
+   better-sqlite3 是同步 API，两条之间没有 await，同一进程里没有别的
+   代码能挤进来改任务——原先「一条 SQL 出四个数」防的正是这件事 */
 const selectTaskStats = db.prepare(`
   SELECT
-    -- 已完成任务的权重之和，完成率的分子
-    COALESCE(SUM(CASE WHEN status = 'done' THEN weight END), 0) AS done_weight,
-    -- 有效任务的权重之和，完成率的分母；取消的任务不进分母（铁律 4）
-    COALESCE(SUM(CASE WHEN status <> 'cancelled' THEN weight END), 0) AS valid_weight,
     COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done_count,
     COALESCE(SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END), 0) AS in_progress_count
   FROM tasks
   WHERE project_id = ?
 `)
 
-/* 下一个里程碑：未完成的里头 due_date 最早的那个。
-
-   `due_date IS NULL` 必须排在最前面：due_date 是选填列（db.ts 里没有 NOT NULL），
-   不管它的话 SQLite 按 ASC 会把 NULL 排在所有日期之前，
-   于是一个没填日期的里程碑会盖过全部有日期的，成为「最近的」——
-   没日期这件事谈不上最近。所以有日期的优先，全都没日期时才轮到它们。
-
-   id ASC 只是让同一天的两个里程碑有个稳定顺序，不然同分时返回哪条看查询计划 */
-const selectNextMilestone = db.prepare(`
-  SELECT title FROM milestones
-  WHERE project_id = ? AND status <> 'done'
-  ORDER BY due_date IS NULL, due_date ASC, id ASC
-  LIMIT 1
-`)
-
 // GET /api/projects/:projectId/stats
 router.get('/:projectId/stats', (req, res) => {
-  const projectId = parseId(req.params.projectId)
-
   /* 项目不存在回 404，不回一份全 0 的统计：
      全 0 看着像「这个项目还没建任务」，和「projectId 传错了」长得一样，
      前端分不出哪个是哪个（同 milestones.ts 列表接口） */
-  if (projectId === null || !selectProjectById.get(projectId)) {
-    res.status(404).json({ error: '项目不存在' })
-    return
-  }
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
 
   try {
-    const agg = selectTaskStats.get(projectId) as TaskAggregate
-    const next = selectNextMilestone.get(projectId) as
-      | { title: string }
-      | undefined
-
-    /* 分母不为正时回 0，不算除法。走到这里有三种情况：
-       一个任务都没有、任务全被取消（分母空集），
-       以及 weight 加起来是 0 或负数——tasks.ts 只校验 weight「是不是数字」，
-       没拦 0 和负数，负权重的除法同样没有意义，一并归到 0 */
-    const completionRate =
-      agg.valid_weight > 0
-        ? Math.round((agg.done_weight / agg.valid_weight) * 100)
-        : 0
+    const agg = selectTaskStats.get(project.id) as TaskAggregate
 
     res.json({
-      completion_rate: completionRate,
+      completion_rate: calcCompletionRate(project.id),
       done_count: agg.done_count,
       in_progress_count: agg.in_progress_count,
-      next_milestone: next ? next.title : null,
+      /* 取 title：接口这个字段是字符串（没有未完成的里程碑时 null），
+         而函数返回整个对象，将来带上 due_date 时这里不用改 */
+      next_milestone: getNextMilestone(project.id)?.title ?? null,
     })
   } catch (err) {
     console.error('GET /api/projects/:projectId/stats failed:', err)

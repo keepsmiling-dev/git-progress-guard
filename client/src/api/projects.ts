@@ -44,6 +44,56 @@ export function getProjects(): Promise<Project[]> {
   return request<Project[]>(BASE_URL)
 }
 
+/* 总览页项目表格的一行：projects 表的六个字段 + 三个算出来的数。
+   后端实现在 server/src/routes/overview.ts。
+   字段名同样保持 snake_case（第八节），completion_rate 这类名字直接用在模板里
+
+   为什么不复用上面的 Project：这不是 projects 表的行，多出来三个字段，
+   而 Project 上的 description / created_at / updated_at 总览又用不上。
+   写成 Project 再把多的三个设成可选的话，模板里读到的每个字段都得先怀疑
+   一下「它到底有没有值」 */
+export interface OverviewItem {
+  id: number
+  name: string
+  repo_path: string
+  branch: string
+  /* 右栏的「审查记录」时间列和「本周节点」的周范围要按它换算（铁律 9：
+     存 UTC，界面按项目时区展示）。带上它才不用为了一个时区再调一次
+     getProjects */
+  timezone: string
+  /* 「判断」列用：这个仓库有没有被监控。SQLite 没有布尔类型，
+     所以是 0 / 1 的整数（同 Project.enabled） */
+  enabled: number
+  /* 整数百分比，已按任务权重算好（铁律 4），前端不参与计算 */
+  completion_rate: number
+  /* 未完成里程碑里 due_date 最早的那个的标题，没有则 null */
+  next_milestone: string | null
+  /* 上面那个里程碑的目标日期，'YYYY-MM-DD'，形如 "2026-10-25"。
+     没填日期时是 null（有里程碑但没日期是正常的，见数据模型：
+     due_date 是选填列），这时只显示标题。
+     它是「哪一天」而不是「哪一刻」，所以不走 parseUtc，直接切字符串
+     ——按 UTC 解析再按本地时区取年月日，西半球会差一天（见 OverviewView
+     的 formatDueDate，那边是本页已有一份同样的做法） */
+  next_milestone_due_date: string | null
+  /* 最新一条快照的时间，UTC、形如 "2026-10-16 08:13:50"，
+     所以要用 parseUtc 解析、按项目时区展示；从来没有审查过时是 null */
+  last_review_at: string | null
+  /* 最新那条快照记下的 HEAD，完整的 40 位 sha；没有快照时是 null。
+     截短是显示的事，放在组件里做（见 OverviewView 的 shortHead）：
+     接口发的是库里存的原值 */
+  latest_head: string | null
+  /* 这个项目一共审查过几次（数的是快照，见 server/src/routes/overview.ts）。
+     前端只在副标题用它判「还是不是首次审查」，不参与完成率（铁律 1：
+     审查次数是活动记录，不是业务进度） */
+  review_count: number
+}
+
+/* 总览页要的那一份数据。比 getProjects 多三个统计字段，
+   一个请求换掉原先「项目列表 + 每行再拉一次统计」的写法 */
+export function getProjectsOverview(): Promise<OverviewItem[]> {
+  return request<OverviewItem[]>(`${BASE_URL}/overview`)
+}
+
 export function createProject(data: CreateProjectInput): Promise<Project> {
   return request<Project>(BASE_URL, {
     method: 'POST',
