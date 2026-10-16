@@ -669,4 +669,25 @@ select.field-control {
   /* 横排字段里右侧那一格：不许被左边的长说明挤压变形 */
   flex: 0 0 auto;
 }
+
+@media(max-width:$breakpoint-lg){
+  /* 高度交还内容，并取消 700px 保底：整页滚动，内容高一点没关系 */
+  .settings {
+    height: auto;
+    min-width: 0;
+  }
+
+  .two-columns{
+    flex: none;
+    min-width: 0;
+    flex-direction: column;
+
+    .left-column,
+    .right-column {
+      /* 去掉 7 : 4.5 的宽度比例，各自占满整行 */
+      flex: none;
+      width: 100%;
+    }
+  }
+}
 </style>
