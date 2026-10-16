@@ -1312,6 +1312,7 @@ defineExpose({ openForm, openMilestoneForm })
   color: $color-text-secondary;
   background: $color-bg-th;
   border-bottom: 1px solid $color-border;
+  padding: 4px 0;
 }
 
 /* 滚动区：吃掉 .card-body 里错误提示之外的高度，装表头和数据行两部分，
@@ -1358,10 +1359,11 @@ defineExpose({ openForm, openMilestoneForm })
    截止、验收）共用行上的次色，只有「名称」列（.cell-name）
    和「状态」列自带颜色 */
 .table-row {
-  height: 35px;
+  // height: 35px;
   font-size: 13px;
   color: $color-text-secondary;
   border-bottom: 1px solid $color-border;
+  padding: 16px 0;
 
   /* 最后一行不画底边线：它下面紧挨着卡片下边框，再画一条会叠成双线 */
   &:last-child {
