@@ -889,11 +889,17 @@ const gitRows = computed<GitRow[]>(() => {
     display: flex;
     align-items: center;
     justify-content: space-between;
+
+    > :first-child {
+      flex: 1;
+      min-width: 0;
+    }
   }
 
   &-actions {
     display: flex;
     gap: 8px;
+    flex-shrink: 0;
   }
 
   /* 全局 .page-title（index.scss）里的颜色写死成 #1f2329，值恰好等于
@@ -903,6 +909,7 @@ const gitRows = computed<GitRow[]>(() => {
      优先级高于全局那条 .page-title */
   .page-title {
     color: $color-text-primary;
+    overflow-wrap: anywhere;
   }
 
   /* 副标题没有全局样式，得自己写（OverviewView 也是这么做的） */
