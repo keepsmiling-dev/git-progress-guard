@@ -7,6 +7,7 @@ import milestonesRouter from './routes/milestones'
 import statsRouter from './routes/stats'
 import reviewsRouter from './routes/reviews'
 import snapshotsRouter from './routes/snapshots'
+import diffsRouter from './routes/diffs'
 import './db'
 import cors from 'cors'
 
@@ -53,6 +54,9 @@ app.use('/api/projects', reviewsRouter)
 /* snapshots 也只有 /api/projects/:projectId/snapshots 一条路径，同样的挂法。
    和前面几条的路径都不重叠 */
 app.use('/api/projects', snapshotsRouter)
+/* diffs 只有 /api/projects/:projectId/diffs 一条路径，挂法同上。
+   和 snapshots 的子路径 /:projectId/snapshots 不重叠，挂载顺序无所谓 */
+app.use('/api/projects', diffsRouter)
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true })
