@@ -34,6 +34,9 @@ db.exec(`
     timezone TEXT DEFAULT 'Asia/Shanghai',
     description TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
+    auto_review_enabled INTEGER NOT NULL DEFAULT 0,
+    cron_expression TEXT DEFAULT '0 9 * * 1-5',
+    last_scheduled_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -101,3 +104,30 @@ db.exec(`
     FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE
   );
 `)
+
+/* 上面是 CREATE TABLE IF NOT EXISTS：库文件已经存在时整段都不生效，
+   新加的列不会自己长出来。所以老库在这里补一次 ALTER TABLE。
+
+   先查 PRAGMA table_info 再补，而不是无脑 ALTER 再吞异常：
+   ALTER 失败时抛的 SQLite 错误里，除了「列已存在」还有「表不存在」
+   「磁盘写不了」，一律吞掉的话后两种故障会静默到运行时才炸。 */
+const projectColumns = new Set(
+  (db.prepare('PRAGMA table_info(projects)').all() as { name: string }[]).map(
+    (column) => column.name
+  )
+)
+
+/* 列定义必须和上面 CREATE TABLE 里的一致，包括 DEFAULT：
+   ALTER TABLE 加列时，默认值会写进表结构，老行读出来就是这里的值
+   （auto_review_enabled 默认 0，也就是老项目不会被自动开启定时审查） */
+const projectColumnMigrations = [
+  { name: 'auto_review_enabled', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { name: 'cron_expression', definition: "TEXT DEFAULT '0 9 * * 1-5'" },
+  { name: 'last_scheduled_at', definition: 'TEXT' },
+] as const
+
+for (const column of projectColumnMigrations) {
+  if (projectColumns.has(column.name)) continue
+  db.exec(`ALTER TABLE projects ADD COLUMN ${column.name} ${column.definition}`)
+  console.log(`[DB] projects 表补列：${column.name}`)
+}

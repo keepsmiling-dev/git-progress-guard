@@ -27,6 +27,12 @@ export interface Project {
   timezone: string
   description: string | null
   enabled: number
+  /* 定时审查配置。SQLite 没有布尔类型，开关是 0 / 1 的整数；
+     cron_expression 在库里是 TEXT，允许 NULL（调度器读到时回退默认值） */
+  auto_review_enabled: number
+  cron_expression: string | null
+  /* 上一次定时执行的时间，UTC；从来没定时跑过是 null */
+  last_scheduled_at: string | null
   created_at: string
   updated_at: string
 }
@@ -97,6 +103,22 @@ export function getProjectsOverview(): Promise<OverviewItem[]> {
 export function createProject(data: CreateProjectInput): Promise<Project> {
   return request<Project>(BASE_URL, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  })
+}
+
+/* 更新项目，只改传入的字段。
+
+   参数类型是 Partial<Project>（响应体的形状），不是 CreateProjectInput：
+   调用方手里拿到的就是响应体，省掉一层改名。
+   后端（server/src/routes/projects.ts 的 PUT）收的也是这套字段名。 */
+export function updateProject(
+  id: number,
+  data: Partial<Project>
+): Promise<Project> {
+  return request<Project>(`${BASE_URL}/${id}`, {
+    method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   })

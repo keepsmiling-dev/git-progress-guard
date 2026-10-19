@@ -8,6 +8,7 @@ import statsRouter from './routes/stats'
 import reviewsRouter from './routes/reviews'
 import snapshotsRouter from './routes/snapshots'
 import diffsRouter from './routes/diffs'
+import { initScheduler } from './jobs/scheduler'
 import './db'
 import cors from 'cors'
 
@@ -65,4 +66,8 @@ app.get('/api/health', (req, res) => {
 app.listen(3000, () => {
   console.log('http://localhost:3000')
 })
+
+/* 定时任务跟着服务一起起来。放在 listen 之后：先让 HTTP 能接请求，
+   注册过程中就算某个项目配置有问题，也不挡着服务本身启动 */
+initScheduler()
 

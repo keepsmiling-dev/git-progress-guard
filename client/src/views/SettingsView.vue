@@ -1,6 +1,7 @@
 <template>
-  <!-- 设置页。M1 只搭布局：所有值都是 script 里的假数据常量，
-       控件不绑事件、不调接口，Tab 也还没接锚点滚动。
+  <!-- 设置页。「定时审查」卡片已接项目级配置（GET / PUT /api/projects/:id），
+       其余卡片仍是 script 里的假数据常量，控件不绑事件、不调接口，
+       Tab 也还没接锚点滚动。
        字段的通用结构（label + 小字说明 + 控件）见 style 里的 .field -->
 
   <div class="settings">
@@ -11,15 +12,34 @@
         <h1 class="page-title">设置</h1>
 
         <div class="page-header-actions">
-          <!-- 「保存更改」是整页唯一的提交入口。M1 没有可保存的东西，
-               先不绑事件也不做「有改动才可点」的置灰 -->
-          <button type="button" class="btn btn--primary">保存更改</button>
+          <!-- 保存结果就地显示在按钮左边，不用 Toast：
+               这一页只有一处提交入口，写在这里不会被别的提示挤掉 -->
+          <span v-if="saveError" class="save-status save-status--error">
+            {{ saveError }}
+          </span>
+          <span v-else-if="saveMessage" class="save-status">{{ saveMessage }}</span>
+
+          <!-- 「保存更改」是整页唯一的提交入口。加载中 / 保存在途时禁用：
+               配置还没读回来就保存，会用默认值把库里的值盖掉 -->
+          <button
+            type="button"
+            class="btn btn--primary"
+            :disabled="loading || saving || !!loadError"
+            @click="handleSave"
+          >
+            {{ saving ? '保存中…' : '保存更改' }}
+          </button>
         </div>
       </div>
 
-      <!-- 第二行：副标题。当前项目写死，和 GitView / 项目计划页一样是
-           M1 单项目的占位，等这一页真的按路由取项目时换成接口返回值 -->
-      <p class="page-subtitle">项目级审查计划与数据范围。当前项目：{{ projectName }}。</p>
+      <!-- 第二行：副标题。当前项目固定为 1（M1 单项目占位，同 GitView /
+           项目计划页），项目名和配置都从这个项目的接口数据来 -->
+      <p v-if="loadError" class="page-subtitle page-subtitle--error">
+        读取项目配置失败：{{ loadError }}
+      </p>
+      <p v-else class="page-subtitle">
+        项目级审查计划与数据范围。当前项目：{{ projectName || '加载中…' }}。
+      </p>
     </header>
 
     <!-- ---------- Tab 栏 ---------- -->
@@ -63,13 +83,17 @@
             <div class="field-row">
               <div class="field">
                 <label class="field-label" for="settings-frequency">频率</label>
-                <select id="settings-frequency" class="field-control">
+                <select
+                  id="settings-frequency"
+                  v-model="frequency"
+                  class="field-control"
+                >
                   <option
-                    v-for="option in frequencyOptions"
-                    :key="option"
-                    :selected="option === frequency"
+                    v-for="option in frequencyChoices"
+                    :key="option.value"
+                    :value="option.value"
                   >
-                    {{ option }}
+                    {{ option.label }}
                   </option>
                 </select>
               </div>
@@ -77,22 +101,26 @@
               <div class="field">
                 <label class="field-label" for="settings-run-time">执行时间</label>
                 <!-- 不用 type="time"：那是浏览器自带的时钟控件，
-                     外观和旁边的下拉框完全不是一套。M1 先当普通输入框 -->
+                     外观和旁边的下拉框完全不是一套。这里收 HH:mm -->
                 <input
                   id="settings-run-time"
+                  v-model="runTime"
                   class="field-control"
                   type="text"
-                  :value="runTime"
+                  placeholder="HH:mm"
+                  maxlength="5"
+                  :disabled="frequency === 'custom'"
                 />
               </div>
             </div>
 
             <!-- 项目时区独占一行：它的取值是「城市 · UTC+08:00」这种长串，
-                 和旁边挤一半会截断 -->
+                 和旁边挤一半会截断。
+                 时区跟着项目走，这一页只展示、不提供修改 -->
             <div class="field">
               <label class="field-label" for="settings-timezone">项目时区</label>
-              <select id="settings-timezone" class="field-control">
-                <option>{{ timezone }}</option>
+              <select id="settings-timezone" class="field-control" disabled>
+                <option>{{ timezoneText }}</option>
               </select>
             </div>
 
@@ -103,7 +131,7 @@
                 <div class="field-label">启用定时审查</div>
                 <div class="field-hint">应用运行时按计划执行</div>
               </div>
-              <van-switch :model-value="scheduleEnabled" />
+              <van-switch v-model="scheduleEnabled" />
             </div>
 
             <div class="field field--switch">
@@ -267,8 +295,10 @@
 <script setup lang="ts">
 /* Vant 按需引入：组件的样式要自己带进来，同 MainLayout.vue / GitView.vue。
    开关用 van-switch（移动端和桌面端同一套组件，靠尺寸和媒体查询适配） */
+import { computed, onMounted, ref } from 'vue'
 import { Switch as VanSwitch } from 'vant'
 import 'vant/es/switch/style/index'
+import { getProjects, updateProject } from '@/api/projects'
 
 /* ---------- Tab ---------- */
 /* Tab 名用英文标识符存、中文放 label，界面只展示 label
@@ -291,24 +321,245 @@ const tabs: SettingsTab[] = [
    （点击不滚动），做成响应式等于给一个永远不变的值加了一层状态 */
 const activeTab: TabName = 'plan'
 
-/* ---------- 假数据 ---------- */
-/* 这一页 M1 只搭布局，下面全部是写死的常量，没有一个接到接口上。
-   分成两类：xxxOptions 是下拉的候选项，不带后缀的那个是界面上显示的值。
-   接后端时选项来自配置项、当前值来自项目级设置接口，两边分开替换，
-   不用为了改一边去动另一边 */
-const projectName = 'Atlas 工作台'
+/* ---------- 当前项目 ---------- */
+/* M1 单项目：和 GitView / 项目计划页一样写死项目 1。
+   等有了项目切换入口，改成从路由参数取 */
+const PROJECT_ID = 1
 
-/* 定时审查。频率和执行时间拆成两个字段，不合成「每个工作日 09:00」一个串：
-   设计稿上是两个控件，而且合成之后还得在某一侧再拆回来 */
-const frequencyOptions = ['每个工作日', '每天', '每周']
-const frequency = '每个工作日'
-const runTime = '09:00'
+/* 和 projects.cron_expression 的列默认值一致。列允许 NULL，
+   调用方也允许传空，这里兜住 */
+const DEFAULT_CRON_EXPRESSION = '0 9 * * 1-5'
+
+/* ---------- 定时审查（GET / PUT /api/projects/:id） ---------- */
+
+/* 三个频率选项。中文 label、英文标识符、cron 的星期字段写在一处：
+   下拉选项、拼 cron、把库里的 cron 拆回表单，三处都从这张表读，
+   加一个频率只改这里，不会出现「拼的时候用 1，拆的时候不认 1」 */
+const FREQUENCIES = [
+  { value: 'weekdays', label: '每个工作日', dayOfWeek: '1-5' },
+  { value: 'daily', label: '每天', dayOfWeek: '*' },
+  { value: 'weekly', label: '每周（周一）', dayOfWeek: '1' },
+] as const
+
+type FrequencyValue = (typeof FREQUENCIES)[number]['value']
+
+/* custom：库里存的是这三种之外的自定义表达式，原样保留不覆盖 */
+type FrequencyKey = FrequencyValue | 'custom'
+
+interface FrequencyOption {
+  value: FrequencyKey
+  label: string
+}
+
+const frequencyOptions: FrequencyOption[] = FREQUENCIES.map(
+  ({ value, label }) => ({ value, label })
+)
+
+const projectName = ref('')
+/* 界面开关是 boolean，库里是 0 / 1（SQLite 没有布尔类型），
+   读回来的那一刻转换一次，模板里不再处理 */
+const scheduleEnabled = ref(false)
+const frequency = ref<FrequencyKey>('weekdays')
+const runTime = ref('09:00')
+const timezone = ref('')
+/* 自定义表达式。非空时频率下拉多出「自定义」一项并选中它，
+   避免这一页把一个界面表达不了的 cron 悄悄改成某个预设频率 */
+const customCron = ref('')
+
+/* loading 初值给 true：请求在 onMounted 里发，组件挂载后到数据回来之前
+   会先渲染一次，初值给 false 的话那一次表单会闪一下默认值 */
+const loading = ref(true)
+const loadError = ref('')
+const saving = ref(false)
+/* 保存结果。成功和失败分开存，界面按优先级显示一种 */
+const saveMessage = ref('')
+const saveError = ref('')
+
+/* 频率下拉的候选项。自定义时临时追加一项，label 带上原始表达式，
+   否则用户只看「自定义」三个字，不知道库里到底存的是什么 */
+const frequencyChoices = computed<FrequencyOption[]>(() => {
+  if (!customCron.value) return frequencyOptions
+  return [
+    ...frequencyOptions,
+    { value: 'custom', label: `自定义（${customCron.value}）` },
+  ]
+})
+
+/* 频率 + 执行时间最终只对应一个 cron 表达式，保存的就是它。
+   时间格式不对时是空串，模板据此提示，保存时也据此拦下 */
+const cronExpression = computed(() => buildCron(runTime.value, frequency.value))
+
 /* 时区串带上 UTC 偏移一起显示：光有城市名，看的人还得自己换算
    （铁律 9：时间存 UTC，界面按项目时区展示） */
-const timezone = 'Asia/Shanghai · UTC+08:00'
+const timezoneText = computed(() => formatTimezone(timezone.value))
 
-/* 开关初值。都是布尔常量，不参与任何计算 */
-const scheduleEnabled = true
+/* 小时 / 分钟必须是两位数：09:00 而不是 9:0 */
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/* HH:mm 的合法性。正常时区下 00:00 到 23:59，不认 24:00 */
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/* 把「频率 + 时间」拼成标准的五段 cron：分 时 日 月 星期。
+   比如：
+     09:00 + 每个工作日 → "0 9 * * 1-5"
+     09:00 + 每天       → "0 9 * * *"
+     14:30 + 每周（周一）→ "30 14 * * 1"
+   不用让用户自己填表达式：这一页的输入是两个普通控件 */
+function buildCron(time: string, kind: FrequencyKey): string {
+  if (kind === 'custom') return customCron.value
+  if (!TIME_PATTERN.test(time)) return ''
+
+  const option = FREQUENCIES.find((item) => item.value === kind)
+  if (!option) return ''
+
+  const [hour = '0', minute = '0'] = time.split(':')
+  /* Number() 去掉前导零：库里存 "0 9 * * 1-5"，不是 "00 09 * * 1-5" */
+  return `${Number(minute)} ${Number(hour)} * * ${option.dayOfWeek}`
+}
+
+/* buildCron 的反向：把库里读到的表达式拆回频率和执行时间。
+   判据同样来自 FREQUENCIES：日 / 月必须是 *，星期字段必须正好等于
+   某个选项的 dayOfWeek。其余（每 5 分钟、具体日期等）返回 null，
+   由调用方按「自定义」原样保留 */
+function parseCron(
+  expression: string
+): { frequency: FrequencyValue; time: string } | null {
+  const parts = expression.trim().split(/\s+/)
+  if (parts.length !== 5) return null
+
+  const [minute = '', hour = '', dayOfMonth = '', month = '', dayOfWeek = ''] =
+    parts
+  if (dayOfMonth !== '*' || month !== '*') return null
+  if (!/^\d{1,2}$/.test(minute) || !/^\d{1,2}$/.test(hour)) return null
+
+  const minuteNumber = Number(minute)
+  const hourNumber = Number(hour)
+  if (minuteNumber > 59 || hourNumber > 23) return null
+
+  const option = FREQUENCIES.find((item) => item.dayOfWeek === dayOfWeek)
+  if (!option) return null
+
+  return {
+    frequency: option.value,
+    time: `${pad2(hourNumber)}:${pad2(minuteNumber)}`,
+  }
+}
+
+/* 把接口返回的表达式写进表单状态 */
+function applyExpression(value: string | null): void {
+  const expression = value?.trim() || DEFAULT_CRON_EXPRESSION
+  const parsed = parseCron(expression)
+
+  if (parsed) {
+    frequency.value = parsed.frequency
+    runTime.value = parsed.time
+    customCron.value = ''
+    return
+  }
+
+  frequency.value = 'custom'
+  customCron.value = expression
+}
+
+/* "Asia/Shanghai" → "Asia/Shanghai · UTC+08:00"。
+   偏移每次都按「现在」算：夏令时地区夏天的偏移和冬天不一样，
+   写死成一张时区表迟早会过期 */
+function formatTimezone(zone: string): string {
+  if (!zone) return '—'
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      timeZoneName: 'shortOffset',
+    }).formatToParts(new Date())
+    const offset = parts.find((part) => part.type === 'timeZoneName')?.value ?? ''
+
+    /* 浏览器给的是 GMT+8 / GMT+05:30 / GMT 这几种写法 */
+    if (offset === 'GMT') return `${zone} · UTC+00:00`
+    const match = offset.match(/^GMT([+-])(\d{1,2})(?::(\d{2}))?$/)
+    if (!match) return zone
+
+    const [, sign, hours = '00', minutes = '00'] = match
+    return `${zone} · UTC${sign}${hours.padStart(2, '0')}:${minutes}`
+  } catch {
+    /* 时区名非法时 Intl 直接抛 RangeError。下拉里原样显示，
+       不把整页拖垮——这一项本来也不允许在这一页修改 */
+    return zone
+  }
+}
+
+/* ---------- 加载 / 保存 ---------- */
+async function load(): Promise<void> {
+  loading.value = true
+  try {
+    /* 没有 GET /api/projects/:id，取全量再筛（同 DetailView） */
+    const all = await getProjects()
+    const project = all.find((item) => item.id === PROJECT_ID) ?? null
+
+    if (!project) {
+      loadError.value = `项目 ${PROJECT_ID} 不存在`
+      return
+    }
+
+    projectName.value = project.name
+    timezone.value = project.timezone
+    /* 0 / 1 → boolean。只认 1，其余（0、NULL）都当关 */
+    scheduleEnabled.value = project.auto_review_enabled === 1
+    applyExpression(project.cron_expression)
+    loadError.value = ''
+  } catch (err) {
+    loadError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function handleSave(): Promise<void> {
+  /* 配置没读回来就不能保存：表单里是默认值，PUT 会把库里的值盖成默认值 */
+  if (loading.value || saving.value || loadError.value) return
+
+  saveMessage.value = ''
+  saveError.value = ''
+
+  const expression = cronExpression.value
+  if (!expression) {
+    saveError.value = '执行时间格式应为 HH:mm，例如 09:00'
+    return
+  }
+
+  saving.value = true
+  try {
+    /* 只发改动的两栏。后端收到 timezone 以外的定时字段会重载调度器，
+       下一次触发就用新的 cron */
+    const updated = await updateProject(PROJECT_ID, {
+      auto_review_enabled: scheduleEnabled.value ? 1 : 0,
+      cron_expression: expression,
+    })
+
+    /* 用响应回写表单：后端会做 trim 之类的处理，以后端为准，
+       避免界面上显示的和库里存的不一致 */
+    scheduleEnabled.value = updated.auto_review_enabled === 1
+    applyExpression(updated.cron_expression)
+    saveMessage.value = '已保存'
+  } catch (err) {
+    saveError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    saving.value = false
+  }
+}
+
+onMounted(() => {
+  void load()
+})
+
+/* ---------- 仍是假数据的卡片 ---------- */
+/* 下面这些 M2 还没有对应的表或接口，先按设计稿写死。
+   分成两类：xxxOptions 是下拉的候选项，不带后缀的那个是界面上显示的值 */
+
+/* 「错过时补跑一次」没有列：后端现在按 last_scheduled_at 固定粗判，
+   这一项目前只影响界面，不进 PUT 的请求体 */
 const catchUpEnabled = true
 
 /* 提醒阈值 */
@@ -381,6 +632,22 @@ const retention = '90 天'
     margin: 0;
     font-size: 13px;
     color: $color-text-secondary;
+
+    /* 配置读取失败时整条换成错误原因，颜色跟着变 */
+    &--error {
+      color: $color-danger;
+    }
+  }
+}
+
+/* ---------- 保存结果 ---------- */
+/* 按钮左边的一行小字。成功用状态绿，失败用状态红（都是 variables.scss 的变量） */
+.save-status {
+  font-size: 13px;
+  color: $color-success;
+
+  &--error {
+    color: $color-danger;
   }
 }
 
@@ -402,6 +669,13 @@ const retention = '90 天'
   font-family: inherit;
   border-radius: 6px;
   cursor: pointer;
+
+  /* 加载中 / 保存在途。只降透明度、不换颜色：
+     换颜色会让「禁用」和「危险操作」看起来一样 */
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
 
   // 白底、灰边、深色字
   &--ghost {
@@ -636,6 +910,14 @@ const retention = '90 天'
 
   &:focus {
     border-color: $color-primary;
+  }
+
+  /* 项目时区那一栏是只读的：灰底表示「这里改不了」。
+     用背景区分，而不是把字压成禁用灰——那会让值看起来像没加载出来 */
+  &:disabled {
+    color: $color-text-secondary;
+    background: $color-bg-sidebar;
+    cursor: not-allowed;
   }
 }
 

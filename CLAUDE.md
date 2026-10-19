@@ -33,7 +33,7 @@
 | 运行 TS  | tsx                                     |
 | 数据库   | SQLite + better-sqlite3（同步 API）     |
 | Git 采集 | child_process，只读       |
-| 定时     | node-cron + Luxon（M2）                 |
+| 定时     | node-cron（v4 自带时区支持，不另装 Luxon） |
 | 校验     | Zod                                     |
 | AI       | M1 假数据，M3 接 API，适配器预留 Ollama |
 | PWA      | vite-plugin-pwa（M4）                   |
@@ -81,12 +81,16 @@ GitProgressGuard/
 「首次审查，暂无趋势」。需求文档第 8 节的验收场景 1 已跑通。
 
 **当前处于 M2 自动审查阶段**，M2 包含：定时任务、快照差异、规则提醒、审查历史、错误恢复。
-目前**快照差异**已完成，其余正在推进。M1 留下的两笔欠账（项目编辑 / 停用 / 删除、状态示例页）记在
-`docs/任务清单.md` 的 M2 段。
+目前**快照差异、定时任务**已完成（含项目编辑接口），其余正在推进。M1 留下的欠账
+（项目停用 / 删除、状态示例页）记在 `docs/任务清单.md` 的 M2 段。
 
 ### M2 已完成项（截至 2026-10-19）
 
 - [x] 快照差异：后端对比两次成功快照，前端在 Git 审查页底部展示 Git 变化与计划变化摘要。
+- [x] 定时任务骨架：projects 新增三个定时字段；`server/src/jobs/scheduler.ts` 按项目时区注册 node-cron，支持每天 / 工作日 / 每周一三种频率；手动与定时审查共用 `utils/review.ts` 的 `runReview`。
+- [x] 错过补跑：启动时若项目距上次定时执行超过 24 小时，后台异步补跑一次；`runningProjects` 防止补跑与到点触发重复采集。
+- [x] 项目编辑接口 `PUT /api/projects/:id`：只更新传入字段；改 `auto_review_enabled` / `cron_expression` / `timezone` 后就地 `initScheduler({ catchUp: false })` 重载，不用重启后端，也不触发补跑。
+- [x] 设置页定时审查接真实数据：开关、频率、执行时间读写 `auto_review_enabled` / `cron_expression`，时区只展示。
 
 ### M1 已完成项（截至 2026-10-16）
 
@@ -139,6 +143,7 @@ GitProgressGuard/
 - 删里程碑时任务 `milestone_id` 置 NULL
 - 任务状态枚举：`not_started / in_progress / blocked / done / cancelled`
 - 快照状态：`success / failed`
+- projects 的定时审查字段：`auto_review_enabled`（默认 0）/ `cron_expression`（默认 `0 9 * * 1-5`）/ `last_scheduled_at`（UTC）；老库由 `db.ts` 里的 `ALTER TABLE` 自动补齐
 - 所有时间存 UTC
 - JSON 字段写入前 `JSON.stringify`，读取后 `JSON.parse`
 

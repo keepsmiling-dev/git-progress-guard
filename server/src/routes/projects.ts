@@ -1,6 +1,13 @@
 import { Router } from 'express'
+import cron from 'node-cron'
 import { db } from '../db'
-import { badRequest, toNullableText, toRequiredText } from '../utils/http'
+import { initScheduler } from '../jobs/scheduler'
+import {
+  badRequest,
+  parseId,
+  toNullableText,
+  toRequiredText,
+} from '../utils/http'
 
 export interface Project {
   id: number
@@ -10,6 +17,9 @@ export interface Project {
   timezone: string
   description: string | null
   enabled: number
+  auto_review_enabled: number
+  cron_expression: string | null
+  last_scheduled_at: string | null
   created_at: string
   updated_at: string
 }
@@ -81,6 +91,187 @@ router.post('/', (req, res) => {
     console.error('POST /api/projects failed:', err)
     res.status(500).json({ error: '创建项目失败' })
   }
+})
+
+/* 时区名最终要交给 node-cron，写错了只会在调度器里报错并跳过这个项目。
+   在入口先用 Intl 试一次：非法的 IANA 名（"Asia/Shanghia"）会直接抛
+   RangeError，能拦在保存之前，而不是等用户发现「定时审查一直没跑」 */
+function isValidTimezone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/* 这几个字段改了要重载调度器。放在一处，PUT 里判断完就不用再写第二遍 */
+const SCHEDULE_COLUMNS = [
+  'auto_review_enabled',
+  'cron_expression',
+  'timezone',
+] as const
+
+// PUT /api/projects/:id
+router.put('/:id', (req, res) => {
+  const id = parseId(req.params.id)
+  if (id === null) {
+    res.status(404).json({ error: '项目不存在' })
+    return
+  }
+
+  const existing = selectById.get(id) as Project | undefined
+  if (!existing) {
+    res.status(404).json({ error: '项目不存在' })
+    return
+  }
+
+  const body = (req.body ?? {}) as Record<string, unknown>
+
+  /* 列名 → 新值的补丁，只放请求里真的出现的字段，理由同 tasks.ts 的 PUT：
+     写死一条覆盖所有列的 UPDATE 的话，没传的字段会被 undefined 灌成 NULL，
+     出现「只想改名字，结果把定时配置清空」 */
+  const patch: Record<string, string | number | null> = {}
+
+  if (body.name !== undefined) {
+    const name = toRequiredText(body.name)
+    if (!name) {
+      badRequest(res, 'name 不能为空', 'name')
+      return
+    }
+    patch.name = name
+  }
+
+  /* repo_path 是列名（前端 updateProject 传的是 Partial<Project>）。
+     同时认 repoPath：POST 的请求体用的是这个写法，编辑表单照抄
+     CreateProjectInput 时不会静默改不到路径 */
+  const repoPathInput = body.repo_path ?? body.repoPath
+  if (repoPathInput !== undefined) {
+    const repoPath = toRequiredText(repoPathInput)
+    if (!repoPath) {
+      badRequest(res, 'repo_path 不能为空', 'repo_path')
+      return
+    }
+    patch.repo_path = repoPath
+  }
+
+  /* branch / timezone 有默认值，但那是 INSERT 时的事。更新时给空串
+     不能当成「改回默认」——界面看到的是「清空了」，库里会是一个空分支，
+     git 采集直接失败。所以给了就必须有值 */
+  if (body.branch !== undefined) {
+    const branch = toRequiredText(body.branch)
+    if (!branch) {
+      badRequest(res, 'branch 不能为空', 'branch')
+      return
+    }
+    patch.branch = branch
+  }
+
+  if (body.timezone !== undefined) {
+    const timezone = toRequiredText(body.timezone)
+    if (!timezone) {
+      badRequest(res, 'timezone 不能为空', 'timezone')
+      return
+    }
+    if (!isValidTimezone(timezone)) {
+      badRequest(res, 'timezone 不是合法的 IANA 时区名', 'timezone')
+      return
+    }
+    patch.timezone = timezone
+  }
+
+  /* description 是选填的，空串表示「清空」，存 NULL */
+  if (body.description !== undefined) {
+    patch.description = toNullableText(body.description)
+  }
+
+  /* projects 表用 0 / 1 表示开关（SQLite 没有布尔类型）。这里只认
+     数字 0 和 1：true / "1" 这类写法让调用方自己转，含糊地都收下，
+     会出现「前端以为传了 false，库里存的是字符串 "false"」 */
+  if (body.auto_review_enabled !== undefined) {
+    const enabled = body.auto_review_enabled
+    if (enabled !== 0 && enabled !== 1) {
+      badRequest(
+        res,
+        'auto_review_enabled 只能是 0 或 1',
+        'auto_review_enabled'
+      )
+      return
+    }
+    patch.auto_review_enabled = enabled
+  }
+
+  if (body.cron_expression !== undefined) {
+    const expression = toRequiredText(body.cron_expression)
+    if (!expression) {
+      badRequest(res, 'cron_expression 不能为空', 'cron_expression')
+      return
+    }
+    /* 语法错在保存时就拦下：调度器那边是「跳过注册、只打日志」，
+       而设置页的保存按钮会让用户以为配置已经生效 */
+    if (!cron.validate(expression)) {
+      badRequest(res, 'cron_expression 不是合法的 cron 表达式', 'cron_expression')
+      return
+    }
+    patch.cron_expression = expression
+  }
+
+  const columns = Object.keys(patch)
+  if (columns.length === 0) {
+    res.json(existing)
+    return
+  }
+
+  /* patch 的键都是上面硬编码的列名，拼进 SQL 是安全的。
+     updated_at 必须显式写：DEFAULT (datetime('now')) 只在 INSERT 时生效 */
+  const assignments = [
+    ...columns.map((column) => `${column} = @${column}`),
+    "updated_at = datetime('now')",
+  ].join(', ')
+
+  let updated: Project
+  try {
+    db.prepare(`UPDATE projects SET ${assignments} WHERE id = @id`).run({
+      ...patch,
+      id,
+    })
+    updated = selectById.get(id) as Project
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      badRequest(res, 'repo_path 已存在', 'repo_path')
+      return
+    }
+    console.error('PUT /api/projects/:id failed:', err)
+    res.status(500).json({ error: '更新项目失败' })
+    return
+  }
+
+  /* 定时配置变了才重载。重载会先停掉所有旧任务再按库里的最新配置注册：
+     只改名字却重启一遍定时器，会在日志里留下一次毫无意义的注册记录，
+     也平白多一次「旧任务刚停、新任务还没注册」的窗口 */
+  const scheduleChanged = SCHEDULE_COLUMNS.some(
+    (column) => patch[column] !== undefined && patch[column] !== existing[column]
+  )
+
+  if (scheduleChanged) {
+    /* 重载失败不能把这次已落库的更新报成 500：配置已经写进去了，
+       回 500 会让前端提示「保存失败」，但刷新后又看到新值 */
+    try {
+      /* catchUp: false —— 重载只是为了换 cron / 时区 / 开关，
+         不是启动，不能因为保存一次设置就补跑一次审查 */
+      initScheduler({ catchUp: false })
+      console.log(
+        `[Projects] 项目 ${id}（${updated.name}）定时配置已更新：` +
+          `auto_review_enabled=${updated.auto_review_enabled}, ` +
+          `cron_expression=${updated.cron_expression ?? 'NULL'}, ` +
+          `timezone=${updated.timezone}，调度器已重载`
+      )
+    } catch (err) {
+      console.error('[Projects] 调度器重载失败，重启后端后配置才会生效:', err)
+    }
+  }
+
+  res.json(updated)
 })
 
 export default router

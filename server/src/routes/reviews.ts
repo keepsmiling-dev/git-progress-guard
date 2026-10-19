@@ -1,59 +1,11 @@
 import { Router } from 'express'
-import { db } from '../db'
-import { collectSnapshot } from '../git/collector'
 import { parseId, requireProject } from '../utils/http'
-/* 快照的对外形状（SnapshotRow / SnapshotResponse / toSnapshotResponse）
-   定义在 utils/response.ts，读取方 snapshots.ts 从同一个地方 import。
-   两边共用同一份序列化，POST 和 GET 返回的字段才不会各长一样 */
-import { toSnapshotResponse, type SnapshotRow } from '../utils/response'
+import { runReview } from '../utils/review'
 
 const router = Router()
 
-/* 一条 INSERT 新增一条，不做任何「先删旧的」或 UPSERT：
-   每次审查都要留下独立快照，改写成 upsert 就等于把历史抹了。
-   采集失败时除 error_message 外全是 null——失败快照只交代失败，
-   不夹带上一次的残留数据，否则界面上分不清哪份是这次的结果 */
-const insertSnapshot = db.prepare(`
-  INSERT INTO snapshots (
-    project_id, status, branch, head, recent_commits,
-    changed_files, untracked_count, error_message
-  )
-  VALUES (
-    @projectId, @status, @branch, @head, @recentCommits,
-    @changedFiles, @untrackedCount, @errorMessage
-  )
-`)
-
-/* 回读刚插入的那一行，而不是把入参拼一份返回：
-   id 和 created_at 由数据库生成（默认 datetime('now')），
-   自己拼的话这两个字段要么缺、要么和服务端时钟对不上 */
-const selectSnapshotById = db.prepare('SELECT * FROM snapshots WHERE id = ?')
-
-/* 查「上次成功快照」的语句长这样：
-
-   SELECT * FROM snapshots
-   WHERE project_id = ? AND status = 'success'
-   ORDER BY created_at DESC, id DESC
-   LIMIT 1
-
-   末尾那个 id DESC 不能省。created_at 是 datetime('now')，精度到秒，
-   同一秒内连点两次手动审查会得到两条 created_at 完全相同的快照，
-   只按时间排序时返回哪条由查询计划决定，不保证是最新那条——
-   而「上次成功快照永远能查到」是 docs/数据模型.md 的硬性要求。
-   见 CLAUDE.md 第八节。
-
-   同形但不带 status 筛选的版本在 utils/snapshots.ts 的 getLatestSnapshot，
-   那个是「最新的一条，成功失败都算」，两者别混用 */
-
-
-/* JSON 列入参可能是 null。不能直接 JSON.stringify：
-   JSON.stringify(null) 得到字符串 "null"，落库后是个有值的字符串，
-   和「这列没数据」差得很远——快照表的这几列本来就用 NULL 表示没有 */
-function toJsonColumn(value: string[] | null): string | null {
-  return value === null ? null : JSON.stringify(value)
-}
-
-/* 读回来的那两列交给 toSnapshotResponse 还原成数组，本文件只管写入一侧 */
+/* 采集和落快照在 utils/review.ts，定时任务走的是同一个 runReview。
+   这个文件只负责 HTTP 那一层：解析 projectId、404、状态码和响应体。 */
 
 // POST /api/projects/:projectId/review
 router.post('/:projectId/review', async (req, res) => {
@@ -64,30 +16,20 @@ router.post('/:projectId/review', async (req, res) => {
   if (!project) return
 
   try {
-    /* collectSnapshot 不抛异常（见 collector.ts 顶部说明），
-       任何失败都通过返回值的 status 报出来，所以这里只有一种情况：
-       下面统一按「入库一条快照」处理，成功失败都走同一条路径 */
-    const result = await collectSnapshot(project.repo_path)
+    const snapshot = await runReview(project.id, 'manual')
 
-    const info = insertSnapshot.run({
-      projectId: project.id,
-      status: result.status,
-      branch: result.branch,
-      head: result.head,
-      recentCommits: toJsonColumn(result.recentCommits),
-      changedFiles: toJsonColumn(result.changedFiles),
-      untrackedCount: result.untrackedCount,
-      errorMessage: result.errorMessage,
-    })
-
-    const snapshot = selectSnapshotById.get(
-      Number(info.lastInsertRowid)
-    ) as SnapshotRow
+    /* requireProject 已经确认过项目在，正常到不了这里。留着是因为
+       两条查询之间项目可能被删（M2 会补删除接口），
+       runReview 拿不到 repo_path 时返回的是 null 而不是异常 */
+    if (!snapshot) {
+      res.status(404).json({ error: '项目不存在' })
+      return
+    }
 
     /* 采集失败也回 201 而不是 500：这次请求确实成功地新增了一条快照，
        只是这条快照记录的是「采集失败」。前端靠 body 里的 status 区分，
        两者都拿得到 id 和 created_at，也能照常进历史列表 */
-    res.status(201).json(toSnapshotResponse(snapshot))
+    res.status(201).json(snapshot)
   } catch (err) {
     console.error('POST /api/projects/:projectId/review failed:', err)
     res.status(500).json({ error: '审查失败' })
