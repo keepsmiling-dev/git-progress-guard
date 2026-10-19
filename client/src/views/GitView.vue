@@ -228,10 +228,35 @@
           </div>
         </section>
 
-        <!-- 说明区。和 OverviewView 底部的 .note 同一套外观
-             （左侧竖线 + 灰色小字）。本次变化的摘要并在这句后面，
-             不再单独占一条通知——这一页底部只有这一处交代「自上次审查」 -->
-        <p class="note">{{ noteText }}</p>
+        <!-- 说明区。扁平的通知条：左侧竖线 + 固定口径一行，
+             下面按 Git / 计划拆成两行。固定口径那句是铁律 1
+             （Git 活动不等于业务进度）在界面上的落点，
+             不随 diff 状态变化，也不参与任何拼接 -->
+        <div class="note">
+          <!-- 特殊状态（加载失败 / 还没审查 / 首次审查）：此时说不出「自上次审查」
+               发生了什么，只留一句提示，不显示下面两行 -->
+          <p v-if="diffStatusText" class="note-status">{{ diffStatusText }}</p>
+
+          <!-- 还在加载时两行都不渲染：这时说「无变化」是在陈述一个还没得到的结果 -->
+          <template v-else-if="!diffPending">
+            <p class="note-line">
+              <span class="icon">📌</span>
+              <strong>Git：</strong>
+              <span :class="gitSummaryText ? 'text-active' : 'text-inactive'">
+                {{ gitSummaryText || '无变化' }}
+              </span>
+            </p>
+            <p class="note-line">
+              <span class="icon">📋</span>
+              <strong>计划：</strong>
+              <span :class="taskSummaryText ? 'text-active' : 'text-inactive'">
+                {{ taskSummaryText || '无变化' }}
+              </span>
+            </p>
+          </template>
+
+          <p class="note-base">本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。</p>
+        </div>
       </aside>
     </div>
   </div>
@@ -389,60 +414,68 @@ async function handleReview(): Promise<void> {
 }
 
 /* ---------- 底部说明 ---------- */
-/* 固定口径的那半句，和本次变化拼成一段。
-   后半句是铁律 1（Git 活动不等于业务进度）在界面上的落点，
-   不随 diff 状态变化，也不参与任何拼接裁剪 */
-const NOTE_BASE = '本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。'
+/* 说明区拆成三段：固定口径一行（模板里写死），Git 变化一行，计划变化一行。
+   两行摘要各自只管自己那一类，改口径时不用在一个 switch 里绕开另一种字段。
 
-/* 底部说明 = 采集口径 + 本次变化摘要。
-   diff 的三种正常结果（no_records / baseline / diff）共用这一个 computed：
-   它们最终都落在同一句话里，拆成「摘要 computed + 拼装 computed」只是
-   把同一个 switch 分到两处，改一处时另一处不会报错。
+   diff 的三种正常结果里只有 'diff' 有可说的内容：no_records / baseline
+   没有对比对象，说不出「自上次审查」发生了什么，由 diffStatusText 接管。 */
+const diffPending = computed(() => diff.value === null && diffError.value === '')
 
-   口径是「有没有值得说的事」：全是 0 且分支没变时不追加任何内容，
-   否则会出现「新增 0 个提交，0 个文件变更，0 个任务已完成」这种
-   有字数没信息的句子。
-   diff 还在加载或接口失败时也只留固定口径——这时候说不出「自上次审查」发生了什么 */
-const noteText = computed(() => {
-  if (diffError.value !== '') {
-    return `${NOTE_BASE}（本次变化获取失败。）`
-  }
-
+/* 特殊状态下替代两行摘要的那一句。空字符串 = 处在正常的 'diff' 状态，
+   两行摘要照常显示 */
+const diffStatusText = computed(() => {
+  if (diffError.value !== '') return '本次变化获取失败。'
   const result = diff.value
-  if (result?.status === 'no_records') {
-    return `${NOTE_BASE}（还未进行审查。）`
-  }
-  if (result?.status === 'baseline') {
-    return `${NOTE_BASE}（首次审查，已建立基线。）`
-  }
-  if (result?.status !== 'diff') {
-    return NOTE_BASE
-  }
+  if (result?.status === 'no_records') return '还未进行审查。'
+  if (result?.status === 'baseline') return '首次审查，已建立基线。'
+  return ''
+})
 
-  /* 提交数、文件变更数、任务完成数都由后端按两条快照的时间窗口现算
-     （见 routes/diffs.ts），前端不从任务列表里自己推 */
-  const commits = result.commits_added?.length ?? 0
-  const filesAdded = result.changed_files_added?.length ?? 0
-  const filesRemoved = result.changed_files_removed?.length ?? 0
-  const completed = result.tasks_completed ?? 0
-  const added = result.tasks_added ?? 0
-  const branchChanged = result.branch_changed === true
+/* 只有 'diff' 才有得比，其余状态返回空 */
+function diffFields(result: DiffResult | null) {
+  if (result?.status !== 'diff') return null
+  return {
+    /* 提交数、文件变更数、任务完成数都由后端按两条快照的时间窗口现算
+       （见 routes/diffs.ts），前端不从任务列表里自己推 */
+    commits: result.commits_added?.length ?? 0,
+    filesAdded: result.changed_files_added?.length ?? 0,
+    filesRemoved: result.changed_files_removed?.length ?? 0,
+    completed: result.tasks_completed ?? 0,
+    added: result.tasks_added ?? 0,
+    branchChanged: result.branch_changed === true,
+    oldBranch: result.old_branch ?? '未知',
+    newBranch: result.new_branch ?? '未知',
+  }
+}
+
+/* Git 那一行：提交、文件变更、变更消失、分支切换。
+   口径是「有没有值得说的事」：全是 0 且分支没变时返回空字符串，
+   模板据此显示「无变化」并换成浅灰 */
+const gitSummaryText = computed(() => {
+  const diffValue = diffFields(diff.value)
+  if (diffValue === null) return ''
 
   const parts: string[] = []
-  if (commits > 0) parts.push(`新增 ${commits} 个提交`)
-  if (filesAdded > 0) parts.push(`新增 ${filesAdded} 个文件变更`)
+  if (diffValue.commits > 0) parts.push(`新增 ${diffValue.commits} 个提交`)
+  if (diffValue.filesAdded > 0) parts.push(`新增 ${diffValue.filesAdded} 个文件变更`)
   /* 「消失的未提交变更」单列一项：只说「文件变更」会把
      两次之间被提交掉、或者被还原掉的文件抹平，那不是同一回事 */
-  if (filesRemoved > 0) parts.push(`${filesRemoved} 个变更消失`)
-  if (completed > 0) parts.push(`${completed} 个任务已完成`)
-  if (added > 0) parts.push(`${added} 个新增任务`)
-  if (branchChanged) {
-    parts.push(`分支从 ${result.old_branch ?? '未知'} 切换到 ${result.new_branch ?? '未知'}`)
+  if (diffValue.filesRemoved > 0) parts.push(`${diffValue.filesRemoved} 个变更消失`)
+  if (diffValue.branchChanged) {
+    parts.push(`分支从 ${diffValue.oldBranch} 切换到 ${diffValue.newBranch}`)
   }
+  return parts.join('，')
+})
 
-  /* 没有可说的就不追加：固定口径本身就是完整的一句话 */
-  if (parts.length === 0) return NOTE_BASE
-  return `${NOTE_BASE}自上次审查：${parts.join('，')}。`
+/* 计划那一行：任务完成、新增任务。空字符串的规则同上 */
+const taskSummaryText = computed(() => {
+  const diffValue = diffFields(diff.value)
+  if (diffValue === null) return ''
+
+  const parts: string[] = []
+  if (diffValue.completed > 0) parts.push(`${diffValue.completed} 个任务已完成`)
+  if (diffValue.added > 0) parts.push(`${diffValue.added} 个新增任务`)
+  return parts.join('，')
 })
 
 /* ---------- 时间显示 ---------- */
@@ -920,10 +953,12 @@ const activityFrom = '9月15日'
     min-width: 0;
 
     .commit-card {
-      flex: 5;
-    }
-    .note {
       flex: 1;
+    }
+    /* 说明区改成三行后高度跟着内容走，不再参与伸缩：
+       再给它一份比例，行数一多就会被压扁 */
+    .note {
+      flex: 0 0 auto;
     }
   }
 }
@@ -1344,30 +1379,70 @@ const activityFrom = '9月15日'
 }
 
 /* ---------- 说明区 ---------- */
-/* 和 OverviewView 的 .note 同一套外观：左侧竖线不是卡片。
-   竖线用 border-left 而不是伪元素，靠上下 padding 让它比文字上下各超出
-   6px——竖线长度跟着文字高度走，文字换行变高时它自动变长，
-   写死 height 的话换行就会被截断。
+/* 扁平的通知条：左侧竖线不是卡片。
+   竖线用 border-left 而不是伪元素，长度跟着这一块的内容高度走——
+   文字换行变高时它自动变长，写死 height 的话换行就会被截断。
    12px 是 padding-left 给的「竖线到文字」的间距。
    放在右栏里、紧跟在卡片之后：它是这一栏的口径说明，
-   高度不参与伸缩，卡片吃掉剩下的 */
+   高度不参与伸缩（见 .right-column .note），卡片吃掉剩下的 */
 .note {
-  flex: 0 0 auto;
-  margin: 0;
+  display: flex;
+  flex-direction: column;
+  /* 6px：行与行之间紧凑，不撑高页面 */
+  gap: 6px;
   padding: 6px 0 6px 12px;
-  font-size: 13px;
-  /* 1.6 的行高：整段文字，比表格里那种单行内容需要更松的行距。
-     不写单位，跟着 font-size 走 */
-  line-height: 1.6;
-  color: $color-text-secondary;
   border-left: 2px solid $color-note-line;
-
-  /* 这句现在是动态的：摘要里可能带上分支名，长度不受控。
-     显式写 normal + break-word，和同页别处的 nowrap + ellipsis 划清界限——
-     这里宁可变高、撑出第三行，也不截掉半句。
-     高度多出来会从右栏的提交卡片里让，两栏区本身不被顶破 */
+  /* 摘要里可能带上分支名，长度不受控：宁可变高也不截掉半句 */
   white-space: normal;
   word-break: break-word;
+}
+
+/* 固定口径那一行，以及特殊状态那一句（加载失败 / 还没审查 / 首次审查） */
+.note-base,
+.note-status {
+  margin: 0;
+  font-size: 12px;
+  /* 1.5 的行高：整段文字，比下面两行单行摘要需要稍松的行距 */
+  line-height: 1.5;
+  color: $color-text-secondary;
+}
+
+/* Git / 计划两行。强标签在左、摘要值在右，同一行内 |
+   align-items: center 让 emoji 图标和文字在一条线上 */
+.note-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+
+  strong {
+    font-weight: 600;
+    color: $color-text-primary;
+  }
+
+  /* 摘要值可能带分支名（「分支从 feature/xxx 切换到 main」），长度不受控。
+     不给 min-width: 0 的话，它的自动最小宽度是内容宽度，会把整行撑出右栏 */
+  > span:last-child {
+    min-width: 0;
+  }
+}
+
+/* 图标。Vant 图标不在这里用（说明区不是按钮也不是状态标记），
+   emoji 自带颜色，给一点透明度让它退到文字后面 */
+.icon {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+/* 有变化用主文字色，无变化用次色——扫一眼就能分清哪一行值得看 */
+.text-active {
+  color: $color-text-primary;
+}
+
+.text-inactive {
+  color: $color-text-secondary;
 }
 
 /* ---------- 窄屏（≤ $breakpoint-lg）：放弃「两栏并排 + 卡片内滚动」 ---------- */
