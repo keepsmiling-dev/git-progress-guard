@@ -64,3 +64,38 @@ export function getSnapshots(projectId: number, limit?: number): Promise<Snapsho
 export function runReview(projectId: number): Promise<Snapshot> {
   return request<Snapshot>(`${BASE_URL}/${projectId}/review`, { method: 'POST' })
 }
+
+/* ---------- 快照差异 ---------- */
+
+/* 三种结果共用同一个 200 响应，靠这个字段区分。
+   「没有审查记录」是正常状态，不是错误：后端不再为它回 404，
+   前端也就不该把 404 当成业务分支去猜 */
+export type DiffStatus = 'no_records' | 'baseline' | 'diff'
+
+/* 与 GET /api/projects/:projectId/diffs 的响应一一对应。
+   no_records / baseline 只带部分字段，所以差异相关的几项是选填；
+   取用前都要按 status 收窄，不能假定数组一定存在 */
+export interface DiffResult {
+  status: DiffStatus
+  is_baseline: boolean
+  current_snapshot_id: number | null
+  previous_snapshot_id?: number | null
+  commits_added?: string[]
+  changed_files_added?: string[]
+  changed_files_removed?: string[]
+  branch_changed?: boolean
+  old_branch?: string | null
+  new_branch?: string | null
+  /* 两次成功快照之间，状态变为 done 的任务数，以及对应的标题 */
+  tasks_completed?: number
+  tasks_completed_titles?: string[]
+  /* 两次成功快照之间新建的任务数 */
+  tasks_added?: number
+}
+
+/* 最近两次成功审查之间的差异。项目还没有成功快照时返回 status='no_records'，
+   只有一条时返回 'baseline'，两条及以上才是 'diff'。
+   项目不存在仍然回 404，request 会抛 ApiError */
+export function getDiff(projectId: number): Promise<DiffResult> {
+  return request<DiffResult>(`${BASE_URL}/${projectId}/diffs`)
+}

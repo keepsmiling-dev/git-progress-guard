@@ -229,10 +229,9 @@
         </section>
 
         <!-- 说明区。和 OverviewView 底部的 .note 同一套外观
-             （左侧竖线 + 灰色小字），内容换成这个页面的口径 -->
-        <p class="note">
-          本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。
-        </p>
+             （左侧竖线 + 灰色小字）。本次变化的摘要并在这句后面，
+             不再单独占一条通知——这一页底部只有这一处交代「自上次审查」 -->
+        <p class="note">{{ noteText }}</p>
       </aside>
     </div>
   </div>
@@ -241,11 +240,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Icon as VanIcon } from 'vant'
-// Vant 按需引入：组件的样式要自己带进来，同 MainLayout.vue
 import 'vant/es/icon/style/index'
-import { getSnapshots, runReview, type Snapshot } from '@/api/snapshots'
-/* 统计方块的形状也跟着组件走：这一页拼出来的四个方块直接喂给 StatsCard，
-   字段名只在那一个地方定义 */
+import {
+  getDiff,
+  getSnapshots,
+  runReview,
+  type DiffResult,
+  type Snapshot,
+} from '@/api/snapshots'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 
 /* ---------- 当前项目 ---------- */
@@ -263,6 +265,12 @@ const repoName = 'Atlas 工作台'
 const latest = ref<Snapshot | null>(null)
 /* 审查历史。10 条够这一屏用，也留了点余量给「上次成功审查」往回找 */
 const snapshots = ref<Snapshot[]>([])
+
+/* 底部说明里的本次变化摘要。null = 还没拿到（加载中） */
+const diff = ref<DiffResult | null>(null)
+/* 差异接口失败的原因。失败时底部说明只留固定口径，再补一句「获取失败」——
+   否则和「拿到了但确实没有变化」长得一模一样 */
+const diffError = ref('')
 
 /* loading 初值给 true、不给 false：请求在 onMounted 里发，组件挂载后到数据
    回来之前会先渲染一次，初值给 false 的话那一次会闪一下「还没有审查记录」 */
@@ -334,7 +342,24 @@ async function load(): Promise<void> {
   }
 }
 
-onMounted(load)
+/* 取「本次变化」。和 load() 分成两个请求：差异接口失败不该把整页
+   的数据一起判成不可用——统计方块和两张表照样有内容可看，
+   只是底部说明那一句少了摘要。两边也都各自管自己的加载态 */
+async function loadDiff(): Promise<void> {
+  try {
+    diff.value = await getDiff(PROJECT_ID)
+    diffError.value = ''
+  } catch {
+
+    diff.value = null
+    diffError.value = '获取变化失败'
+  }
+}
+
+onMounted(() => {
+  void load()
+  void loadDiff()
+})
 
 /* ---------- 手动审查 ---------- */
 async function handleReview(): Promise<void> {
@@ -351,8 +376,10 @@ async function handleReview(): Promise<void> {
       snapshot.status === 'success'
         ? ''
         : `本次采集失败：${snapshot.error_message ?? '原因未记录'}`
-    /* 成败都要重取：失败的那条也要出现在审查历史里 */
-    await load()
+    /* 成败都要重取：失败的那条也要出现在审查历史里。
+       差异也一起刷新，否则刚审完的这条不会出现在「本次变化」里，
+       卡片还停在上一对快照的对比结果上 */
+    await Promise.all([load(), loadDiff()])
   } catch (err) {
     /* 只有项目不存在（404）和后端自己出错（500）走这里 */
     reviewNotice.value = err instanceof Error ? err.message : String(err)
@@ -360,6 +387,63 @@ async function handleReview(): Promise<void> {
     reviewing.value = false
   }
 }
+
+/* ---------- 底部说明 ---------- */
+/* 固定口径的那半句，和本次变化拼成一段。
+   后半句是铁律 1（Git 活动不等于业务进度）在界面上的落点，
+   不随 diff 状态变化，也不参与任何拼接裁剪 */
+const NOTE_BASE = '本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。'
+
+/* 底部说明 = 采集口径 + 本次变化摘要。
+   diff 的三种正常结果（no_records / baseline / diff）共用这一个 computed：
+   它们最终都落在同一句话里，拆成「摘要 computed + 拼装 computed」只是
+   把同一个 switch 分到两处，改一处时另一处不会报错。
+
+   口径是「有没有值得说的事」：全是 0 且分支没变时不追加任何内容，
+   否则会出现「新增 0 个提交，0 个文件变更，0 个任务已完成」这种
+   有字数没信息的句子。
+   diff 还在加载或接口失败时也只留固定口径——这时候说不出「自上次审查」发生了什么 */
+const noteText = computed(() => {
+  if (diffError.value !== '') {
+    return `${NOTE_BASE}（本次变化获取失败。）`
+  }
+
+  const result = diff.value
+  if (result?.status === 'no_records') {
+    return `${NOTE_BASE}（还未进行审查。）`
+  }
+  if (result?.status === 'baseline') {
+    return `${NOTE_BASE}（首次审查，已建立基线。）`
+  }
+  if (result?.status !== 'diff') {
+    return NOTE_BASE
+  }
+
+  /* 提交数、文件变更数、任务完成数都由后端按两条快照的时间窗口现算
+     （见 routes/diffs.ts），前端不从任务列表里自己推 */
+  const commits = result.commits_added?.length ?? 0
+  const filesAdded = result.changed_files_added?.length ?? 0
+  const filesRemoved = result.changed_files_removed?.length ?? 0
+  const completed = result.tasks_completed ?? 0
+  const added = result.tasks_added ?? 0
+  const branchChanged = result.branch_changed === true
+
+  const parts: string[] = []
+  if (commits > 0) parts.push(`新增 ${commits} 个提交`)
+  if (filesAdded > 0) parts.push(`新增 ${filesAdded} 个文件变更`)
+  /* 「消失的未提交变更」单列一项：只说「文件变更」会把
+     两次之间被提交掉、或者被还原掉的文件抹平，那不是同一回事 */
+  if (filesRemoved > 0) parts.push(`${filesRemoved} 个变更消失`)
+  if (completed > 0) parts.push(`${completed} 个任务已完成`)
+  if (added > 0) parts.push(`${added} 个新增任务`)
+  if (branchChanged) {
+    parts.push(`分支从 ${result.old_branch ?? '未知'} 切换到 ${result.new_branch ?? '未知'}`)
+  }
+
+  /* 没有可说的就不追加：固定口径本身就是完整的一句话 */
+  if (parts.length === 0) return NOTE_BASE
+  return `${NOTE_BASE}自上次审查：${parts.join('，')}。`
+})
 
 /* ---------- 时间显示 ---------- */
 /* 后端的时间存的是 UTC，SQLite 的 datetime('now') 输出形如 "2026-10-12 01:23:45"：
@@ -588,16 +672,20 @@ interface CommitRow {
 
    只有这两行：作者和时间采集时没取（log 加的是 --oneline），
    后端也没有这两个字段，所以没有「人名 · 时间」那一行 */
+/* git log --oneline 的一行 → hash + 提交信息。
+   hash 的长度由 git 自己定（默认 7 位，撞上前缀时会加长），
+   所以按第一个空格切，不写死 7。
+   没有空格说明这一行只有 hash（提交信息为空时 git 就是这么输出的），
+   给空字符串——那时描述确实是没有。
+   「最近提交」和「本次变化」里的新增提交都是这个格式，共用这一处 */
+function splitCommitLine(line: string): CommitRow {
+  const space = line.indexOf(' ')
+  if (space === -1) return { hash: line, subject: '' }
+  return { hash: line.slice(0, space), subject: line.slice(space + 1) }
+}
+
 const commitRows = computed<CommitRow[]>(() =>
-  (latest.value?.recent_commits ?? []).map((line) => {
-    /* hash 的长度由 git 自己定（默认 7 位，撞上前缀时会加长），
-       所以按第一个空格切，不写死 7 */
-    const space = line.indexOf(' ')
-    /* 没有空格说明这一行只有 hash（提交信息为空时 git 就是这么输出的），
-       给空字符串——那时描述确实是没有 */
-    if (space === -1) return { hash: line, subject: '' }
-    return { hash: line.slice(0, space), subject: line.slice(space + 1) }
-  })
+  (latest.value?.recent_commits ?? []).map(splitCommitLine)
 )
 
 /* 窄屏下「最近提交」默认显示几条。连同这个数和它加一的关系写在这里：
@@ -654,12 +742,8 @@ const activityFrom = '9月15日'
 .git {
   display: flex;
   flex-direction: column;
-  /* 标题区 / 统计方块 / 两栏区之间统一 24px */
   gap: 24px;
   width: 100%;
-  /* 撑满 .content 的内容盒高度，两栏才能拿走剩余空间。
-     .content 是唯一的滚动容器（overflow-y: auto）且高度确定，
-     所以这个百分比有参照，不会退回 auto */
   height: 100%;
   /* 高度保底。视口矮到 .content 不足 700px 时，min-height 会压过
      height: 100%，这一层被顶到 700px，溢出部分交给 .content 内部滚动，
@@ -759,7 +843,7 @@ const activityFrom = '9月15日'
   flex: 0 0 auto;
   margin: 0;
   font-size: 13px;
-  color: $color-text-secondary;
+  color: $color-danger;
 }
 
 /* ---------- 按钮 ---------- */
@@ -834,6 +918,13 @@ const activityFrom = '9月15日'
     gap: 16px;
     /* 参与 flex 分配后必须允许收缩，理由同左栏 */
     min-width: 0;
+
+    .commit-card {
+      flex: 5;
+    }
+    .note {
+      flex: 1;
+    }
   }
 }
 
@@ -854,11 +945,6 @@ const activityFrom = '9月15日'
   background: $color-bg-page;
   border: 1px solid $color-border;
   border-radius: 6px;
-}
-
-/* 最近提交卡片吃掉右栏剩下的高度；说明那一段是 .note，不在这条规则里 */
-.commit-card {
-  flex: 1;
 }
 
 /* ---------- 卡片标题栏 ---------- */
@@ -910,6 +996,17 @@ const activityFrom = '9月15日'
   overflow-y: auto;
 }
 
+/* 两张表格卡片改由表格自己滚（见下面 .file-table / .history-table）。
+   这一层再滚一次不行：表头的 sticky 认的是最近的那个滚动容器，
+   两层都设 overflow-y 时外层先滚，表头照样会跟着走掉。
+   改成 flex 列是为了给表格一个确定高度的参照，表格的 flex: 1 才成立 */
+.file-card .card-body,
+.history-card .card-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 /* ---------- 卡片内的表格（工作区文件 / 审查历史，共用外观） ---------- */
 /* 不用 table，改用 CSS Grid：表头行和数据行套用同一个 --cols，
    「上下对齐」只取决于那一处，不会再出现两边各算一次宽度的情况。
@@ -928,13 +1025,23 @@ const activityFrom = '9月15日'
 }
 
 /* 两张表都要填满卡片内容区：三行平分的是「内容区高度减去表头」，
-   不填满就没有余量可分，flex 也就无从分配 */
+   不填满就没有余量可分，flex 也就无从分配。
+
+   滚动发生在这一层，而不是外层的 .card-body（原因见下面
+   .file-card .card-body 那条）。表格因此用 flex: 1 而不是 height: 100%：
+   100% 是一个和内容区等高的定值，行数一多内容就溢出到盒子外面，
+   表头的 sticky 又被自己的包含块（这个定高盒子）框住，滚过一屏就跟着走掉。
+   flex: 1 让盒子吃掉内容区的高度，包含块覆盖全部行，表头才钉得住 */
 .file-table,
 .history-table {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  /* 表格自己滚，撑不下时不许把卡片顶高 */
+  min-height: 0;
   width: 100%;
-  height: 100%;
+  /* 表头的 sticky 就以这一层为滚动容器：表头钉住，行从它下面滑过 */
+  overflow-y: auto;
 }
 
 /* 表头行：浅灰底、左对齐 + 底部贯穿整卡的分割线。
@@ -948,6 +1055,14 @@ const activityFrom = '9月15日'
   column-gap: 12px;
   /* 表头固定占 36px，不许被三行挤矮 */
   flex: 0 0 auto;
+  /* 钉在表格滚动区的上沿（滚动容器就是 .file-table / .history-table）。
+     top: 0 贴着它的上沿；z-index 只用来压过同表的数据行，1 就够。
+     底色必须不透明：行从下面滑过，半透明的话文字会从字缝里透出来。
+     用 $color-bg-th（值同 $color-bg-sidebar，都是 #f7f8fa），
+     语义是「表头底色」，和侧栏撞色只是当前取值相同 */
+  position: sticky;
+  top: 0;
+  z-index: 1;
   height: 36px;
   font-size: 12px;
   font-weight: 600;
@@ -1246,6 +1361,13 @@ const activityFrom = '9月15日'
   line-height: 1.6;
   color: $color-text-secondary;
   border-left: 2px solid $color-note-line;
+
+  /* 这句现在是动态的：摘要里可能带上分支名，长度不受控。
+     显式写 normal + break-word，和同页别处的 nowrap + ellipsis 划清界限——
+     这里宁可变高、撑出第三行，也不截掉半句。
+     高度多出来会从右栏的提交卡片里让，两栏区本身不被顶破 */
+  white-space: normal;
+  word-break: break-word;
 }
 
 /* ---------- 窄屏（≤ $breakpoint-lg）：放弃「两栏并排 + 卡片内滚动」 ---------- */

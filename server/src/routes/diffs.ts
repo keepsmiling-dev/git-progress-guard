@@ -13,6 +13,29 @@ const selectRecentSuccess = db.prepare(`
   LIMIT 2
 `)
 
+/* 两次快照之间完成的任务。判据是 updated_at 落在区间内且当前状态为 done：
+   M1 没有 task_history，拿不到「当时」的状态，只能用更新时刻近似。
+   已知的偏差：一条早就完成的任务如果在区间内又改了标题，会被再算一次完成；
+   完成之后又被改回别的状态，则不会出现在这里。要精确处理得等 M2 的
+   task_history。区间取左开右闭：上一次快照那一刻的状态已经在上一轮里，
+   这一轮只数那之后到这次快照为止发生的事 */
+const selectCompletedTasks = db.prepare(`
+  SELECT title FROM tasks
+  WHERE project_id = ?
+    AND status = 'done'
+    AND updated_at > ?
+    AND updated_at <= ?
+  ORDER BY updated_at ASC, id ASC
+`)
+
+/* 两次快照之间新建的任务。同样左开右闭 */
+const countAddedTasks = db.prepare(`
+  SELECT COUNT(*) AS count FROM tasks
+  WHERE project_id = ?
+    AND created_at > ?
+    AND created_at <= ?
+`)
+
 /* 解析 json 成 js 数组 */
 function parseJsonArray(raw: string | null): string[] {
   if (raw === null) return []
@@ -73,6 +96,19 @@ router.get('/:projectId/diffs', (req, res) => {
     const currentFiles = parseJsonArray(current.changed_files)
     const previousFiles = parseJsonArray(previous.changed_files)
 
+    /* 任务变化同样只看这两条快照之间的窗口。时间在库里是
+       "YYYY-MM-DD HH:MM:SS" 的 UTC 文本，同一格式下字典序即时间序 */
+    const completedTasks = selectCompletedTasks.all(
+      project.id,
+      previous.created_at,
+      current.created_at
+    ) as { title: string }[]
+    const addedTasks = countAddedTasks.get(
+      project.id,
+      previous.created_at,
+      current.created_at
+    ) as { count: number }
+
     res.json({
       status: 'diff',
       is_baseline: false,
@@ -87,6 +123,11 @@ router.get('/:projectId/diffs', (req, res) => {
       branch_changed: current.branch !== previous.branch,
       old_branch: previous.branch,
       new_branch: current.branch,
+      tasks_completed: completedTasks.length,
+      tasks_added: addedTasks.count,
+      /* 标题列表供界面交代「具体是哪几个任务」。
+         它和 tasks_completed 是同一次查询的结果，两个数不会各说各的 */
+      tasks_completed_titles: completedTasks.map((task) => task.title),
     })
   } catch (err) {
     console.error('GET /api/projects/:projectId/diffs failed:', err)
