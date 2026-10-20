@@ -51,9 +51,18 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: 'Git 审查' },
       },
       {
+        /* 审查历史列表。菜单默认落到这一页，点列表项再进单次报告 */
         path: 'report',
         name: 'report',
         component: () => import('@/views/ReportView.vue'),
+        meta: { title: '审查历史' },
+      },
+      {
+        /* 单次审查报告详情，地址里带快照 id（snapshots 表主键），
+           例如 /report/28。M2 还没有 reviews 表数据，详情页内容仍是占位 */
+        path: 'report/:id',
+        name: 'report-detail',
+        component: () => import('@/views/ReportDetailView.vue'),
         meta: { title: '审查报告' },
       },
       {

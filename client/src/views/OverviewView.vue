@@ -18,9 +18,11 @@
       <!-- 第二行：副标题 -->
       <p class="page-subtitle">
         <!-- 跟着项目表格走同一套三态判断 -->
+        <!-- 句号由各分支自带：加载态以「...」收尾，再加句号会拼出「...。最近」。
+             三段的标点都在各自的模板里，后面那句直接接上 -->
         <template v-if="loading">正在加载项目...</template>
         <template v-else-if="error">项目列表暂时不可用。</template>
-        <template v-else>{{ projects.length }} 个项目正在监控</template>。最近一次定时审查：今天 09:02。<span
+        <template v-else>{{ projects.length }} 个项目正在监控。</template>最近一次定时审查：今天 09:02。<span
           v-if="isFirstReview"
           class="page-subtitle-hint"
         > · 首次审查，暂无趋势</span>
@@ -92,18 +94,11 @@
                      两个分支：这一行是五列网格，格数必须稳定在 5，
                      移动端的 nth-child 定位也靠它（见文件末尾那一档） -->
                 <div>
+                  <!-- 这一列只放数字：五列表格里再塞一条 60px 轨道，
+                       挤掉的是「下一节点」「最后审查」两列的文字。
+                       完成率本身由后端算好（铁律 4），前端不参与计算 -->
                   <div class="progress">
                     <span class="progress-text">{{ project.completion_rate }}%</span>
-                    <span v-if="false" class="progress-track">
-                      <!-- 宽度由后端给的整数直接当百分比用，前端不参与计算
-                           （铁律 4：完成率只按任务权重算，规则在后端一处）。
-                           两个 span 之间不能有空白节点，否则内联元素间会出现
-                           一个空格、把进度条从文字旁边挤开 -->
-                      <span
-                        class="progress-bar"
-                        :style="{ width: `${project.completion_rate}%` }"
-                      ></span>
-                    </span>
                   </div>
                 </div>
                 <!-- 有日期时是「标题 · 日期」，日期走 .milestone-date 换成次色。
@@ -1369,30 +1364,10 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
   text-align: center;
 }
 
-/* 计划完成列：百分比 + 60px 进度条 */
+/* 计划完成列：只有百分比 */
 .progress {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.progress-track {
-  flex: 0 0 auto;
-  width: 60px;
-  height: 6px;
-  background: $color-border;
-  border-radius: 3px;
-  /* 填充条比圆角还窄时不越出轨道 */
-  overflow: hidden;
-}
-
-.progress-bar {
-  /* 轨道不是 flex 容器，这里必须显式 block，
-     否则 span 是行内元素，width / height 不生效 */
-  display: block;
-  height: 100%;
-  background: $color-primary;
-  border-radius: 3px;
 }
 
 .progress-text {

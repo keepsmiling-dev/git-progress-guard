@@ -391,32 +391,31 @@ describe('项目卡片：计划完成 / 下一节点 / 最后审查三列', () =
     expect(cells(wrapper)[2]?.text()).toBe('0%')
   })
 
-  it('计划完成列带进度条，宽度按完成率', async () => {
-    /* 宽度是在行内 style 上写死的百分比。断言取 style 而不是
-       计算后的像素宽度：jsdom 不做布局，读 offsetWidth 恒为 0 */
+  it('计划完成列只显示完成率数字，不带进度条', async () => {
+    /* 五列表格里放不下 60px 轨道，这一列只有数字。
+       数字直接取自后端，前端不做二次计算 */
     const { wrapper } = await mountLoaded([makeProject({ completion_rate: 29 })])
 
-    const bar = cells(wrapper)[2]?.get('.progress-bar')
-    expect(bar?.attributes('style')).toContain('width: 29%')
+    const cell = cells(wrapper)[2]
+    expect(cell?.get('.progress-text').text()).toBe('29%')
+    expect(cell?.find('.progress-track').exists()).toBe(false)
+    expect(cell?.find('.progress-bar').exists()).toBe(false)
   })
 
-  it('完成率 100 时进度条铺满轨道', async () => {
+  it('完成率 100 原样显示「100%」', async () => {
     const { wrapper } = await mountLoaded([makeProject({ completion_rate: 100 })])
 
-    expect(
-      cells(wrapper)[2]?.get('.progress-bar').attributes('style'),
-    ).toContain('width: 100%')
+    expect(cells(wrapper)[2]?.text()).toBe('100%')
   })
 
-  it('进度条不参与列宽：百分比数字和轨道都在同一格里', async () => {
-    /* 计划完成列始终只占一格（移动端的 nth-child 定位靠它）。
-       进度条的 div 是这一格的**子孙**，不是行的子元素 */
+  it('计划完成列始终只占一格：百分比是这一格的子孙', async () => {
+    /* 移动端的 nth-child 定位靠列数稳定在 5；
+       百分比数字套在格子里，不是行的直接子元素 */
     const { wrapper } = await mountLoaded([makeProject()])
     const cell = cells(wrapper)[2]
 
     expect(cells(wrapper).length).toBe(5)
     expect(cell?.find('.progress-text').text()).toBe('29%')
-    expect(cell?.find('.progress-track').exists()).toBe(true)
   })
 
   it('没有未完成里程碑时下一节点是破折号，并换成次色', async () => {

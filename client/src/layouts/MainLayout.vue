@@ -98,9 +98,10 @@ import 'vant/es/tabbar-item/style/index'
 interface MenuItem {
   name: string
   icon: string
-  /* 只有项目详情带参数（/projects/:id）。M1 先写死项目 1——
+  /* 带参数的路由（/projects/:id）。M1 先写死占位 id——
      左侧栏的仓库列表还是占位的（repos），选中项没有真的跟项目 id 对上。
-     TODO(M2): 仓库列表接 GET /api/projects，这个 id 改成跟着选中仓库的 id 走 */
+     TODO(M2): 仓库列表接 GET /api/projects，这个 id 改成跟着选中仓库走。
+     审查报告菜单落到列表页（/report），不带 id；单条报告由列表项跳转 */
   params?: { id: number }
 }
 
