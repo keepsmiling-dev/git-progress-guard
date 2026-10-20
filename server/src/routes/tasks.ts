@@ -217,8 +217,17 @@ router.put('/tasks/:id', (req, res) => {
   /* 列名 → 新值的补丁，只有请求里真的出现的字段才放进来，
      最后按这些键拼 SET。
      写死成一条覆盖所有列的 UPDATE 的话，没传的字段会被 undefined
-     灌成 NULL，出现「只想改 title，结果 weight 被清空」 */
-  const patch: Record<string, string | number | null> = {}
+     灌成 NULL，出现「只想改 title，结果 weight 被清空」。
+
+     类型收窄到 Task 里可改的这几列：下面要拿 patch 的每个值和
+     existing 的同名列比一遍，宽成 string 索引的话比出来的是
+     「未知类型和未知类型」，编译器帮不上忙，改错列名也不报错 */
+  const patch: Partial<
+    Pick<
+      Task,
+      'title' | 'status' | 'weight' | 'due_date' | 'done_criteria' | 'milestone_id'
+    >
+  > = {}
 
   if (body.title !== undefined) {
     const title = toRequiredText(body.title)
@@ -266,11 +275,30 @@ router.put('/tasks/:id', (req, res) => {
     patch.milestone_id = milestone.id
   }
 
-  const columns = Object.keys(patch)
-  if (columns.length === 0) {
-    /* 一个字段都没传：直接回当前行，不白跑一次 UPDATE。
-       也不能不返回——调用方拿不到东西，就分不清是「没改动」
-       还是「请求失败了」 */
+  const columns = Object.keys(patch) as (keyof typeof patch)[]
+
+  /* 只保留值和库里真的不一样的列。两种「没得改」都落到这里：
+     1. 一个字段都没传；
+     2. 传了，但和库里一模一样（用户打开编辑框没动，直接点保存）。
+
+     第 2 种必须跳过，不是为了省一次写：下面的 SET 永远带
+     updated_at = datetime('now')，一旦执行就一定会刷新它。
+     而 rules/reminders.ts 的停滞判断看的正是 updated_at——
+     停滞了 10 天的任务，用户点一次「保存」就变回「今天更新过」，
+     提醒被平白推迟 5 天。改成「值没变就不写」之后，updated_at
+     只反映真实改动。
+
+     比对用严格相等：patch 里的值都来自请求解析、类型和 existing
+     的列是同一套（weight 是 number，文本列是 string | null），
+     不会出现 '1' !== 1 这种类型不同但值相等的情况 */
+  const changedColumns = columns.filter(
+    (column) => patch[column] !== existing[column],
+  )
+
+  /* 没改动直接回当前行，不白跑一次 UPDATE。
+     也不能不返回——调用方拿不到东西，就分不清是「没改动」
+     还是「请求失败了」 */
+  if (changedColumns.length === 0) {
     res.json(existing)
     return
   }
@@ -281,7 +309,7 @@ router.put('/tasks/:id', (req, res) => {
      updated_at 必须在 SET 里显式写：建表时的 DEFAULT (datetime('now'))
      只在 INSERT 时生效，UPDATE 不碰它——不赋值的话它会一直停在创建时间 */
   const assignments = [
-    ...columns.map((column) => `${column} = @${column}`),
+    ...changedColumns.map((column) => `${column} = @${column}`),
     "updated_at = datetime('now')",
   ].join(', ')
 

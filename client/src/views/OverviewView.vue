@@ -1,8 +1,4 @@
 <template>
-  <!-- 这一层同时承担两个角色：
-       height: 100% → 视口够高时正好填满 .content，两栏能拿到剩余空间；
-       min-height: 700px → 视口不够高时顶到 700px，改由 .content 内部滚动，
-       而不是把卡片压扁（见 style 里的 .content-inner） -->
   <div class="content-inner">
     <!-- 标题区 -->
     <header class="page-header">
@@ -19,30 +15,19 @@
         </div>
       </div>
 
-      <!-- 第二行：副标题。前半句跟着项目表格走同一套三态判断——
-           表格还在转圈时这里说「0 个项目」是错的，请求失败时说「0 个」也是错的，
-           两者的原因不一样（一个还没问到，一个没问到）。
-           <template v-if> 不产生额外元素，三段文案和后面的正文仍然同属
-           一个 <p> 的行内流，不会各占一行。
-
-           最后一行不能拆：三个 </template> 和「最近一次定时审查」之间必须首尾相接。
-           Vue 默认的 whitespace: 'condense' 会把含换行的空白压成一个空格，
-           拆行就会渲染出「监控。 最近一次定时审查」——句号后面多一个空格。
-           末尾那个「首次审查，暂无趋势」同理，必须紧跟在句号后面；
-           它自己的类名让它单独走主色（见 style 的 .page-subtitle-hint），
-           和前面那段灰色文字形成对比，所以不能并进上面那个纯文本节点 -->
+      <!-- 第二行：副标题 -->
       <p class="page-subtitle">
+        <!-- 跟着项目表格走同一套三态判断 -->
         <template v-if="loading">正在加载项目...</template>
         <template v-else-if="error">项目列表暂时不可用。</template>
-        <template v-else>{{ projects.length }} 个项目正在监控。</template>最近一次定时审查：今天 09:02。<span
+        <template v-else>{{ projects.length }} 个项目正在监控</template>。最近一次定时审查：今天 09:02。<span
           v-if="isFirstReview"
           class="page-subtitle-hint"
         > · 首次审查，暂无趋势</span>
       </p>
     </header>
 
-    <!-- 两栏区：两栏总高相等，卡片按 flex 比例分高度并各自内部滚动。
-         左栏 6:4，右栏 180:260（两栏的卡片边界不对齐） -->
+    <!-- 两栏内容区 -->
     <div class="two-columns">
       <div class="left-column">
         <section class="block project-card">
@@ -52,9 +37,7 @@
             <button type="button" class="card-action">打开项目列表</button>
           </header>
           <div class="card-body">
-            <!-- 四种状态互斥，按「加载 → 失败 → 空 → 表格」排优先级。
-                 注释写在这一行上面、不写进分支之间：v-if / v-else-if 必须
-                 是紧邻的兄弟节点 -->
+            <!-- 四种状态互斥，按「加载 → 失败 → 空 → 表格」排优先级 -->
             <div v-if="loading" class="project-state">加载中...</div>
             <div v-else-if="error" class="project-state project-state--error">{{ error }}</div>
             <div v-else-if="projects.length === 0" class="project-state">还没有项目</div>
@@ -220,22 +203,44 @@
         <section class="block todo-card">
           <!-- 这张卡片设计稿上没有右侧按钮 -->
           <header class="card-header">
-            <h2 class="card-title">需要处理 · 2</h2>
+            <h2 class="card-title">需要处理 · {{ reminders.length }}</h2>
           </header>
           <div class="card-body">
-            <!-- M1 未接后端：先用 script 里的 mockTodos 假数据。
-                 一行提醒 = 标题行（圆点 + 标题 + 右侧按钮）+ 下方提示文字。
-                 三个元素的顺序不能改：网格按 DOM 顺序自动落格，
-                 标题占第一行第一列、按钮第一行第二列、提示文字第二行第一列 -->
-            <div v-for="todo in mockTodos" :key="todo.id" class="todo-item">
-              <div class="todo-title">
-                <span class="todo-dot" :class="`todo-dot--${todo.level}`"></span>
-                {{ todo.title }}
-              </div>
-              <!-- M1 未接后端，暂不绑定点击事件 -->
-              <button type="button" class="todo-action">{{ todo.action }}</button>
-              <div class="todo-hint">{{ todo.hint }}</div>
+            <!-- 四种状态互斥，按「加载 → 失败 → 空 → 列表」排优先级，同其他卡片。
+                 数据来自 GET /api/projects/:id/reminders：提醒是后端实时算出来的，
+                 没有主键，所以列表用下标当 key（同一类型的提醒可能有多条） -->
+            <div v-if="remindersLoading" class="project-state">加载中...</div>
+            <div
+              v-else-if="remindersError"
+              class="project-state project-state--error"
+            >
+              {{ remindersError }}
             </div>
+            <div v-else-if="reminders.length === 0" class="todo-empty">
+              一切正常，暂无需要处理的事项
+            </div>
+
+            <!-- 一行提醒 = 标题行（圆点 + 标题）+ 下方说明文字。
+                 没有操作按钮：提醒指向的是计划页 / 审查记录里的具体对象，
+                 这一层做跳转要先知道每条规则的落点，M2 先不接。
+                 外面套一层 template v-else：v-if 和 v-for 写在同一个元素上
+                 时 v-if 先算，读代码的人得先知道这条规则才看得懂顺序 -->
+            <template v-else>
+              <div
+                v-for="(reminder, index) in reminders"
+                :key="index"
+                class="todo-item"
+              >
+                <div class="todo-title">
+                  <span
+                    class="todo-dot"
+                    :class="`todo-dot--${reminder.level}`"
+                  ></span>
+                  {{ reminder.title }}
+                </div>
+                <div class="todo-hint">{{ reminder.message }}</div>
+              </div>
+            </template>
           </div>
         </section>
 
@@ -253,7 +258,7 @@
             <div v-else-if="nodesError" class="project-state project-state--error">
               {{ nodesError }}
             </div>
-            <div v-else-if="nodes.length === 0" class="project-state">本周没有节点</div>
+            <div v-else-if="nodes.length === 0" class="project-state project-state--empty">本周暂无节点</div>
 
             <template v-else>
               <!-- 每条 = 左侧标记区（竖线 + 圆点）+ 右侧内容。
@@ -346,6 +351,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { getProjectsOverview, type OverviewItem } from '@/api/projects'
+import { getReminders, type Reminder } from '@/api/reminders'
 import { getSnapshots, type Snapshot } from '@/api/snapshots'
 import { getTasks, type Task } from '@/api/tasks'
 
@@ -634,33 +640,33 @@ async function loadReviews(): Promise<void> {
 
 onMounted(loadReviews)
 
-/* M1 未接后端：总览页「需要处理」卡片的假数据。
-   level 是严重程度，只用来定圆点的颜色，界面上不显示这个值本身，
-   所以不需要像 statusText / collectText 那样再配一张中文映射表 */
-interface MockTodo {
-  id: number
-  level: 'danger' | 'warning'
-  title: string
-  hint: string
-  action: string
+/* ---------- 需要处理卡片：接 GET /api/projects/:id/reminders ---------- */
+/* 提醒由后端实时算（逾期里程碑 / 停滞任务 / 采集失败 / 未提交变更较多），
+   前端只负责渲染。title 和 message 都是后端拼好的中文，
+   这里不再按 type 二次翻译——同一份规则在两处各写一遍，迟早对不上 */
+const reminders = ref<Reminder[]>([])
+
+/* 和其他卡片各用一套状态，不共用：四个请求是四条独立的失败路径，
+   提醒取不到不该把项目表、审查记录一起变成错误文字。
+   loading 初值给 true、不给 false，理由同上面那个 loading
+   ——组件挂载后会先渲染一次，初值给 false 会闪一下「一切正常」 */
+const remindersLoading = ref(true)
+const remindersError = ref('')
+
+async function loadReminders(): Promise<void> {
+  try {
+    reminders.value = await getReminders(PROJECT_ID)
+  } catch (err) {
+    /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
+       fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
+    remindersError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    /* 放在 finally：成功和失败都要收掉加载态 */
+    remindersLoading.value = false
+  }
 }
 
-const mockTodos: MockTodo[] = [
-  {
-    id: 1,
-    level: 'danger',
-    title: 'Moonlight API 仓库不可读',
-    hint: '今天 09:02 · 审查失败，当前判断沿用上次结果',
-    action: '处理',
-  },
-  {
-    id: 2,
-    level: 'warning',
-    title: '接口冻结还有 7 天',
-    hint: '2 项关键任务未完成；计划日期 10月5日',
-    action: '查看',
-  },
-]
+onMounted(loadReminders)
 
 /* ---------- 本周节点卡片：接里程碑和任务两个接口 ---------- */
 /* 一屏最多渲染 10 条，多出来的交给下面那行出口指向计划页 */
@@ -1069,12 +1075,11 @@ $milestone-card-min-height: 145px;
   color: $color-text-primary;
 }
 
-/* 标题栏右侧按钮、表格「操作」列的按钮、需要处理卡片的行内按钮：
-   只有文字和指针，没有按钮外观。
-   不复用 .btn——那是页面级按钮，带高度、边框和圆角 */
+/* 标题栏右侧按钮、表格「操作」列的按钮：只有文字和指针，没有按钮外观。
+   不复用 .btn——那是页面级按钮，带高度、边框和圆角。
+   「需要处理」卡片接上提醒接口后没有行内按钮了（提醒只读，点不了） */
 .card-action,
-.table-action,
-.todo-action {
+.table-action {
   padding: 0;
   font-size: 13px;
   font-weight: 600;
@@ -1358,6 +1363,14 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
   color: $color-danger;
 }
 
+.project-state--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  text-align: center;
+}
+
 /* 计划完成列：百分比 + 60px 进度条 */
 .progress {
   display: flex;
@@ -1390,37 +1403,21 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
 }
 
 /* ---------- 需要处理卡片 ---------- */
-/* 每行的下限是内容区高度的一半：两行正好铺满内容区。
-   刻意不用 flex: 1——那是「总量固定、每行分剩下的」，某行文字一多，
-   分给它的还是那么多，文字就被压扁。min-height 是下限不是定高，
-   内容放不下时行自己长高，不去挤别人；行数超过两行就往下接力，
-   总高超出内容区，由 .card-body 的 overflow-y: auto 接管滚动。
-
-   百分比要能解析成像素，前提是 .card-body 高度确定——卡片高度由外层
-   两栏的 flex 比例定死，所以成立。窄屏（≤ $breakpoint-lg）那张卡片
-   高度改由内容撑开，百分比失去参照退回 0，行就是内容高度，
-   正好是窄屏想要的形态，不用额外覆盖 */
+/* 每条提醒的高度由内容定，条数多了在 .card-body 里滚（桌面卡片高度固定），
+   整页不会被撑破 */
 .todo-item {
-  display: grid;
-  /* 第一列吃掉剩余宽度放文字，第二列只装按钮，宽度恰好等于文字宽度 */
-  grid-template-columns: 1fr auto;
-  /* 标题行 + 提示文字整体在行高里垂直居中：行高约是内容的两倍，
-     不居中的话两行内容全挤在顶部，下面空一大块 */
-  align-content: center;
-  /* 按钮和标题同属第一行，顶对齐后按钮就落在标题那一行上，
-     而不是吊在标题和提示文字的正中间 */
-  align-items: start;
-  row-gap: 4px;
-  column-gap: 12px;
-  min-height: 50%;
-  /* 左右内缩 16px，和 .card-header 里的标题左边缘对齐 */
-  padding: 0 16px;
+  /* 上下 12px 是行内留白，左右 16px 和 .card-header 里的标题左边缘对齐。
+     高度由内容定，不再像假数据时期那样撑到内容区的一半：
+     提醒有 0~4 条不等，按条数铺满会让只有一条时整行空得离谱；
+     条数多时超出内容区，由 .card-body 的 overflow-y: auto 接管滚动，
+     卡片本身的高度仍由右栏的 180:260 定死，整页不会被撑破 */
+  padding: 12px 16px;
   /* 下面那条分割线要绝对定位到行的上边缘 */
   position: relative;
 
-  /* 行与行之间的分割线。用伪元素画而不是 border-bottom：
-     border 会把每行顶高 1px，两行叠起来就比内容区高出 1px，
-     min-height: 50% 的两行也不再各占一半。绝对定位不占高度。
+  /* 行与行之间的分割线，最后一行没有（& + & 只命中非首行，末行之后
+     没有兄弟节点）。用伪元素画而不是 border-bottom：border 会把每行
+     顶高 1px，行数一多累积起来就是一条肉眼可见的偏差，绝对定位不占高度。
      左右各内缩 16px，两端不顶到卡片边缘 */
   & + &::before {
     content: '';
@@ -1457,6 +1454,24 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
   margin-left: 12px;
   font-size: 12px;
   line-height: 16px;
+  color: $color-text-secondary;
+  /* 和标题之间隔 4px，和本周节点卡片里「标题 + 说明」的间距一致 */
+  margin-top: 4px;
+}
+
+/* 没有提醒时的一行小字，居中显示。
+   height: 100% 能解析成像素的前提是 .card-body 高度确定——卡片高度由外层
+   两栏的 flex 比例定死，所以成立。窄屏（≤ $breakpoint-lg）卡片改由内容
+   撑开，百分比失去参照，退回内容高度 + 上下 padding，
+   那时这行字贴着顶部，不再居中也无妨：整页是滚动的，视觉上不突兀 */
+.todo-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 16px;
+  font-size: 12px;
+  text-align: center;
   color: $color-text-secondary;
 }
 
@@ -1778,6 +1793,16 @@ $heat-level-high: $color-success;
          不再需要裁切。滚动随之也不会发生在 .card-body 里
          （它没有确定高度，overflow-y: auto 不会生效） */
       overflow: visible;
+    }
+
+    /* 「需要处理」是这一档里唯一条数不由页面控制的卡片：
+       提醒有几条取决于项目状态，可能十几条。整页滚动时全铺出来
+       会把下面两张卡片推到很远，所以单独给内容区一个上限，
+       超出部分在卡片内部滚。桌面那档不用写——卡片高度本来就固定，
+       .card-body 的 overflow-y: auto 已经在生效 */
+    .right-column .todo-card .card-body {
+      max-height: 280px;
+      overflow-y: auto;
     }
   }
 }
