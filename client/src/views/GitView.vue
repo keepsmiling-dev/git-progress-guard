@@ -232,10 +232,9 @@
              下面按 Git / 计划拆成两行。固定口径那句是铁律 1
              （Git 活动不等于业务进度）在界面上的落点，
              不随 diff 状态变化，也不参与任何拼接 -->
-        <div class="note">
-          <!-- 特殊状态（加载失败 / 还没审查 / 首次审查）：此时说不出「自上次审查」
-               发生了什么，只留一句提示，不显示下面两行 -->
-          <p v-if="diffStatusText" class="note-status">{{ diffStatusText }}</p>
+        <NoteTip class="note-tip--loose note-tip--fixed">
+          <!-- 特殊状态（加载失败 / 还没审查 / 首次审查） -->
+          <p v-if="diffStatusText">{{ diffStatusText }}</p>
 
           <!-- 还在加载时两行都不渲染：这时说「无变化」是在陈述一个还没得到的结果 -->
           <template v-else-if="!diffPending">
@@ -255,8 +254,8 @@
             </p>
           </template>
 
-          <p class="note-base">本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。</p>
-        </div>
+          <p>本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。</p>
+        </NoteTip>
       </aside>
     </div>
   </div>
@@ -273,6 +272,7 @@ import {
   type DiffResult,
   type Snapshot,
 } from '@/api/snapshots'
+import NoteTip from '@/components/common/NoteTip.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 
 /* ---------- 当前项目 ---------- */
@@ -955,11 +955,6 @@ const activityFrom = '9月15日'
     .commit-card {
       flex: 1;
     }
-    /* 说明区改成三行后高度跟着内容走，不再参与伸缩：
-       再给它一份比例，行数一多就会被压扁 */
-    .note {
-      flex: 0 0 auto;
-    }
   }
 }
 
@@ -1379,32 +1374,13 @@ const activityFrom = '9月15日'
 }
 
 /* ---------- 说明区 ---------- */
-/* 扁平的通知条：左侧竖线不是卡片。
-   竖线用 border-left 而不是伪元素，长度跟着这一块的内容高度走——
-   文字换行变高时它自动变长，写死 height 的话换行就会被截断。
-   12px 是 padding-left 给的「竖线到文字」的间距。
-   放在右栏里、紧跟在卡片之后：它是这一栏的口径说明，
-   高度不参与伸缩（见 .right-column .note），卡片吃掉剩下的 */
-.note {
-  display: flex;
-  flex-direction: column;
-  /* 6px：行与行之间紧凑，不撑高页面 */
-  gap: 6px;
-  padding: 6px 0 6px 12px;
-  border-left: 2px solid $color-note-line;
-  /* 摘要里可能带上分支名，长度不受控：宁可变高也不截掉半句 */
-  white-space: normal;
-  word-break: break-word;
-}
+/* 竖线、内边距、行间距由 NoteTip 接管（见 components/common/NoteTip.vue），
+   模板上用 --loose 保持原来 6px 的行间距、--fixed 让它不参与右栏伸缩。
+   这里只剩每行自己的排版 */
 
-/* 固定口径那一行，以及特殊状态那一句（加载失败 / 还没审查 / 首次审查） */
-.note-base,
-.note-status {
+/* 段落自带的上下外边距会撑开 NoteTip 的 gap，统一抹掉 */
+.note-tip p {
   margin: 0;
-  font-size: 12px;
-  /* 1.5 的行高：整段文字，比下面两行单行摘要需要稍松的行距 */
-  line-height: 1.5;
-  color: $color-text-secondary;
 }
 
 /* Git / 计划两行。强标签在左、摘要值在右，同一行内 |
@@ -1413,7 +1389,6 @@ const activityFrom = '9月15日'
   display: flex;
   align-items: center;
   gap: 4px;
-  margin: 0;
   font-size: 13px;
   line-height: 1.4;
 

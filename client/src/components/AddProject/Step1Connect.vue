@@ -141,10 +141,10 @@
            字体和留白都不动，所以出错时卡片不会跳。
            文案整体走插值、不写在标签之间：下面的 white-space: pre-line
            会把缩进里的换行也当成断行，写在标签之间会多出一空行 -->
-      <p
-        class="check-note"
-        :class="{ 'check-note--error': checkError, 'check-note--success': connectSuccess }"
-      >{{ noteText }}</p>
+      <NoteTip
+        class="check-note note-tip--panel"
+        :class="{ 'note-tip--error': checkError, 'note-tip--success': connectSuccess }"
+      >{{ noteText }}</NoteTip>
     </section>
   </div>
 </template>
@@ -153,6 +153,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ApiError } from '@/api/error'
 import { checkProjectRepo, createProject, type CheckRepoResult } from '@/api/projects'
+import NoteTip from '@/components/common/NoteTip.vue'
 import { DEFAULT_BRANCH, type ProjectForm } from './form'
 
 const props = defineProps<{
@@ -846,47 +847,18 @@ $check-dot-gap: 6px;
 }
 
 /* 卡片最底部的说明：浅灰底的提示框 + 左侧一条竖线。
-   上面那条通栏分割线去掉了——改成灰底块之后，靠底色和 12px 留白
-   就能和检查项分开，再画一条线是三道分割挤在一起。
-   三种状态共用这一块位置：默认灰、没通过变红、创建成功变绿
-   （见下面的 &--error / &--success），每次都同样是那三处一起变：
-   底色、竖线、文字 */
+   底色、竖线、内边距和三种状态色（默认灰 / 没通过变红 / 创建成功变绿）
+   都由 NoteTip 的 --panel / --error / --success 接管
+   （见 components/common/NoteTip.vue）。这里只剩位置和断行。
+   左右 16px 让提示框离开卡片边缘、露出卡片自己的圆角；
+   下 16px 不给的话灰底会贴着卡片底边。 */
 .check-note {
-  /* 左右 16px 让提示框离开卡片边缘、露出 4px 圆角。
-     下 16px 是需求没写的那一侧：不留给的话灰底会贴着卡片底边，
-     4px 的圆角被卡片自己的圆角切掉，看着像没圆角 */
   margin: 12px 16px 16px;
-  padding: 12px 16px;
-  font-size: 12px;
-  color: $color-text-secondary;
-  background: $color-bg-sidebar;
-  /* 竖线用 border-left 而不是绝对定位的伪元素：它天然撑满
-     整块内容的高度，不用再量一次高度 */
-  border-left: 2px solid $color-note-line;
-  /* 4px 比卡片的 6px 小一档，嵌在卡片里才有「块中有块」的层次 */
 
   /* 多条失败原因是用 \n 拼成一个字符串传进来的，靠这一条才真的断行。
      不用把每条拆成一个 <p>：拆开就得给每条写间距，而这里
      pre-line 的换行间距正好是行高本身，和单个 <p> 里换行长得一样 */
   white-space: pre-line;
-
-  &--error {
-    /* 用 rgba($color-danger, 0.08) 而不是写死 #d92d20 那串数字：
-       同一个红色在别处（.field-error、星号）也是同一个变量，
-       颜色要调的时候只有一处 */
-    color: $color-danger;
-    background: rgba($color-danger, 0.08);
-    border-left-color: $color-danger;
-  }
-
-  /* 连接通过、项目建好，正在切到第 2 步。
-     和 &--error 同一套改法：三处一起换色，字号和留白不动——
-     所以从灰变绿再切走，卡片的高度始终不变 */
-  &--success {
-    color: $color-success;
-    background: rgba($color-success, 0.08);
-    border-left-color: $color-success;
-  }
 }
 
 /* ---------- 按钮 ---------- */

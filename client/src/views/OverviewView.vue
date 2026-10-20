@@ -250,10 +250,7 @@
             <button type="button" class="card-action">查看计划</button>
           </header>
           <div class="card-body">
-            <!-- 四种状态互斥，按「加载 → 失败 → 空 → 时间线」排优先级，同项目卡片。
-                 加载态里那个 loading 是**项目列表**的：类型行要写项目名，
-                 不等它的话节点会先渲染出来、项目名后到，
-                 中间那一瞬间是一行没有项目名的文字 -->
+            <!-- 四种状态互斥，按「加载 → 失败 → 空 → 时间线」排优先级，同项目卡片 -->
             <div v-if="nodesLoading || loading" class="project-state">加载中...</div>
             <div v-else-if="nodesError" class="project-state project-state--error">
               {{ nodesError }}
@@ -293,9 +290,9 @@
     <!-- 说明：原先在左栏内。左栏现在的规则是「两张卡片按 6:4 分配」，
        放进左栏会以 auto 高度挤占比例，导致左栏卡片比右栏矮、边缘错位，
        所以移到两栏之外。视觉顺序不变，仍在审查记录下方、热力图上方 -->
-    <p class="note">
+    <NoteTip class="note-tip--prose">
       完成率来自任务权重与人工验收；Git 提交只用于说明发生了哪些改动。仓库采集失败时，系统不会生成新的进度判断。
-    </p>
+    </NoteTip>
 
     <!-- 热力图 -->
     <section class="block block--heatmap">
@@ -354,6 +351,7 @@ import { getProjectsOverview, type OverviewItem } from '@/api/projects'
 import { getReminders, type Reminder } from '@/api/reminders'
 import { getSnapshots, type Snapshot } from '@/api/snapshots'
 import { getTasks, type Task } from '@/api/tasks'
+import NoteTip from '@/components/common/NoteTip.vue'
 
 const router = useRouter()
 
@@ -1738,22 +1736,6 @@ $heat-level-high: $color-success;
   width: 12px;
   height: 12px;
   border-radius: 2px;
-}
-
-/* 整页的免责说明：设计稿里是左侧竖线，不是卡片。
-   竖线用 border-left 而不是伪元素，靠上下 padding 让它比文字上下各超出
-   6px——竖线长度跟着文字高度走，文字换行变高时它自动变长，
-   写死 height 的话换行就会被截断。
-   12px 是 padding-left 给的「竖线到文字」的间距 */
-.note {
-  margin: 0;
-  padding: 6px 0 6px 12px;
-  font-size: 13px;
-  /* 1.6 的行高：整段文字，比表格里那种单行内容需要更松的行距。
-     不写单位，跟着 font-size 走 */
-  line-height: 1.6;
-  color: $color-text-secondary;
-  border-left: 2px solid $color-note-line;
 }
 
 /* ---------- 窄屏（≤ $breakpoint-lg）：放弃「两栏等高 + 卡片内滚动」 ---------- */

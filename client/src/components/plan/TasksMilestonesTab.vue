@@ -163,12 +163,12 @@
     </section>
 
     <!-- ---------- 四、底部说明 ---------- -->
-    <!-- 整页的免责说明，和 OverviewView 的 .note 同一套外观。
+    <!-- 整页的免责说明，和 OverviewView 底部共用 NoteTip。
          内容对应 CLAUDE.md 铁律 3（完成只能由用户确认，AI 只能建议）。
          固定高度、不参与伸缩：它是注释不是内容，不能被两张卡片挤掉 -->
-    <p class="note">
+    <NoteTip class="note-tip--prose note-tip--fixed">
       任务完成状态由用户确认，AI 可以建议更新任务，但不会自动改变进度。
-    </p>
+    </NoteTip>
 
     <!-- ---------- 五、任务弹窗（新建 / 编辑共用） ---------- -->
     <!-- 新建由页头（PlanView）的「新建任务」按钮打开，见 script 里的 defineExpose；
@@ -416,6 +416,7 @@ import {
 import { getProjectStats, type ProjectStats } from '@/api/stats'
 /* 统计方块的形状也跟着组件走：这一页拼出来的四个方块直接喂给 StatsCard，
    字段名只在那一个地方定义 */
+import NoteTip from '@/components/common/NoteTip.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 
 /* ---------- 状态映射 ---------- */
@@ -1449,25 +1450,9 @@ defineExpose({ openForm, openMilestoneForm })
 }
 
 /* ---------- 四、底部说明 ---------- */
-/* 整页的免责说明，和 OverviewView 的 .note 同一套外观：左侧 2px 竖线。
-   竖线用 border-left 而不是伪元素，靠上下 padding 让它比文字上下各超出
-   6px——竖线长度跟着文字高度走，文字换行变高时它自动变长，
-   写死 height 的话换行就会被截断。
-   12px 是 padding-left 给的「竖线到文字」的间距。
-
-   与 OverviewView 唯一的不同是多了 flex: 0 0 auto：那边 .note 是普通
-   文档流里的块，这里是 .tab-content 这个定高 flex 列的第四个子项，
-   不写 shrink: 0 的话空间紧张时会被压扁（这一行是注释，不该被挤没） */
-.note {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 6px 0 6px 12px;
-  font-size: 13px;
-  /* 1.6 的行高：整段文字，比表格里那种单行内容需要更松的行距 */
-  line-height: 1.6;
-  color: $color-text-secondary;
-  border-left: 2px solid $color-note-line;
-}
+/* 外观由 NoteTip 接管（见 components/common/NoteTip.vue）。
+   模板上用 --prose（长段落字号 / 行距）和 --fixed（这一行是注释，
+   处在定高 flex 列里不该被压扁）两个修饰类挑出和总览页一致的那一档 */
 
 /* ---------- 五、弹窗里的表单控件 ---------- */
 /* 字段从上往下排：标签 → 控件 → 提示。间距 4px 和 6px 的取值沿用

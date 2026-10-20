@@ -46,7 +46,7 @@ describe('临时验证：添加项目流程', () => {
     await wrapper.find('.btn--primary').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('.check-note--success').exists()).toBe(true)
+    expect(wrapper.find('.note-tip--success').exists()).toBe(true)
     expect(wrapper.text()).toContain('连接成功，正在进入下一步...')
 
     await sleep(1700)
