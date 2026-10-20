@@ -100,15 +100,14 @@
 
               <div class="field">
                 <label class="field-label" for="settings-run-time">执行时间</label>
-                <!-- 不用 type="time"：那是浏览器自带的时钟控件，
-                     外观和旁边的下拉框完全不是一套。这里收 HH:mm -->
+                <!-- 用浏览器原生的时间选择器：它只产 00:00–23:59 的合法值
+                     （或空串），不可能输入 09:66，也就不需要正则校验和错误提示。
+                     外观靠下面的样式和旁边的下拉框对齐 -->
                 <input
                   id="settings-run-time"
                   v-model="runTime"
                   class="field-control"
-                  type="text"
-                  placeholder="HH:mm"
-                  maxlength="5"
+                  type="time"
                   :disabled="frequency === 'custom'"
                 />
               </div>
@@ -386,7 +385,7 @@ const frequencyChoices = computed<FrequencyOption[]>(() => {
 })
 
 /* 频率 + 执行时间最终只对应一个 cron 表达式，保存的就是它。
-   时间格式不对时是空串，模板据此提示，保存时也据此拦下 */
+   时间留空时是空串，保存时据此拦下（原生时间框不会给出非法值） */
 const cronExpression = computed(() => buildCron(runTime.value, frequency.value))
 
 /* 时区串带上 UTC 偏移一起显示：光有城市名，看的人还得自己换算
@@ -398,18 +397,16 @@ function pad2(value: number): string {
   return String(value).padStart(2, '0')
 }
 
-/* HH:mm 的合法性。正常时区下 00:00 到 23:59，不认 24:00 */
-const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
-
 /* 把「频率 + 时间」拼成标准的五段 cron：分 时 日 月 星期。
    比如：
      09:00 + 每个工作日 → "0 9 * * 1-5"
      09:00 + 每天       → "0 9 * * *"
      14:30 + 每周（周一）→ "30 14 * * 1"
-   不用让用户自己填表达式：这一页的输入是两个普通控件 */
+   不用让用户自己填表达式：这一页的输入是两个普通控件。
+   时间由原生时间框给出，非空时必定是合法的 HH:mm，这里只需挡空值 */
 function buildCron(time: string, kind: FrequencyKey): string {
   if (kind === 'custom') return customCron.value
-  if (!TIME_PATTERN.test(time)) return ''
+  if (!time) return ''
 
   const option = FREQUENCIES.find((item) => item.value === kind)
   if (!option) return ''
@@ -525,7 +522,7 @@ async function handleSave(): Promise<void> {
 
   const expression = cronExpression.value
   if (!expression) {
-    saveError.value = '执行时间格式应为 HH:mm，例如 09:00'
+    saveError.value = '请选择执行时间'
     return
   }
 
@@ -918,6 +915,21 @@ const retention = '90 天'
     color: $color-text-secondary;
     background: $color-bg-sidebar;
     cursor: not-allowed;
+  }
+}
+
+/* 原生时间选择器。高度 / 边框 / 圆角都来自 .field-control，
+   和旁边的频率下拉框是同一套；这里只收拾它自带的那颗小时钟图标，
+   免得图标紧贴数值、显得两行控件的内边距不一样 */
+input[type='time'].field-control {
+  &:not(:disabled) {
+    cursor: pointer;
+  }
+
+  &::-webkit-calendar-picker-indicator {
+    margin-left: 4px;
+    opacity: 0.6;
+    cursor: pointer;
   }
 }
 
