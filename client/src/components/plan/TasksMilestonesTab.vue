@@ -1166,7 +1166,7 @@ defineExpose({ openForm, openMilestoneForm })
      这里写了显式的 min-height，就不再触发「自动最小尺寸 = 内容高」那条规则，
      卡片可以被压到比内容矮，于是滚动条落在下面的 .table-scroll 上（要的就是这个）。
      overflow: hidden 兜住圆角，并让标题栏底部的分割线能顶到卡片左右边缘 */
-  height: 30%;
+  height: 35%;
   min-height: 160px;
   max-height: 260px;
   overflow: hidden;
