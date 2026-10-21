@@ -27,10 +27,7 @@
         </div>
       </div>
 
-      <!-- 第二行：副标题。和总览页的副标题同一套写法：加载中说「正在加载」，
-           失败说「暂时不可用」，两种情况下都不显示可能过期的数。
-           采集成功（或还没审查过）时说的是「上次成功审查」那个时刻。
-           各分支独立成段，不留跨 </template> 的空白（见 OverviewView 的注解） -->
+      <!-- 第二行：副标题 -->
       <p class="page-subtitle">
         <template v-if="loading">正在加载审查数据...</template>
         <template v-else-if="error">审查数据暂时不可用。</template>
@@ -58,10 +55,6 @@
     <!-- 和项目详情页 / 项目计划页共用 StatsCard。
          四个数都由最近一条快照现算（见 script 里的 stats） -->
     <StatsCard v-if="ready" :items="stats" />
-
-    <!-- 状态提示：还没有快照，或刚才那次审查没采到东西。
-         文案和优先级都在 script 的 notice 里，这里只负责显示 -->
-    <p v-if="notice" class="page-notice">{{ notice }}</p>
 
     <!-- ---------- 两栏区 ---------- -->
     <!-- 左右 7 : 4.5，两栏等高（flex 的 align-items 默认 stretch）。
@@ -233,6 +226,15 @@
              （Git 活动不等于业务进度）在界面上的落点，
              不随 diff 状态变化，也不参与任何拼接 -->
         <NoteTip class="note-tip--loose note-tip--fixed">
+          <!-- 刚才那次「立即审查」请求本身失败了（404 / 500 / 断网）。
+               这种情况下页面不会重新加载，副标题还是上一次的状态，
+               不在这里留一句，点了按钮就什么反馈都没有。
+               采集失败（报了 but 没采到）不走这里：那种情况会落一条 failed
+               快照并重新加载，副标题整段换成失败结论 + 原因 -->
+          <p v-if="reviewError" class="note-line note-line--danger">
+            {{ reviewError }}
+          </p>
+
           <!-- 特殊状态（加载失败 / 还没审查 / 首次审查） -->
           <p v-if="diffStatusText">{{ diffStatusText }}</p>
 
@@ -305,11 +307,13 @@ const error = ref('')
 /* 手动审查在途。只用来禁掉按钮，不参与页面状态——
    这次动作没成不该把已经采到的数据整页盖掉 */
 const reviewing = ref(false)
-/* 刚才那次手动审查没采到东西时留下的原因。和 error 分开：
+/* 刚才那次「立即审查」请求本身失败的原因（404 / 500 / 断网）。和 error 分开：
    一个是「这一页的数据没加载到」，一个是「这次动作没成」，
    发生之后页面该变成什么样并不一样（加载失败时整块换成错误文字，
-   审查失败时表和数据都还在，只是多一条「采集 失败」的记录） */
-const reviewNotice = ref('')
+   请求失败时表和数据都还在，只在底部说明区多一行红字）。
+   采集失败不写这里：那种情况会落一条 failed 快照、重新加载，
+   副标题已经整段换成失败结论和原因，不需要再说一遍 */
+const reviewError = ref('')
 
 /* 加载中 / 加载失败时不渲染统计方块和两栏区。两处都用它判，
    免得一处漏了、页面上一半是数据一半是错误文字 */
@@ -329,17 +333,6 @@ const lastSuccessText = computed(() => {
    （collector.ts 的 failed() 就是拿它构造的），兜一个文案是防后端漏给：
    整行空着看起来像这一行本来就不该有字，而不是「原因没记下来」 */
 const failureReason = computed(() => latest.value?.error_message ?? '原因未记录')
-
-/* 标题下面那行提示。三种情况互斥，按优先级取第一个成立的，
-   写成 computed 而不是模板里串 v-if：三者之间的关系只在这一处交代。
-   加载中/加载失败时上面那块已经说明白了，这里不再叠一句 */
-const notice = computed(() => {
-  if (!ready.value) return ''
-  if (snapshots.value.length === 0) {
-    return '还没有审查记录，点右上角「立即审查」生成第一条。'
-  }
-  return reviewNotice.value
-})
 
 /* ---------- 加载 ---------- */
 async function load(): Promise<void> {
@@ -390,24 +383,21 @@ onMounted(() => {
 async function handleReview(): Promise<void> {
   if (reviewing.value) return
   reviewing.value = true
-  reviewNotice.value = ''
+  reviewError.value = ''
   try {
-    const snapshot = await runReview(PROJECT_ID)
-    /* 采集失败也是 201 加一条新快照，Promise 照样 resolve，
-       只有看 status 才知道成没成（见 api/snapshots.ts 的说明）。
-       原因留下来：否则点了按钮只会看到几张卡片一起变成「—」，
-       分不清是这次没采到、还是工作区真的干净 */
-    reviewNotice.value =
-      snapshot.status === 'success'
-        ? ''
-        : `本次采集失败：${snapshot.error_message ?? '原因未记录'}`
+    /* 采集失败也是 201 加一条新快照，Promise 照样 resolve，只有看 status
+       才知道成没成（见 api/snapshots.ts 的说明）。
+       这里不再额外记一句失败原因：下面的重新加载会把最新那条快照读回来，
+       副标题按 status === 'failed' 整段换成失败结论 + 原因全文 */
+    await runReview(PROJECT_ID)
     /* 成败都要重取：失败的那条也要出现在审查历史里。
        差异也一起刷新，否则刚审完的这条不会出现在「本次变化」里，
        卡片还停在上一对快照的对比结果上 */
     await Promise.all([load(), loadDiff()])
   } catch (err) {
-    /* 只有项目不存在（404）和后端自己出错（500）走这里 */
-    reviewNotice.value = err instanceof Error ? err.message : String(err)
+    /* 只有项目不存在（404）和后端自己出错（500）走这里。这时没有重新加载，
+       副标题还是上一次的状态，所以原因必须留在这里显示 */
+    reviewError.value = err instanceof Error ? err.message : String(err)
   } finally {
     reviewing.value = false
   }
@@ -818,17 +808,9 @@ const activityFrom = '9月15日'
     font-size: 13px;
     color: $color-text-secondary;
 
-    /* 采集失败时第一行末尾那半句「⚠ 本次采集失败」。
-       前半句（项目名 · 采集口径）还是副标题本身的灰色，只有这半句染成危险色：
-       一行里两段颜色不同，扫一眼先拿到结论 */
     &-fail {
       color: $color-danger;
 
-      /* 失败结论前面那个感叹号图标（Vant 的 warn-o）。颜色不写——
-         .van-icon 不设 color，跟着这半句的 currentColor 就是危险色。
-         字号得显式写：.van-icon 的 font 简写把它定在 14px，不跟父级走。
-         vertical-align 下移 1px：它是 line-height: 1 的行内块，
-         默认坐在基线上会比旁边的汉字显得高 */
       &-icon {
         margin-right: 2px;
         font-size: 15px;
@@ -836,11 +818,6 @@ const activityFrom = '9月15日'
       }
     }
 
-    /* 失败原因全文，独占第二行。12px 比第一行小一档——
-       它是原因的全文，比结论更需要往后退。
-       允许换行、不截断：这行就是原因的全文，截断等于把原因说了一半。
-       显式写 white-space 是因为同页别处一片 nowrap + ellipsis，
-       不写容易被读成漏了一条 */
     &-reason {
       display: block;
       font-size: 12px;
@@ -867,16 +844,6 @@ const activityFrom = '9月15日'
   &--error {
     color: $color-danger;
   }
-}
-
-/* ---------- 状态提示 ---------- */
-/* 「还没有审查记录」/「本次采集失败」那一行。外观和标题下的副标题一致，
-   夹在统计方块和两栏区之间，不参与伸缩 */
-.page-notice {
-  flex: 0 0 auto;
-  margin: 0;
-  font-size: 13px;
-  color: $color-danger;
 }
 
 /* ---------- 按钮 ---------- */
@@ -1402,6 +1369,13 @@ const activityFrom = '9月15日'
   > span:last-child {
     min-width: 0;
   }
+}
+
+/* 「立即审查」请求失败那一行。说明区整体是灰色的口径文字，
+   这一行说的是刚才那次操作的结果，用危险色把它区分出来，
+   不然后面的「本地只读采集…」会把它读成又一条口径说明 */
+.note-line--danger {
+  color: $color-danger;
 }
 
 /* 图标。Vant 图标不在这里用（说明区不是按钮也不是状态标记），
