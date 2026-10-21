@@ -1083,7 +1083,8 @@ const activityFrom = '9月15日'
      刻意不写 min-height: 0：自动最小高度等于内容高度，正好当窄屏的兜底
      ——那时 .card-body 变成 auto 高度、没有余量可分，
      靠它把行托在文字高度上，而不是塌成 0 */
-  flex: 1;
+  // flex: 1;
+  padding: 10px 0;
 }
 
 /* 表格左右各内缩 16px，和 .card-header 里的标题左边缘对齐。
