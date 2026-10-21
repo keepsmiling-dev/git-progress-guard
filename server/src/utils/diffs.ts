@@ -1,0 +1,156 @@
+import { db } from '../db'
+import type { SnapshotRow } from './response'
+
+/* 快照差异的计算。原先整段写在 routes/diffs.ts 里，M3 的 Evidence Pack
+   也要同一份结果（docs/Agent设计规范.md 2.3：与 GET /api/projects/:id/diffs
+   同口径），所以挪到 utils/：路由把结果映射成 HTTP 响应，pack 直接拿结构化结果。
+
+   为什么不让 pack 去请求自己的 HTTP 接口：服务端自己取数，不必为了拿数据
+   绕一圈 HTTP，也避免了「组装时又请求一次、中间数据变了」的口径不一致。 */
+
+/* 最近两条成功快照。只比成功快照 */
+const selectRecentSuccess = db.prepare(`
+  SELECT * FROM snapshots
+  WHERE project_id = ? AND status = 'success'
+  ORDER BY created_at DESC, id DESC
+  LIMIT 2
+`)
+
+/* 两次快照之间完成的任务。判据是 updated_at 落在区间内且当前状态为 done：
+   没有 task_history，拿不到「当时」的状态，只能用更新时刻近似。
+   已知的偏差：一条早就完成的任务如果在区间内又改了标题，会被再算一次完成；
+   完成之后又被改回别的状态，则不会出现在这里。要精确处理得等 task_history。
+   区间取左开右闭：上一次快照那一刻的状态已经在上一轮里，
+   这一轮只数那之后到这次快照为止发生的事 */
+const selectCompletedTasks = db.prepare(`
+  SELECT id, title FROM tasks
+  WHERE project_id = ?
+    AND status = 'done'
+    AND updated_at > ?
+    AND updated_at <= ?
+  ORDER BY updated_at ASC, id ASC
+`)
+
+/* 两次快照之间新建的任务。同样左开右闭 */
+const countAddedTasks = db.prepare(`
+  SELECT COUNT(*) AS count FROM tasks
+  WHERE project_id = ?
+    AND created_at > ?
+    AND created_at <= ?
+`)
+
+/* 解析 json 成 js 数组 */
+function parseJsonArray(raw: string | null): string[] {
+  if (raw === null) return []
+  return JSON.parse(raw) as string[]
+}
+
+/* 提交行的比对键。git log --oneline 一行是「短 hash + 空格 + 标题」，
+   同一条提交的内容固定，但 hash 的缩写长度不是固定的（git 遇到前缀
+   歧义会自己加长），所以不整行比，只取前 7 位——那是 hash 前缀，
+   同一条提交怎么缩写都落在同一段 */
+function commitKey(line: string): string {
+  return line.slice(0, 7)
+}
+
+/* 在 current 里、但不在 previous 里的项 */
+function addedIn(
+  current: string[],
+  previous: string[],
+  key: (item: string) => string
+): string[] {
+  const seen = new Set(previous.map(key))
+  return current.filter((item) => !seen.has(key(item)))
+}
+
+export interface DiffTask {
+  id: number
+  title: string
+}
+
+/* 两种快照的公共部分。status 是判别式，两种消费者靠它决定怎么渲染：
+   no_records 什么都不显示，baseline 只显示「首次审查，暂无趋势」，
+   diff 才展示新增提交和任务变化 */
+interface DiffBase {
+  commits_added: string[] // 原始 oneline 行，交给调用方决定怎么呈现
+  changed_files_added: string[]
+  changed_files_removed: string[]
+  branch_changed: boolean
+  tasks_completed: DiffTask[]
+  tasks_added_count: number
+}
+
+export type SnapshotDiff =
+  | ({ status: 'no_records'; current: null; previous: null } & DiffBase)
+  | ({ status: 'baseline'; current: SnapshotRow; previous: null } & DiffBase)
+  | ({ status: 'diff'; current: SnapshotRow; previous: SnapshotRow } & DiffBase)
+
+function emptyBase(): DiffBase {
+  return {
+    commits_added: [],
+    changed_files_added: [],
+    changed_files_removed: [],
+    branch_changed: false,
+    tasks_completed: [],
+    tasks_added_count: 0,
+  }
+}
+
+/* 最近两条成功快照的差异。没有成功快照不是错误：项目刚建、还没审查过
+   是正常状态，返回 status: 'no_records' 让调用方按状态渲染，
+   不用把「没数据」当异常处理 */
+export function computeSnapshotDiff(projectId: number): SnapshotDiff {
+  /* 倒序，所以 [0] 是最新（current）、[1] 是上一次（previous）。
+     「上一次」比较新，保证 baseline 只出现在真正只有一条成功快照时 */
+  const rows = selectRecentSuccess.all(projectId) as SnapshotRow[]
+  const current = rows[0] ?? null
+  const previous = rows[1] ?? null
+
+  if (!current) {
+    return { status: 'no_records', current: null, previous: null, ...emptyBase() }
+  }
+
+  if (!previous) {
+    return {
+      status: 'baseline',
+      current,
+      previous: null,
+      ...emptyBase(),
+    }
+  }
+
+  const currentCommits = parseJsonArray(current.recent_commits)
+  const previousCommits = parseJsonArray(previous.recent_commits)
+  const currentFiles = parseJsonArray(current.changed_files)
+  const previousFiles = parseJsonArray(previous.changed_files)
+
+  /* 任务变化同样只看这两条快照之间的窗口。时间在库里是
+     "YYYY-MM-DD HH:MM:SS" 的 UTC 文本，同一格式下字典序即时间序 */
+  /* 带上 id：M3 的 Evidence Pack 要拿 `task:<id>` 做证据引用，
+     只有标题的话重名任务分不清，也没法进白名单（docs/Agent设计规范.md 2.4） */
+  const completedTasks = selectCompletedTasks.all(
+    projectId,
+    previous.created_at,
+    current.created_at
+  ) as DiffTask[]
+  const addedTasks = countAddedTasks.get(
+    projectId,
+    previous.created_at,
+    current.created_at
+  ) as { count: number }
+
+  return {
+    status: 'diff',
+    current,
+    previous,
+    commits_added: addedIn(currentCommits, previousCommits, commitKey),
+    /* 变更文件用整行比：porcelain 行里带着状态码，同一个文件从
+       「已修改」变成「已暂存」会算成一进一出，这正是两次快照之间
+       实际发生的变化，不该被路径抹平 */
+    changed_files_added: addedIn(currentFiles, previousFiles, (item) => item),
+    changed_files_removed: addedIn(previousFiles, currentFiles, (item) => item),
+    branch_changed: current.branch !== previous.branch,
+    tasks_completed: completedTasks,
+    tasks_added_count: addedTasks.count,
+  }
+}

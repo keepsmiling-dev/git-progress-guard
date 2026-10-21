@@ -1,10 +1,12 @@
 import { Router } from 'express'
 import cron from 'node-cron'
+import { buildEvidencePack } from '../agent/pack'
 import { db } from '../db'
 import { initScheduler } from '../jobs/scheduler'
 import {
   badRequest,
   parseId,
+  requireProject,
   toNullableText,
   toRequiredText,
 } from '../utils/http'
@@ -316,6 +318,23 @@ router.put('/:id', (req, res) => {
   }
 
   res.json(updated)
+})
+
+/* 临时调试入口：把组装好的 Evidence Pack 原样吐出来，接模型之前用来
+   肉眼核对字段和 source_id。M3 接上 adapter 之后删掉——它会绕过
+   security/ 的脱敏和 validate.ts 的校验，留在正式接口里等于开了一扇
+   绕路的门，别人可以直接拿到未脱敏的输入 */
+// GET /api/projects/:id/debug-pack
+router.get('/:id/debug-pack', async (req, res) => {
+  const project = requireProject(res, parseId(req.params.id))
+  if (!project) return
+
+  try {
+    res.json(await buildEvidencePack(project.id))
+  } catch (err) {
+    console.error('GET /api/projects/:id/debug-pack failed:', err)
+    res.status(500).json({ error: '生成 Evidence Pack 失败' })
+  }
 })
 
 export default router

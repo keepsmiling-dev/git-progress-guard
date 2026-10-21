@@ -129,7 +129,7 @@ export interface EvidencePack {
   plan_snapshot: {
     completion_rate: number       // 0-100 整数，utils/stats.ts 按权重算好
     milestones: PlanMilestone[]   // 只放未完成的
-    tasks: PlanTask[]             // 只放非 cancelled 的
+    tasks: PlanTask[]             // 只放未结束的（in_progress / not_started / blocked）
   }
 
   git_evidence: {
@@ -221,7 +221,7 @@ export interface CorrectionEvidence {
 | `project_info` | `projects` | `local_now` 按项目时区算，和提醒、界面同一套规则（铁律 9） |
 | `plan_snapshot.completion_rate` | `utils/stats.ts` | 已完成权重 ÷ 非取消权重；分母为 0 时 0 |
 | `plan_snapshot.milestones` | `milestones` | 只取 `status != 'done'`；`days_left` 与提醒路由的 `daysUntil` 同一算法 |
-| `plan_snapshot.tasks` | `tasks` | 不含 `cancelled`：它们不参与完成率，放进去只会诱导模型重算 |
+| `plan_snapshot.tasks` | `tasks` | 只发未结束的（`in_progress` / `not_started` / `blocked`）。`done` 是历史事实，完成率里已算过、`diff.tasks_completed` 负责交代；`cancelled` 不参与完成率，放进去只会诱导模型重算 |
 | `git_evidence.latest_snapshot` | `snapshots` | 最新一条，成功失败都算 |
 | `git_evidence.last_success_snapshot` | `snapshots` | 最新一条 `success`，仅当 latest 为 failed 时出现 |
 | `git_evidence.diff` | `snapshots` ×2 | 与 `GET /api/projects/:id/diffs` 同口径；pack 组装器直接查库，不复用 HTTP 路由的响应 |
@@ -244,7 +244,7 @@ export interface CorrectionEvidence {
 
 | 字段 | 上限 | 超限策略 |
 | --- | --- | --- |
-| `plan_snapshot.tasks` | 50 | 按 `in_progress` → `blocked` → 其余 排序，同类按 `updated_at DESC`；`done` 优先丢 |
+| `plan_snapshot.tasks` | 50 | 只发未结束的任务（`in_progress` / `not_started` / `blocked`），`done` 和 `cancelled` 不发给模型；按 `in_progress` → `blocked` → `not_started` 排序，同类按 `updated_at DESC` |
 | `plan_snapshot.milestones` | 20 | 按 `due_date` 升序，无日期的排最后 |
 | `latest_snapshot.commits` | 5 | 时间倒序取前 5（采集本身存了 20 条） |
 | `diff.commits_added` | 5 | 同上，另给 `commits_added_count` 记完整数量 |
