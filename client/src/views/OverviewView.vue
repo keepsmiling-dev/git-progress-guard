@@ -18,8 +18,6 @@
       <!-- 第二行：副标题 -->
       <p class="page-subtitle">
         <!-- 跟着项目表格走同一套三态判断 -->
-        <!-- 句号由各分支自带：加载态以「...」收尾，再加句号会拼出「...。最近」。
-             三段的标点都在各自的模板里，后面那句直接接上 -->
         <template v-if="loading">正在加载项目...</template>
         <template v-else-if="error">项目列表暂时不可用。</template>
         <template v-else>{{ projects.length }} 个项目正在监控。</template>最近一次定时审查：今天 09:02。<span
@@ -31,7 +29,9 @@
 
     <!-- 两栏内容区 -->
     <div class="two-columns">
+    <!-- 左栏 -->
       <div class="left-column">
+        <!-- 项目卡片 -->
         <section class="block project-card">
           <header class="card-header">
             <h2 class="card-title">项目</h2>
@@ -62,11 +62,7 @@
                 class="project-table-row"
               >
                 <div>
-                  <!-- 项目名可点，进详情页（/projects/:id）。
-                       用 button 而不是 div + @click：只有 button 自带键盘
-                       焦点和回车触发，不用自己补 tabindex 和 keydown。
-                       也不是 <RouterLink>——设计稿上这是表格里的一行文字，
-                       不是带下划线的链接排版 -->
+                  <!-- 项目名可点，进详情页（/projects/:id） -->
                   <button type="button" class="project-name" @click="goDetail(project.id)">
                     {{ project.name }}
                   </button>
@@ -131,6 +127,7 @@
           </div>
         </section>
 
+        <!-- 审查卡片 -->
         <section class="block review-card">
           <header class="card-header">
             <h2 class="card-title">审查记录</h2>
@@ -158,7 +155,7 @@
                 <div>方式</div>
                 <div>采集</div>
                 <div>进度判断</div>
-                <!-- 操作列没有表头文字，设计稿上留空 -->
+                <!-- 操作列没有表头文字，留空 -->
                 <div></div>
               </div>
 
@@ -194,9 +191,10 @@
         </section>
       </div>
 
+      <!-- 右栏 -->
       <aside class="right-column">
+        <!-- 待处理卡片 -->
         <section class="block todo-card">
-          <!-- 这张卡片设计稿上没有右侧按钮 -->
           <header class="card-header">
             <h2 class="card-title">需要处理 · {{ reminders.length }}</h2>
           </header>
@@ -239,7 +237,8 @@
           </div>
         </section>
 
-        <section class="block milestone-card">
+        <!-- 节点卡片 -->
+        <section class="block node-card">
           <header class="card-header">
             <h2 class="card-title">本周节点</h2>
             <button type="button" class="card-action">查看计划</button>
@@ -282,9 +281,6 @@
       </aside>
     </div>
 
-    <!-- 说明：原先在左栏内。左栏现在的规则是「两张卡片按 6:4 分配」，
-       放进左栏会以 auto 高度挤占比例，导致左栏卡片比右栏矮、边缘错位，
-       所以移到两栏之外。视觉顺序不变，仍在审查记录下方、热力图上方 -->
     <NoteTip class="note-tip--prose">
       完成率来自任务权重与人工验收；Git 提交只用于说明发生了哪些改动。仓库采集失败时，系统不会生成新的进度判断。
     </NoteTip>
@@ -350,15 +346,12 @@ import NoteTip from '@/components/common/NoteTip.vue'
 
 const router = useRouter()
 
-/* 「添加项目」跳转。写成具名函数而不是内联 @click="router.push(...)"：
-   内联的写法每次渲染都会重新生成一个箭头函数，而且模板里只看得到一个表达式，
-   读不出这个动作叫什么、要去哪 */
+/* 「添加项目」跳转  */
 function goAddProject(): void {
   router.push('/add-project')
 }
 
-/* 点项目名进该项目详情页。地址里带项目 id，和侧栏「项目详情」
-   指向同一套路由（MainLayout 里先写死 1，见那边的 TODO） */
+/* 点项目名进该项目详情页 */
 function goDetail(id: number): void {
   router.push(`/projects/${id}`)
 }
@@ -662,7 +655,7 @@ async function loadReminders(): Promise<void> {
 onMounted(loadReminders)
 
 /* ---------- 本周节点卡片：接里程碑和任务两个接口 ---------- */
-/* 一屏最多渲染 10 条，多出来的交给下面那行出口指向计划页 */
+/* 最多渲染 10 条，多出来的交给下面那行出口指向计划页 */
 const MAX_WEEK_NODES = 10
 
 /* 里程碑和任务两个接口的原样结果（含本周之外的、已完成的），
@@ -863,7 +856,7 @@ const legendLevels: ActivityLevel[] = ['none', 'low', 'mid', 'high']
 $project-card-min-height:240px;
 $review-card-min-height:160px;
 $todo-card-min-height: 100px;
-$milestone-card-min-height: 145px;
+$node-card-min-height: 145px;
 
 /* 注意：这里不写 padding。外层的 .content（MainLayout）已经有
    $content-padding 的 24px 内边距，本组件再加一次会变成 48px，
@@ -991,12 +984,10 @@ $milestone-card-min-height: 145px;
     // 否则标题栏会跟着内容一起滚出卡片
     .project-card {
       flex: 230;
-      // min-height: $card-min-height;
     }
 
     .review-card {
       flex: 200;
-      // min-height: $card-min-height;
     }
   }
 
@@ -1014,7 +1005,7 @@ $milestone-card-min-height: 145px;
       flex: 180;
     }
 
-    .milestone-card {
+    .node-card {
       flex: 260;
     }
   }
@@ -1471,7 +1462,7 @@ $timeline-cap-height: 280px;
 /* 内容区改成竖向 flex：下面是「滚动区 + 出口行」两段，
    出口行要固定在下沿、不跟着滚（同 GitView 的 .commit-card .card-body）。
    ≤10 条时这层没有实际作用——只有 .timeline 一个孩子，高度就是内容高度 */
-.milestone-card .card-body {
+.node-card .card-body {
   display: flex;
   flex-direction: column;
 }
@@ -1743,7 +1734,7 @@ $heat-level-high: $color-success;
     .left-column .project-card,
     .left-column .review-card,
     .right-column .todo-card,
-    .right-column .milestone-card {
+    .right-column .node-card {
       flex: none;
       height: auto;
       /* 撤掉 .block 的 overflow: hidden：卡片高度交给内容，
