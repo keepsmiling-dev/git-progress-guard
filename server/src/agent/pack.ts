@@ -103,13 +103,8 @@ const countPendingMilestones = db.prepare(`
   WHERE project_id = ? AND status <> 'done'
 `)
 
-/* 只带还没结束的任务。done 是已经发生的事实：完成率里已经算过
-   （utils/stats.ts），要交代「上一周期做完了什么」有 diff.tasks_completed，
-   再发一遍只占 token，还会诱导模型把「做完了什么」当成「接下来做什么」。
-   blocked 必须留着——它是风险判断最直接的证据，且不触发 stale_task 提醒，
-   丢掉之后模型就完全看不到阻塞（规范 2.3 / 2.5）。cancelled 同样不带。
-   超限时的取舍顺序（规范 2.5）：in_progress → blocked → not_started，
-   同类按 updated_at DESC；id DESC 兜住同一秒的多条 */
+/* 只带还没结束的任务。
+   超限时的取舍顺序（规范 2.5）：in_progress → blocked → not_started  */
 const selectPlanTasks = db.prepare(`
   SELECT id, milestone_id, title, status, weight, due_date, done_criteria,
          updated_at
