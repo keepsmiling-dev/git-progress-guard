@@ -106,6 +106,25 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
     FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE
   );
+
+  /* 纠错记录（FR-09）：用户指出某次评估有误时写明原因，后续评估要参考。
+     只存文本，不存「改了哪条结论」——M3 的评估还没有落 reviews，
+     现在没有稳定的评估行可挂。task_id 是「这条纠错针对哪个任务」，
+     选填：既可能是整次评估判断错了，也可能是某个任务被误标。
+
+     task_id 用 ON DELETE SET NULL 而不是 CASCADE：纠错内容是用户写的
+     历史结论，删掉一个任务不该连带把「当时为什么这么判」一起抹掉；
+     置 NULL 后会显示成项目级纠错，内容仍在。项目和 milestones 的
+     级联口径保持一致（删项目才会连带删纠错） */
+  CREATE TABLE IF NOT EXISTS corrections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    task_id INTEGER,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL
+  );
 `)
 
 /* 上面是 CREATE TABLE IF NOT EXISTS：库文件已经存在时整段都不生效，

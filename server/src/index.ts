@@ -9,6 +9,7 @@ import reviewsRouter from './routes/reviews'
 import snapshotsRouter from './routes/snapshots'
 import diffsRouter from './routes/diffs'
 import remindersRouter from './routes/reminders'
+import correctionsRouter from './routes/corrections'
 import { initScheduler } from './jobs/scheduler'
 import './db'
 import cors from 'cors'
@@ -28,6 +29,7 @@ app.use('/api/projects', reviewsRouter)
 app.use('/api/projects', snapshotsRouter)
 app.use('/api/projects', diffsRouter)
 app.use('/api/projects', remindersRouter)
+app.use('/api/projects', correctionsRouter)
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true })

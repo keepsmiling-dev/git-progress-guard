@@ -13,8 +13,15 @@
         </div>
 
         <div class="page-header-actions">
-          <!-- 这一版只有布局，两个动作都还没有对应的接口 -->
-          <button type="button" class="btn btn--ghost">反馈结论</button>
+          <!-- 反馈结论：打开纠错弹窗，提交后写进 corrections 表（FR-09）。
+               导出仍是占位，还没有对应的接口 -->
+          <button
+            type="button"
+            class="btn btn--ghost"
+            @click="correctionVisible = true"
+          >
+            反馈结论
+          </button>
           <button type="button" class="btn btn--ghost">导出</button>
         </div>
       </div>
@@ -153,13 +160,36 @@
         </section>
       </aside>
     </div>
+
+    <!-- ---------- 反馈结论弹窗 ---------- -->
+    <!-- v-if 挂载：每次打开都是全新表单，不用管「关闭时清空」 -->
+    <CorrectionDialog
+      v-if="correctionVisible"
+      :project-id="PROJECT_ID"
+      @cancel="correctionVisible = false"
+      @submitted="handleCorrectionSubmitted"
+    />
+
+    <!-- ---------- 提交成功提示 ---------- -->
+    <Transition name="toast">
+      <div v-if="toastVisible" class="toast" role="status" aria-live="polite">
+        反馈已提交，将在后续 AI 评估中参考
+      </div>
+    </Transition>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import NoteTip from '@/components/common/NoteTip.vue'
+import CorrectionDialog from '@/components/report/CorrectionDialog.vue'
+
+/* ---------- 当前项目 ---------- */
+/* M1 只跑单项目：这里写死项目 1，和 Git 审查页（GitView）、审查历史页
+   （ReportView）保持一致。纠错接口挂在项目下，页面拿不到项目 id 时
+   就用它。等路由带上项目 id 再统一改成按路由取 */
+const PROJECT_ID = 1
 
 const route = useRoute()
 
@@ -169,6 +199,33 @@ const route = useRoute()
 const reportId = computed(() => {
   const id = Number(route.params.id)
   return Number.isFinite(id) ? String(id) : '—'
+})
+
+/* ---------- 反馈结论 ---------- */
+const correctionVisible = ref(false)
+const toastVisible = ref(false)
+
+/* 提示自己两秒半后收掉。存着定时器 id：连着提交两次时，
+   第一次的定时器会把第二次刚弹出来的提示提前关掉 */
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+
+function handleCorrectionSubmitted(): void {
+  /* 先关弹窗再提示：弹窗遮罩 z-index 1000 盖在整页上，
+     提示层虽然更高，但关掉之后的下一次交互更干净 */
+  correctionVisible.value = false
+  toastVisible.value = true
+
+  if (toastTimer !== undefined) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    toastVisible.value = false
+    toastTimer = undefined
+  }, 2500)
+}
+
+/* 离开页面时收掉定时器：否则组件卸载后回调仍然会跑，
+   对一个已经不在的 ref 赋值（不报错，但没必要留着） */
+onBeforeUnmount(() => {
+  if (toastTimer !== undefined) clearTimeout(toastTimer)
 })
 
 /* ---------- 假数据 ---------- */
@@ -614,6 +671,43 @@ const sourceRows: SourceRow[] = [
   border-radius: 50%;
 }
 
+/* ---------- 提交成功提示 ---------- */
+/* 自己写而不走 Vant 的 showSuccessToast：那个是深色底 + 白色对勾，
+   需求要的是绿色，这里用 $color-success —— 和结论区的「按计划推进」同源。
+   固定在视口顶部居中，不占文档流，也不随页面滚动 */
+.toast {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  /* 比弹窗的 1000 高一层：提交后弹窗正在卸载，提示不能被它盖住 */
+  z-index: 1100;
+  max-width: calc(100% - 32px);
+  padding: 10px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #fff;
+  text-align: center;
+  background: $color-success;
+  border-radius: 6px;
+  /* 绿色底和白色页面之间加一点投影，避免看着像贴在内容上 */
+  box-shadow: 0 4px 12px rgba($color-text-primary, 0.18);
+  transform: translateX(-50%);
+}
+
+/* 进出各 0.2s：出现时从上方落 8px。位移要连同水平居中的 -50% 一起写，
+   只写 translateY 会把提示从「居中」变回「左边缘对齐」 */
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translate(-50%, -8px);
+}
+
 /* ---------- 窄屏（≤ $breakpoint-lg）：两栏堆叠 ---------- */
 @media (max-width: $breakpoint-lg) {
   .two-columns {
@@ -672,6 +766,13 @@ const sourceRows: SourceRow[] = [
 
   .evidence-ref {
     justify-self: start;
+  }
+
+  /* 提示贴着顶部，避开刘海 / 状态栏 */
+  .toast {
+    top: calc(16px + env(safe-area-inset-top));
+    /* 窄屏上按钮上方就是标题区，提示占满整行更醒目 */
+    width: calc(100% - 32px);
   }
 }
 </style>
