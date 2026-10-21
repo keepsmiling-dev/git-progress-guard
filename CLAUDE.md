@@ -74,25 +74,27 @@ GitProgressGuard/
 
 ---
 
-## 四、当前阶段：M2 收尾（M1 已完成）
+## 四、当前阶段：M1、M2 已全部完成，准备进入 M3 AI 评估
 
 **M1 可观测阶段已于 2026-10-16 完成**：添加本地 Git 仓库 → 手工维护任务和里程碑 →
 点一次「手动审查」采到分支、HEAD、最近提交 → 总览页显示「分支 · HEAD」、计划完成率和
 「首次审查，暂无趋势」。需求文档第 8 节的验收场景 1 已跑通。
 
-**当前处于 M2 自动审查阶段**，M2 包含：定时任务、快照差异、规则提醒、审查历史、错误恢复。
-目前**快照差异、定时任务、规则提醒、审查历史**已完成（含项目编辑接口），只剩错误恢复。M1 留下的欠账
-（项目停用 / 删除、状态示例页）记在 `docs/任务清单.md` 的 M2 段。
+**M2 自动审查阶段已于 2026-10-21 封板**：定时任务、快照差异、规则提醒（含设置页
+提醒阈值动态配置）、审查历史、错误恢复全部完成。下一阶段是 M3 AI 评估（Evidence Pack、
+结构化输出、Zod 校验、证据白名单、纠错、脱敏），当前代码里的 AI 结论仍是假数据。
+M1 留下的欠账（项目停用 / 删除、状态示例页）仍未做，记在 `docs/任务清单.md` 的 M2 段。
 
-### M2 已完成项（截至 2026-10-20）
+### M2 已完成项（截至 2026-10-21）
 
 - [x] 快照差异：后端对比两次成功快照，前端在 Git 审查页底部展示 Git 变化与计划变化摘要。
 - [x] 定时任务骨架：projects 新增三个定时字段；`server/src/jobs/scheduler.ts` 按项目时区注册 node-cron，支持每天 / 工作日 / 每周一三种频率；手动与定时审查共用 `utils/review.ts` 的 `runReview`。
 - [x] 错过补跑：启动时若项目距上次定时执行超过 24 小时，后台异步补跑一次；`runningProjects` 防止补跑与到点触发重复采集。
 - [x] 项目编辑接口 `PUT /api/projects/:id`：只更新传入字段；改 `auto_review_enabled` / `cron_expression` / `timezone` 后就地 `initScheduler({ catchUp: false })` 重载，不用重启后端，也不触发补跑。
 - [x] 设置页定时审查接真实数据：开关、频率、执行时间读写 `auto_review_enabled` / `cron_expression`，时区只展示。
-- [x] 规则提醒 `GET /api/projects/:id/reminders`：四条规则（逾期里程碑、停滞任务、采集失败、未提交变更过多）实时计算，不落表；总览页「需要处理」卡片接该接口。任务的 `PUT` 加「无改动不写库」，避免刷新 `updated_at` 掩盖停滞。
+- [x] 规则提醒 `GET /api/projects/:id/reminders`：四条规则（里程碑临期 / 逾期、停滞任务、采集失败、未提交变更过多）实时计算，不落表；总览页「需要处理」卡片接该接口。阈值存在 projects 表三个字段里，设置页「提醒阈值」可改（数字框 + 天数，采集失败可关）。任务的 `PUT` 加「无改动不写库」，避免刷新 `updated_at` 掩盖停滞。
 - [x] 审查历史：`/report` 列表接 `GET /api/projects/:id/snapshots`（加载 / 失败 / 空三态，时间按今天 / 昨天 / `MM-DD HH:mm` 显示，触发方式与结论都是占位）；`/report/:id` 是单次报告骨架，id 即快照主键。
+- [x] 错误恢复：启动时错过补跑（超过 24 小时）；采集失败落一条 `failed` 快照、不抛异常、不覆盖上一次成功快照的数据，失败原因进 `error_message`。
 
 ### M1 已完成项（截至 2026-10-16）
 
@@ -113,7 +115,7 @@ GitProgressGuard/
 
 ### 后续阶段
 
-- **M2 自动审查（收尾中）**：定时任务、规则提醒、审查历史已完成，错误恢复待做
+- **M2 自动审查（已完成，2026-10-21 封板）**：定时任务、快照差异、规则提醒、审查历史、错误恢复
 - **M2.5 线上仓库监控**：支持输入远程 URL，后台 clone 抓取
 - **M3 AI 评估**：Evidence Pack、结构化输出、Zod 校验、证据白名单、纠错、脱敏
 - **M4 稳定发布**：PWA、移动端打磨、8 个验收场景
@@ -146,6 +148,7 @@ GitProgressGuard/
 - 任务状态枚举：`not_started / in_progress / blocked / done / cancelled`
 - 快照状态：`success / failed`
 - projects 的定时审查字段：`auto_review_enabled`（默认 0）/ `cron_expression`（默认 `0 9 * * 1-5`）/ `last_scheduled_at`（UTC）；老库由 `db.ts` 里的 `ALTER TABLE` 自动补齐
+- projects 的提醒阈值字段：`milestone_reminder_days`（默认 7）/ `task_stale_days`（默认 5）/ `review_failed_reminder_enabled`（默认 1）；同样由 `db.ts` 补列
 - 所有时间存 UTC
 - JSON 字段写入前 `JSON.stringify`，读取后 `JSON.parse`
 
@@ -348,4 +351,4 @@ cd client && npm i <package>
 - 响应式或移动端适配规则变化，更新 `CLAUDE.md` 第六点五节。  
 ---
 
-**一句话**：本文件是 AI 的项目上下文，M1 已收尾，M2 只剩错误恢复。
+**一句话**：本文件是 AI 的项目上下文，M1、M2 已收尾封板，下一阶段是 M3 AI 评估。

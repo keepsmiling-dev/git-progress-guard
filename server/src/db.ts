@@ -37,6 +37,9 @@ db.exec(`
     auto_review_enabled INTEGER NOT NULL DEFAULT 0,
     cron_expression TEXT DEFAULT '0 9 * * 1-5',
     last_scheduled_at TEXT,
+    milestone_reminder_days INTEGER NOT NULL DEFAULT 7,
+    task_stale_days INTEGER NOT NULL DEFAULT 5,
+    review_failed_reminder_enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -124,6 +127,15 @@ const projectColumnMigrations = [
   { name: 'auto_review_enabled', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { name: 'cron_expression', definition: "TEXT DEFAULT '0 9 * * 1-5'" },
   { name: 'last_scheduled_at', definition: 'TEXT' },
+  {
+    name: 'milestone_reminder_days',
+    definition: 'INTEGER NOT NULL DEFAULT 7',
+  },
+  { name: 'task_stale_days', definition: 'INTEGER NOT NULL DEFAULT 5' },
+  {
+    name: 'review_failed_reminder_enabled',
+    definition: 'INTEGER NOT NULL DEFAULT 1',
+  },
 ] as const
 
 for (const column of projectColumnMigrations) {

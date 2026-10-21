@@ -1,7 +1,7 @@
 <template>
-  <!-- 设置页。「定时审查」卡片已接项目级配置（GET / PUT /api/projects/:id），
-       其余卡片仍是 script 里的假数据常量，控件不绑事件、不调接口，
-       Tab 也还没接锚点滚动。
+  <!-- 设置页。「定时审查」和「提醒阈值」两张卡片已接项目级配置
+       （GET / PUT /api/projects/:id），其余卡片仍是 script 里的假数据常量，
+       控件不绑事件、不调接口，Tab 也还没接锚点滚动。
        字段的通用结构（label + 小字说明 + 控件）见 style 里的 .field -->
 
   <div class="settings">
@@ -150,43 +150,51 @@
           </header>
 
           <div class="card-body">
-            <!-- 两个下拉并排，理由同「频率 / 执行时间」：都是「提前多久提醒」 -->
+            <!-- 两个数字框并排，理由同「频率 / 执行时间」：都是「多少天」。
+                 用 input[type=number] 而不是设计稿里的下拉：阈值要允许
+                 用户自己填天数（FR-12），下拉只能选几个预设值 -->
             <div class="field-row">
               <div class="field">
-                <label class="field-label" for="settings-milestone-lead">里程碑提醒</label>
-                <select id="settings-milestone-lead" class="field-control">
-                  <option
-                    v-for="option in milestoneLeadOptions"
-                    :key="option"
-                    :selected="option === milestoneLead"
-                  >
-                    {{ option }}
-                  </option>
-                </select>
+                <label class="field-label" for="settings-milestone-lead">
+                  里程碑提前提醒
+                </label>
+                <div class="field-with-suffix">
+                  <input
+                    id="settings-milestone-lead"
+                    v-model.number="milestoneReminderDays"
+                    class="field-control"
+                    type="number"
+                    min="1"
+                    step="1"
+                  />
+                  <span class="field-suffix">天</span>
+                </div>
               </div>
 
               <div class="field">
-                <label class="field-label" for="settings-stale-task">任务未更新提醒</label>
-                <select id="settings-stale-task" class="field-control">
-                  <option
-                    v-for="option in staleTaskOptions"
-                    :key="option"
-                    :selected="option === staleTask"
-                  >
-                    {{ option }}
-                  </option>
-                </select>
+                <label class="field-label" for="settings-stale-task">
+                  任务未更新提醒
+                </label>
+                <div class="field-with-suffix">
+                  <input
+                    id="settings-stale-task"
+                    v-model.number="taskStaleDays"
+                    class="field-control"
+                    type="number"
+                    min="1"
+                    step="1"
+                  />
+                  <span class="field-suffix">天</span>
+                </div>
               </div>
             </div>
 
             <div class="field field--switch">
               <div class="field-text">
                 <div class="field-label">审查失败提醒</div>
-                <!-- 这句是设计稿上的原文，说的是两件事分开记录。
-                     和「提醒」本身的关系等接接口时再确认 -->
-                <div class="field-hint">Git 采集与 AI 评估失败分开记录</div>
+                <div class="field-hint">关掉后，采集失败只记进审查历史，不再提醒</div>
               </div>
-              <van-switch :model-value="alertOnFailure" />
+              <van-switch v-model="reviewFailedReminder" />
             </div>
           </div>
         </section>
@@ -365,6 +373,13 @@ const timezone = ref('')
    避免这一页把一个界面表达不了的 cron 悄悄改成某个预设频率 */
 const customCron = ref('')
 
+/* 提醒阈值（GET / PUT /api/projects/:id）。
+   数字框清空时 v-model.number 给回空串而不是数字，所以类型是 number | string，
+   保存前统一走 parseDays 校验 */
+const milestoneReminderDays = ref<number | string>(7)
+const taskStaleDays = ref<number | string>(5)
+const reviewFailedReminder = ref(true)
+
 /* loading 初值给 true：请求在 onMounted 里发，组件挂载后到数据回来之前
    会先渲染一次，初值给 false 的话那一次表单会闪一下默认值 */
 const loading = ref(true)
@@ -395,6 +410,15 @@ const timezoneText = computed(() => formatTimezone(timezone.value))
 /* 小时 / 分钟必须是两位数：09:00 而不是 9:0 */
 function pad2(value: number): string {
   return String(value).padStart(2, '0')
+}
+
+/* 阈值天数：必须是 >= 1 的整数。空串（清空输入框）、0、负数、小数都算无效。
+   后端（projects.ts 的 PUT）也按同一口径校验，两边各拦一次：
+   前端给即时提示，后端防绕过界面直接调接口 */
+function parseDays(value: number | string): number | null {
+  if (typeof value === 'string' && value.trim() === '') return null
+  const days = Number(value)
+  return Number.isInteger(days) && days >= 1 ? days : null
 }
 
 /* 把「频率 + 时间」拼成标准的五段 cron：分 时 日 月 星期。
@@ -505,6 +529,11 @@ async function load(): Promise<void> {
     /* 0 / 1 → boolean。只认 1，其余（0、NULL）都当关 */
     scheduleEnabled.value = project.auto_review_enabled === 1
     applyExpression(project.cron_expression)
+    /* 阈值列是 NOT NULL 且建表时有默认值，老库也已经 ALTER 补过，
+       这里拿到的必定是数字；仍然用 ?? 兜一层，防止读到旧版本后端 */
+    milestoneReminderDays.value = project.milestone_reminder_days ?? 7
+    taskStaleDays.value = project.task_stale_days ?? 5
+    reviewFailedReminder.value = project.review_failed_reminder_enabled !== 0
     loadError.value = ''
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : String(err)
@@ -526,6 +555,20 @@ async function handleSave(): Promise<void> {
     return
   }
 
+  /* 阈值先校验再发请求：不清空、不小于 1。同样在按钮左边给出原因，
+     和「请选择执行时间」走同一条提示路径 */
+  const milestoneDays = parseDays(milestoneReminderDays.value)
+  if (milestoneDays === null) {
+    saveError.value = '里程碑提前提醒需要填写不小于 1 的整数天数'
+    return
+  }
+
+  const staleDays = parseDays(taskStaleDays.value)
+  if (staleDays === null) {
+    saveError.value = '任务未更新提醒需要填写不小于 1 的整数天数'
+    return
+  }
+
   saving.value = true
   try {
     /* 只发改动的两栏。后端收到 timezone 以外的定时字段会重载调度器，
@@ -533,12 +576,18 @@ async function handleSave(): Promise<void> {
     const updated = await updateProject(PROJECT_ID, {
       auto_review_enabled: scheduleEnabled.value ? 1 : 0,
       cron_expression: expression,
+      milestone_reminder_days: milestoneDays,
+      task_stale_days: staleDays,
+      review_failed_reminder_enabled: reviewFailedReminder.value ? 1 : 0,
     })
 
     /* 用响应回写表单：后端会做 trim 之类的处理，以后端为准，
        避免界面上显示的和库里存的不一致 */
     scheduleEnabled.value = updated.auto_review_enabled === 1
     applyExpression(updated.cron_expression)
+    milestoneReminderDays.value = updated.milestone_reminder_days ?? 7
+    taskStaleDays.value = updated.task_stale_days ?? 5
+    reviewFailedReminder.value = updated.review_failed_reminder_enabled !== 0
     saveMessage.value = '已保存'
   } catch (err) {
     saveError.value = err instanceof Error ? err.message : String(err)
@@ -558,13 +607,6 @@ onMounted(() => {
 /* 「错过时补跑一次」没有列：后端现在按 last_scheduled_at 固定粗判，
    这一项目前只影响界面，不进 PUT 的请求体 */
 const catchUpEnabled = true
-
-/* 提醒阈值 */
-const milestoneLeadOptions = ['提前 3 天', '提前 7 天', '提前 14 天']
-const milestoneLead = '提前 7 天'
-const staleTaskOptions = ['3 个工作日', '5 个工作日', '10 个工作日']
-const staleTask = '5 个工作日'
-const alertOnFailure = true
 
 /* AI 数据范围。第二项是 CLAUDE.md 技术栈里预留的本地模型（M3 的适配器） */
 const apiModeOptions = ['用户自备 API Key', '本地模型（Ollama）']
@@ -916,6 +958,27 @@ const retention = '90 天'
     background: $color-bg-sidebar;
     cursor: not-allowed;
   }
+}
+
+/* 带单位后缀的数字框：input 和「天」并排，后缀在框外面而不是绝对定位
+   叠在框里——叠进去就得给它留出右侧内边距，还会和数字框自带的
+   上下箭头抢位置（箭头就在右边） */
+.field-with-suffix {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  .field-control {
+    /* 允许收缩：这一栏是两列网格，窄了先压输入框，不压后缀 */
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.field-suffix {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: $color-text-secondary;
 }
 
 /* 原生时间选择器。高度 / 边框 / 圆角都来自 .field-control，

@@ -20,6 +20,12 @@ export interface Project {
   auto_review_enabled: number
   cron_expression: string | null
   last_scheduled_at: string | null
+  /* 提醒阈值（FR-07 / FR-12）：到期前多少天开始提醒、任务多少天没更新算停滞、
+     采集失败是否提醒。两个天数在建表时有默认值且 NOT NULL，
+     采集失败开关是 0 / 1（同 auto_review_enabled） */
+  milestone_reminder_days: number
+  task_stale_days: number
+  review_failed_reminder_enabled: number
   created_at: string
   updated_at: string
 }
@@ -103,6 +109,13 @@ function isValidTimezone(value: string): boolean {
   } catch {
     return false
   }
+}
+
+/* 提醒阈值里的天数。只收正整数：0 和负数对「提前几天」「多少天没更新」
+   没有意义（0 等于只在当天提醒，负数等于永远不提醒，后者该用开关关掉），
+   小数写进 INTEGER 列会被静默截断，所以要求整数 */
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1
 }
 
 /* 这几个字段改了要重载调度器。放在一处，PUT 里判断完就不用再写第二遍 */
@@ -214,6 +227,37 @@ router.put('/:id', (req, res) => {
       return
     }
     patch.cron_expression = expression
+  }
+
+  /* 提醒阈值。改这几个不吃调度器重载：规则提醒是请求时实时算的
+     （server/src/routes/reminders.ts），没有注册进去的定时器要换 */
+  if (body.milestone_reminder_days !== undefined) {
+    if (!isPositiveInteger(body.milestone_reminder_days)) {
+      badRequest(res, 'milestone_reminder_days 必须是正整数', 'milestone_reminder_days')
+      return
+    }
+    patch.milestone_reminder_days = body.milestone_reminder_days
+  }
+
+  if (body.task_stale_days !== undefined) {
+    if (!isPositiveInteger(body.task_stale_days)) {
+      badRequest(res, 'task_stale_days 必须是正整数', 'task_stale_days')
+      return
+    }
+    patch.task_stale_days = body.task_stale_days
+  }
+
+  if (body.review_failed_reminder_enabled !== undefined) {
+    const enabled = body.review_failed_reminder_enabled
+    if (enabled !== 0 && enabled !== 1) {
+      badRequest(
+        res,
+        'review_failed_reminder_enabled 只能是 0 或 1',
+        'review_failed_reminder_enabled'
+      )
+      return
+    }
+    patch.review_failed_reminder_enabled = enabled
   }
 
   const columns = Object.keys(patch)

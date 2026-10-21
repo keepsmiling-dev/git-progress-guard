@@ -33,6 +33,12 @@ export interface Project {
   cron_expression: string | null
   /* 上一次定时执行的时间，UTC；从来没定时跑过是 null */
   last_scheduled_at: string | null
+  /* 提醒阈值（FR-07 / FR-12）。两个天数是正整数、建表默认 7 / 5，
+     采集失败开关是 0 / 1。规则提醒每次请求时现读这三个值
+     （server/src/routes/reminders.ts），这里改完下一次刷新总览就生效 */
+  milestone_reminder_days: number
+  task_stale_days: number
+  review_failed_reminder_enabled: number
   created_at: string
   updated_at: string
 }

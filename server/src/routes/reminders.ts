@@ -4,22 +4,24 @@ import { parseId, requireProject } from '../utils/http'
 
 /* 提醒是实时算出来的，不落表：FR-07 要求的是「对当前计划状态给出提醒」，
    提醒本身没有生命周期（读过、忽略、已处理），存下来只会多一份会过期的数据。
-   等 M3 要做「提醒已处理 / 按项目关闭单项提醒」（FR-07 后半句）时，
-   才需要一张表记用户的选择，那时再建。
+   按项目设阈值、关掉单项提醒（FR-07 / FR-12）也不需要额外的表——
+   阈值就存在 projects 表的三个字段里，每次请求现读。
 
    四条规则，前两条看计划（不依赖首次审查），后两条看最近一次采集：
-   1. 逾期里程碑：到期日已过、状态还不是 done。
-   2. 停滞任务：进行中的任务超过 5 天没有更新。
-   3. 审查失败：最近一条快照是 failed。
+   1. 里程碑临期：未完成且到期日距离今天不超过 milestone_reminder_days 天
+      （已逾期的也算，差值为负同样 <= 阈值）。
+   2. 停滞任务：进行中的任务超过 task_stale_days 天没有更新。
+   3. 审查失败：review_failed_reminder_enabled 为 1 且最近一条快照是 failed。
    4. 未提交变更过多：最近一条成功快照的 changed_files 超过 10 个。 */
 
-// 长时间未更新天数
-const STALE_DAYS = 5
-// 触发「未提交变更较多」的文件数阈值（严格大于才触发）
+// 触发「未提交变更较多」的文件数阈值（严格大于才触发）。
+// 这一条没有做成可配置：FR-07 只要求「超过一定数量」，
+// 而设置页上给出的三项分别是里程碑、停滞任务、采集失败
 const MANY_UNCOMMITTED_CHANGES = 10
 
 type ReminderType =
   | 'overdue_milestone'
+  | 'milestone_due_soon'
   | 'stale_task'
   | 'review_failed'
   | 'many_uncommitted_changes'
@@ -33,9 +35,17 @@ interface Reminder {
   message: string
 }
 
-interface OverdueMilestone {
+interface PendingMilestone {
   title: string
   due_date: string
+}
+
+/* 项目配置。时区用于算「今天」，三个阈值决定前三条规则的触发条件 */
+interface ProjectReminderConfig {
+  timezone: string | null
+  milestone_reminder_days: number
+  task_stale_days: number
+  review_failed_reminder_enabled: number
 }
 
 interface StaleTask {
@@ -50,17 +60,16 @@ interface LatestSnapshot {
 
 const router = Router()
 
-/* due_date 是 'YYYY-MM-DD'，同格式下字典序即日期序，直接和今天的
-   'YYYY-MM-DD' 比字符串就行，不用转日期再比——转过去反而要面对
-   「哪天的零点、哪个时区」这些本来不存在的问题。
-   due_date 可能是 NULL（里程碑允许不填日期），NULL 参与比较恒为假，
-   这里显式排除，让 SQL 的意图和注释一致 */
-const selectOverdueMilestones = db.prepare(`
+/* due_date 是 'YYYY-MM-DD'。阈值是「距离今天还剩几天」，
+   不是固定的「已过期」，所以差值在 JS 里算（见 daysUntil），
+   SQL 只负责筛出未完成、填了日期的里程碑。
+   due_date 可以是 NULL（里程碑允许不填日期），显式排除，
+   否则 NULL 会一路传到差值计算里 */
+const selectPendingMilestones = db.prepare(`
   SELECT title, due_date FROM milestones
   WHERE project_id = ?
     AND status != 'done'
     AND due_date IS NOT NULL
-    AND due_date < ?
   ORDER BY due_date ASC, id ASC
 `)
 
@@ -74,12 +83,16 @@ const selectOverdueMilestones = db.prepare(`
    不走 JS 就没有这个坑。
 
    只算 in_progress：not_started 的任务放再久也不是停滞，是没轮到；
-   把它们算进来，远期任务一建出来就开始响，提醒很快就会被无视 */
+   把它们算进来，远期任务一建出来就开始响，提醒很快就会被无视
+
+   天数走参数而不是拼进 SQL 字符串：这是每个项目自己的配置，
+   拼字符串等于每次请求都要重新 prepare，还多一处注入面。
+   '-' || ? || ' days' 拼出来就是 '-5 days' 这种 SQLite 认的修饰符 */
 const selectStaleTasks = db.prepare(`
   SELECT title FROM tasks
   WHERE project_id = ?
     AND status = 'in_progress'
-    AND updated_at < datetime('now', '-${STALE_DAYS} days')
+    AND updated_at < datetime('now', '-' || ? || ' days')
   ORDER BY updated_at ASC, id ASC
 `)
 
@@ -117,10 +130,13 @@ function parseChangedFiles(raw: string | null): string[] {
   }
 }
 
-/* requireProject 只回 id 和 repo_path，算「今天」要项目时区 */
-const selectProjectTimezone = db.prepare(
-  'SELECT timezone FROM projects WHERE id = ?'
-)
+/* requireProject 只回 id 和 repo_path，算「今天」要项目时区，
+   三条规则要三个阈值。一次查齐，不在下面分几次读同一行 */
+const selectProjectConfig = db.prepare(`
+  SELECT timezone, milestone_reminder_days, task_stale_days,
+         review_failed_reminder_enabled
+  FROM projects WHERE id = ?
+`)
 
 /* 项目时区里的「今天」，'YYYY-MM-DD'。
    必须按项目时区算，不能直接取 UTC 的日期：'Asia/Shanghai' 比 UTC 早 8 小时，
@@ -148,20 +164,47 @@ function todayIn(timezone: string | null): string {
   }
 }
 
+/* 到期日距「今天」还有几天：正数是还没到，0 是今天到期，负数是已逾期。
+   两个都是 'YYYY-MM-DD'，用 Date.UTC 组装成 UTC 零点的毫秒数再相减——
+   两边用的是同一个时区（UTC），差值是完整的天数，不会因为本地时区偏几个小时。
+   不用 new Date('YYYY-MM-DD') 解析：那是按 UTC 解析的，在这条路径上碰巧也对，
+   但这种「碰巧」正是上一段注释里那类坑，显式拆字段更直白。
+
+   格式不对（老数据手改过库）时返回 null，调用方跳过这条，
+   不让一条记录把整个接口打成 500 */
+function daysUntil(today: string, dueDate: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dueDate)
+  if (!match) return null
+  const [, year = '', month = '', day = ''] = match
+  const due = Date.UTC(Number(year), Number(month) - 1, Number(day))
+  const now = Date.UTC(
+    Number(today.slice(0, 4)),
+    Number(today.slice(5, 7)) - 1,
+    Number(today.slice(8, 10))
+  )
+  return Math.round((due - now) / 86_400_000)
+}
+
 // GET /api/projects/:projectId/reminders
 router.get('/:projectId/reminders', (req, res) => {
   const project = requireProject(res, parseId(req.params.projectId))
   if (!project) return
 
   try {
-    const timezone = selectProjectTimezone.get(project.id) as
-      | { timezone: string | null }
+    const config = selectProjectConfig.get(project.id) as
+      | ProjectReminderConfig
       | undefined
-    const today = todayIn(timezone?.timezone ?? null)
+    /* 配置行读不到时用建表默认值兜底（requireProject 刚查过这一行，
+       正常情况下不会走到）。宁可按默认阈值提醒，也不让整个接口 500：
+       提醒算不出来，比阈值用错更糟 */
+    const reminderDays = config?.milestone_reminder_days ?? 7
+    const staleDays = config?.task_stale_days ?? 5
+    const failedEnabled = config?.review_failed_reminder_enabled ?? 1
 
-    const overdue = selectOverdueMilestones.all(project.id, today) as
-      OverdueMilestone[]
-    const stale = selectStaleTasks.all(project.id) as StaleTask[]
+    const today = todayIn(config?.timezone ?? null)
+
+    const pending = selectPendingMilestones.all(project.id) as PendingMilestone[]
+    const stale = selectStaleTasks.all(project.id, staleDays) as StaleTask[]
     const latest = selectLatestSnapshot.get(project.id) as
       | LatestSnapshot
       | undefined
@@ -171,11 +214,46 @@ router.get('/:projectId/reminders', (req, res) => {
 
     const changedFiles = parseChangedFiles(latestSuccess?.changed_files ?? null)
 
+    /* 规则一在 JS 里按差值筛：SQL 里比日期字符串只能表达「早于 / 晚于」，
+       而这里要的是「距今不超过 N 天」，N 又是每个项目自己的配置。
+       已逾期的差值是负数，同样 <= 阈值，所以照样报出来，只是降级前的
+       那一档颜色和文案分开写（逾期是 danger，临期是 warning） */
+    const dueMilestones: Reminder[] = []
+    for (const milestone of pending) {
+      const days = daysUntil(today, milestone.due_date)
+      if (days === null || days > reminderDays) continue
+
+      if (days < 0) {
+        dueMilestones.push({
+          type: 'overdue_milestone',
+          level: 'danger',
+          title: '里程碑逾期',
+          message: `「${milestone.title}」已逾期 ${-days} 天，目标日期 ${milestone.due_date}。`,
+        })
+      } else if (days === 0) {
+        dueMilestones.push({
+          type: 'milestone_due_soon',
+          level: 'danger',
+          title: '里程碑临期',
+          message: `「${milestone.title}」今天到期。`,
+        })
+      } else {
+        dueMilestones.push({
+          type: 'milestone_due_soon',
+          level: 'warning',
+          title: '里程碑临期',
+          message: `「${milestone.title}」还有 ${days} 天到期（目标日期 ${milestone.due_date}）。`,
+        })
+      }
+    }
+
     /* 每条规则自己产出一个最多一条的数组，再摊平拼接：
        规则三、规则四依赖快照，项目刚建（还没审查过）时 latest 是 undefined，
-       这时两条都不触发，不是错误 */
+       这时两条都不触发，不是错误。
+       规则三还要看开关：用户在设置页关掉「审查失败提醒」后，
+       采集失败只是安静地记在快照里，不再出现在「需要处理」里 */
     const failedReview: Reminder[] =
-      latest?.status === 'failed'
+      failedEnabled === 1 && latest?.status === 'failed'
         ? [
             {
               type: 'review_failed',
@@ -199,21 +277,17 @@ router.get('/:projectId/reminders', (req, res) => {
         : []
 
     /* danger 排前面：采集失败和逾期都是「现在就得处理」的。
-       同类之间的顺序由 SQL 的 ORDER BY 决定——逾期按到期日从早到晚
-       （拖得最久的先看），停滞按 updated_at 从早到晚（停得最久的先看） */
+       同类之间的顺序由 selectPendingMilestones / selectStaleTasks 的
+       ORDER BY 决定——里程碑按到期日从早到晚（拖得最久的先看），
+       停滞按 updated_at 从早到晚（停得最久的先看） */
     const reminders: Reminder[] = [
-      ...overdue.map((milestone) => ({
-        type: 'overdue_milestone' as const,
-        level: 'danger' as const,
-        title: '里程碑逾期',
-        message: `「${milestone.title}」已逾期，目标日期 ${milestone.due_date}。`,
-      })),
+      ...dueMilestones,
       ...failedReview,
       ...stale.map((task) => ({
         type: 'stale_task' as const,
         level: 'warning' as const,
         title: '任务停滞',
-        message: `「${task.title}」已超过 ${STALE_DAYS} 天未推进。`,
+        message: `「${task.title}」已超过 ${staleDays} 天未推进。`,
       })),
       ...manyChanges,
     ]
