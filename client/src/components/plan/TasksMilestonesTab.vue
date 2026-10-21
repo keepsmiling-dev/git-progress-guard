@@ -174,222 +174,193 @@
     <!-- 新建由页头（PlanView）的「新建任务」按钮打开，见 script 里的 defineExpose；
          编辑由表格每行的「编辑」按钮打开。两者是同一个弹窗，
          靠 script 里的 editingTaskId 区分（null 是新建）。
-         挂在这一层而不是塞进任务卡片里：卡片是定高 + overflow: hidden 的盒子，
-         而遮罩要盖的是整页，写在卡片里连读起来都像是只盖那一张卡 -->
-    <div v-if="showForm" class="modal-mask">
-      <!-- role/aria-modal 交代这是个模态框：读屏会把底下的内容当背景隐去。
-           aria-labelledby 指向标题，光标进去时念的是「新建任务 / 编辑任务」
-           而不是一堆输入框 -->
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="task-form-title">
-        <header class="modal-header">
-          <h2 id="task-form-title" class="modal-title">
-            {{ isEditing ? '编辑任务' : '新建任务' }}
-          </h2>
-        </header>
-
-        <div class="modal-body">
-          <!-- label 的 for 和控件的 id 一一对应，点文字就能聚焦到那个框。
-               星号跟在文字后面、中间不留空格，间距交给 .field-required -->
-          <div class="field">
-            <label class="field-label" for="task-title">
-              任务标题<span class="field-required">*</span>
-            </label>
-            <input
-              id="task-title"
-              ref="titleInput"
-              v-model="form.title"
-              class="field-control"
-              type="text"
-              placeholder="请输入任务标题"
-            />
-            <!-- 固定 16px 的提示位：没错误时是空的但一直占着，
-                 错误出现和消失都不会把下面的字段推来推去 -->
-            <p class="field-error" role="alert">{{ errors.title }}</p>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="task-status">状态</label>
-            <!-- 用原生 select 而不是自己搭下拉：键盘上下选、读屏念选项、
-                 手机上的滚轮选择器都是浏览器白送的。
-                 选项来自 STATUS_OPTIONS，和表格里的中文映射是同一份数据 -->
-            <select id="task-status" v-model="form.status" class="field-control">
-              <option
-                v-for="option in STATUS_OPTIONS"
-                :key="option.value"
-                :value="option.value"
-              >
-                {{ option.label }}
-              </option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="task-milestone">里程碑</label>
-            <!-- 选项的值绑定写成 :value="null" 而不是 value=""：
-                 表单里这一格是 number | null（见 script 的 TaskForm），
-                 静态的 value="" 经 v-model 交回来的是空字符串，
-                 类型上就不是 null，提交时还得再判一次空串。
-                 第一项当「不关联」用，所以没有单独的中文枚举映射 -->
-            <select id="task-milestone" v-model="form.milestoneId" class="field-control">
-              <option :value="null">不关联里程碑</option>
-              <option
-                v-for="milestone in milestones"
-                :key="milestone.id"
-                :value="milestone.id"
-              >
-                {{ milestone.title }}
-              </option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="task-weight">权重</label>
-            <!-- v-model 不带 .number：值留在字符串形态，提交时再转
-                 （原因见 script 里 form 的注释）。min="0" 管的是上下箭头
-                 和浏览器自带的校验气泡，这里没走表单校验 API，
-                 负数仍要自己拦 -->
-            <input
-              id="task-weight"
-              v-model="form.weight"
-              class="field-control"
-              type="number"
-              min="0"
-            />
-            <p class="field-error" role="alert">{{ errors.weight }}</p>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="task-due">截止日期</label>
-            <!-- 原生日期控件，值就是 'YYYY-MM-DD'，后端原样存进 due_date。
-                 铁律 9 的时区换算是展示层的事，这里只传日期字符串 -->
-            <input id="task-due" v-model="form.dueDate" class="field-control" type="date" />
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="task-criteria">验收标准</label>
-            <textarea
-              id="task-criteria"
-              v-model="form.doneCriteria"
-              class="field-control field-control--tall"
-              placeholder="选填"
-            ></textarea>
-          </div>
-        </div>
-
-        <footer class="modal-footer">
-          <!-- 左边的整体错误不加 v-if 之外的处理：它只在提交失败时出现，
-               而那时用户正盯着这一行，所以它不占固定高度（同 AddProjectView
-               的 .panel-hint）。上面那两处字段提示反过来，占位固定 -->
-          <p v-if="submitError" class="modal-error" role="alert">{{ submitError }}</p>
-          <button type="button" class="btn btn--ghost" @click="closeForm">取消</button>
-          <button
-            type="button"
-            class="btn btn--primary"
-            :disabled="submitting"
-            @click="handleSubmit"
-          >
-            {{ submitting ? '保存中...' : '保存' }}
-          </button>
-        </footer>
+         外壳（遮罩、标题栏、底部按钮区、移动端底部弹出）都在 BaseDialog 里 -->
+    <BaseDialog v-model="showForm" :title="isEditing ? '编辑任务' : '新建任务'">
+      <!-- label 的 for 和控件的 id 一一对应，点文字就能聚焦到那个框。
+           星号跟在文字后面、中间不留空格，间距交给 .field-required -->
+      <div class="field">
+        <label class="field-label" for="task-title">
+          任务标题<span class="field-required">*</span>
+        </label>
+        <input
+          id="task-title"
+          ref="titleInput"
+          v-model="form.title"
+          class="field-control"
+          type="text"
+          placeholder="请输入任务标题"
+        />
+        <!-- 固定 16px 的提示位：没错误时是空的但一直占着，
+             错误出现和消失都不会把下面的字段推来推去 -->
+        <p class="field-error" role="alert">{{ errors.title }}</p>
       </div>
-    </div>
+
+      <div class="field">
+        <label class="field-label" for="task-status">状态</label>
+        <!-- 用原生 select 而不是自己搭下拉：键盘上下选、读屏念选项、
+             手机上的滚轮选择器都是浏览器白送的。
+             选项来自 STATUS_OPTIONS，和表格里的中文映射是同一份数据 -->
+        <select id="task-status" v-model="form.status" class="field-control">
+          <option v-for="option in STATUS_OPTIONS" :key="option.value" :value="option.value">
+            {{ option.label }}
+          </option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="task-milestone">里程碑</label>
+        <!-- 选项的值绑定写成 :value="null" 而不是 value=""：
+             表单里这一格是 number | null（见 script 的 TaskForm），
+             静态的 value="" 经 v-model 交回来的是空字符串，
+             类型上就不是 null，提交时还得再判一次空串。
+             第一项当「不关联」用，所以没有单独的中文枚举映射 -->
+        <select id="task-milestone" v-model="form.milestoneId" class="field-control">
+          <option :value="null">不关联里程碑</option>
+          <option v-for="milestone in milestones" :key="milestone.id" :value="milestone.id">
+            {{ milestone.title }}
+          </option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="task-weight">权重</label>
+        <!-- v-model 不带 .number：值留在字符串形态，提交时再转
+             （原因见 script 里 form 的注释）。min="0" 管的是上下箭头
+             和浏览器自带的校验气泡，这里没走表单校验 API，
+             负数仍要自己拦 -->
+        <input
+          id="task-weight"
+          v-model="form.weight"
+          class="field-control"
+          type="number"
+          min="0"
+        />
+        <p class="field-error" role="alert">{{ errors.weight }}</p>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="task-due">截止日期</label>
+        <!-- 原生日期控件，值就是 'YYYY-MM-DD'，后端原样存进 due_date。
+             铁律 9 的时区换算是展示层的事，这里只传日期字符串 -->
+        <input id="task-due" v-model="form.dueDate" class="field-control" type="date" />
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="task-criteria">验收标准</label>
+        <textarea
+          id="task-criteria"
+          v-model="form.doneCriteria"
+          class="field-control field-control--tall"
+          placeholder="选填"
+        ></textarea>
+      </div>
+
+      <template #footer>
+        <!-- 左边的整体错误不加 v-if 之外的处理：它只在提交失败时出现，
+             而那时用户正盯着这一行，所以它不占固定高度（同 AddProjectView
+             的 .panel-hint）。上面那两处字段提示反过来，占位固定。
+             这一格 flex: 1 占住左边，按钮出现在它右边、位置不跟着跳 -->
+        <p v-if="submitError" class="submit-error" role="alert">{{ submitError }}</p>
+        <button type="button" class="btn btn--ghost" @click="closeForm">取消</button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="submitting"
+          @click="handleSubmit"
+        >
+          {{ submitting ? '保存中...' : '保存' }}
+        </button>
+      </template>
+    </BaseDialog>
 
     <!-- ---------- 六、里程碑弹窗（新建 / 编辑共用） ---------- -->
     <!-- 和上面任务弹窗分开写、不合并成一个通用表单：两边字段不同
          （里程碑有目标日期、没有权重），合并的结果是每个字段都带一句
          「如果不适用就隐藏」，比两份各自直接的表单更难读。
-         外观和结构完全一致（同一批 .modal-* / .field-* 类），
-         改样式只改一处。
+         外壳和任务弹窗一样来自 BaseDialog，两边只是字段不同。
 
          入口两个：页头（PlanView）的「新建里程碑」和每行的「编辑」，
          靠 editingMilestoneId 区分（null 是新建） -->
-    <div v-if="showMilestoneForm" class="modal-mask">
-      <div
-        class="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="milestone-form-title"
-      >
-        <header class="modal-header">
-          <h2 id="milestone-form-title" class="modal-title">
-            {{ isEditingMilestone ? '编辑里程碑' : '新建里程碑' }}
-          </h2>
-        </header>
-
-        <div class="modal-body">
-          <div class="field">
-            <label class="field-label" for="milestone-title">
-              里程碑名称<span class="field-required">*</span>
-            </label>
-            <input
-              id="milestone-title"
-              ref="milestoneTitleInput"
-              v-model="milestoneForm.title"
-              class="field-control"
-              type="text"
-              placeholder="请输入里程碑名称"
-            />
-            <!-- 固定 16px 的提示位，同任务弹窗：错误出现和消失都不会
-                 把下面的字段推来推去 -->
-            <p class="field-error" role="alert">{{ milestoneErrors.title }}</p>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="milestone-status">状态</label>
-            <!-- 选项来自 MILESTONE_STATUS_OPTIONS——只有后端白名单
-                 放行的那三档，见 script 里的注释 -->
-            <select
-              id="milestone-status"
-              v-model="milestoneForm.status"
-              class="field-control"
-            >
-              <option
-                v-for="option in MILESTONE_STATUS_OPTIONS"
-                :key="option.value"
-                :value="option.value"
-              >
-                {{ option.label }}
-              </option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="milestone-due">目标日期</label>
-            <input
-              id="milestone-due"
-              v-model="milestoneForm.dueDate"
-              class="field-control"
-              type="date"
-            />
-          </div>
-
-          <div class="field">
-            <label class="field-label" for="milestone-criteria">验收标准</label>
-            <textarea
-              id="milestone-criteria"
-              v-model="milestoneForm.doneCriteria"
-              class="field-control field-control--tall"
-              placeholder="选填"
-            ></textarea>
-          </div>
-        </div>
-
-        <footer class="modal-footer">
-          <p v-if="msSubmitError" class="modal-error" role="alert">{{ msSubmitError }}</p>
-          <button type="button" class="btn btn--ghost" @click="closeMilestoneForm">
-            取消
-          </button>
-          <button
-            type="button"
-            class="btn btn--primary"
-            :disabled="msSubmitting"
-            @click="handleMilestoneSubmit"
-          >
-            {{ msSubmitting ? '保存中...' : '保存' }}
-          </button>
-        </footer>
+    <BaseDialog
+      v-model="showMilestoneForm"
+      :title="isEditingMilestone ? '编辑里程碑' : '新建里程碑'"
+    >
+      <div class="field">
+        <label class="field-label" for="milestone-title">
+          里程碑名称<span class="field-required">*</span>
+        </label>
+        <input
+          id="milestone-title"
+          ref="milestoneTitleInput"
+          v-model="milestoneForm.title"
+          class="field-control"
+          type="text"
+          placeholder="请输入里程碑名称"
+        />
+        <!-- 固定 16px 的提示位，同任务弹窗：错误出现和消失都不会
+             把下面的字段推来推去 -->
+        <p class="field-error" role="alert">{{ milestoneErrors.title }}</p>
       </div>
-    </div>
+
+      <div class="field">
+        <label class="field-label" for="milestone-status">状态</label>
+        <!-- 选项来自 MILESTONE_STATUS_OPTIONS——只有后端白名单
+             放行的那三档，见 script 里的注释 -->
+        <select id="milestone-status" v-model="milestoneForm.status" class="field-control">
+          <option
+            v-for="option in MILESTONE_STATUS_OPTIONS"
+            :key="option.value"
+            :value="option.value"
+          >
+            {{ option.label }}
+          </option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="milestone-due">目标日期</label>
+        <input
+          id="milestone-due"
+          v-model="milestoneForm.dueDate"
+          class="field-control"
+          type="date"
+        />
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="milestone-criteria">验收标准</label>
+        <textarea
+          id="milestone-criteria"
+          v-model="milestoneForm.doneCriteria"
+          class="field-control field-control--tall"
+          placeholder="选填"
+        ></textarea>
+      </div>
+
+      <template #footer>
+        <p v-if="msSubmitError" class="submit-error" role="alert">{{ msSubmitError }}</p>
+        <button type="button" class="btn btn--ghost" @click="closeMilestoneForm">取消</button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="msSubmitting"
+          @click="handleMilestoneSubmit"
+        >
+          {{ msSubmitting ? '保存中...' : '保存' }}
+        </button>
+      </template>
+    </BaseDialog>
+
+    <!-- ---------- 七、删除确认（替代 window.confirm） ---------- -->
+    <!-- 任务和里程碑共用这一个：同时只会有一个删除待确认，
+         靠 script 里的 askConfirm 把两个删除入口收进同一条路 -->
+    <ConfirmDialog
+      v-if="confirmMessage"
+      title="删除确认"
+      :message="confirmMessage"
+      @confirm="settleConfirm(true)"
+      @cancel="settleConfirm(false)"
+    />
   </div>
 </template>
 
@@ -416,6 +387,8 @@ import {
 import { getProjectStats, type ProjectStats } from '@/api/stats'
 /* 统计方块的形状也跟着组件走：这一页拼出来的四个方块直接喂给 StatsCard，
    字段名只在那一个地方定义 */
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import NoteTip from '@/components/common/NoteTip.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 
@@ -909,21 +882,45 @@ async function handleSubmit(): Promise<void> {
   await loadTasks()
 }
 
+/* ---------- 删除确认框 ---------- */
+/* 原来两处删除都用 window.confirm。换成 ConfirmDialog 是为了和其余弹窗
+   一套外观——原生框在手机上长得像系统弹窗，和页面不是一回事。
+
+   两个删除入口共用一个框：同时只会有一条删除在等答案，所以这里只用
+   一份状态。存的是要问的那句话，空串表示没有待确认的删除；
+   resolve 留着，等用户点完按钮把答案交回给还在 await 的调用方 */
+const confirmMessage = ref('')
+let confirmResolve: ((ok: boolean) => void) | null = null
+
+function askConfirm(message: string): Promise<boolean> {
+  confirmMessage.value = message
+  return new Promise((resolve) => {
+    confirmResolve = resolve
+  })
+}
+
+function settleConfirm(ok: boolean): void {
+  /* 先收框再交答案：调用方拿到 true 之后马上发请求，
+     框不该还挂在屏幕上 */
+  confirmMessage.value = ''
+  const resolve = confirmResolve
+  confirmResolve = null
+  resolve?.(ok)
+}
+
 /* ---------- 删除任务 ---------- */
 /* 表格里每行一个「删除」。发请求前先问一句：删掉就是删掉了，没有回收站 */
 
 async function handleDelete(task: Task): Promise<void> {
-  /* 挡住重复点击，放在 confirm 之前：不然第二次点击还会弹一个确认框，
-     点了「确定」却没反应 */
-  if (deleting.value) {
+  /* 挡住重复点击，放在确认之前：不然第二次点击还会弹一个确认框，
+     点了「确定」却没反应。确认框开着时也不受理另一个删除——
+     一次只有一个 resolve 位，第二个请求会把第一个顶掉，
+     前一个 promise 就永远等不到了 */
+  if (deleting.value || confirmMessage.value) {
     return
   }
 
-  /* 用原生 confirm，不自己搭一层弹窗：需求没给这个框定样式，
-     而自己搭要再写一套遮罩加状态（项目里现在只有表单弹窗那一套）。
-     它自带的两个按钮正好是「确定 / 取消」，键盘操作也是白送的。
-     标题放进「」，中文引号不会和模板字符串的 `` ` `` 打架 */
-  if (!window.confirm(`确定删除任务「${task.title}」吗？`)) {
+  if (!(await askConfirm(`确定删除任务「${task.title}」吗？`))) {
     return
   }
 
@@ -1079,11 +1076,12 @@ async function handleMilestoneSubmit(): Promise<void> {
    由 loadMilestones 成功后顺带刷掉 */
 
 async function handleDeleteMilestone(milestone: Milestone): Promise<void> {
-  if (msDeleting.value) {
+  /* 两个条件同 handleDelete：一份确认状态，两处删除不能同时排队 */
+  if (msDeleting.value || confirmMessage.value) {
     return
   }
 
-  if (!window.confirm(`确定删除里程碑「${milestone.title}」吗？`)) {
+  if (!(await askConfirm(`确定删除里程碑「${milestone.title}」吗？`))) {
     return
   }
 
@@ -1516,84 +1514,11 @@ defineExpose({ openForm, openMilestoneForm })
   color: $color-danger;
 }
 
-/* ---------- 五、弹窗 ---------- */
-/* 遮罩铺满视口。position: fixed 的包含块是视口，所以它不受
-   .tab-content、.card 这些定高 / overflow: hidden 的祖先影响
-   （祖先里也没有 transform 之类会改包含块的属性）。
-   z-index 是项目里第一个——别处都还没有层叠需求，给个明显高的值就够，
-   真正的保证来自「只有这一个定位元素」 */
-.modal-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* 上下留白是给矮窗口的：对话框的 max-height 取这一层的 100%，
-     永远比可视高度矮一截，居中时才不会把上沿顶出屏幕外 */
-  padding: 32px 16px;
-  /* 没有遮罩色变量，拿文字主色当半透明黑用：#1f2329 调淡之后
-     和白底上的纯黑分不出来，不值得为它单开一个变量 */
-  background: rgba($color-text-primary, 0.45);
-}
-
-.modal {
-  display: flex;
-  flex-direction: column;
-  /* 需求给的 480px。max-width 是窄屏的兜底：
-     375px 的屏减掉左右各 16px 只剩 343px，靠它压下去而不是横向滚 */
-  width: 480px;
-  max-width: 100%;
-  max-height: 100%;
-  /* 表单在矮屏幕上由 .modal-body 自己滚，圆角不被内容顶破 */
-  overflow: hidden;
-  background: $color-bg-page;
-  border-radius: 6px;
-}
-
-/* 48px，和下面任务卡片的 .card-header 同高 */
-.modal-header {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  height: 48px;
-  padding: 0 16px;
-  border-bottom: 1px solid $color-border;
-}
-
-.modal-title {
-  /* h2 默认有 margin */
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: $color-text-primary;
-}
-
-/* 字段总高可能超过可视高度（任务那个弹窗有六个字段），
-   所以滚动放在这一层：头部和底部原地不动，只有表单区滚 */
-.modal-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  gap: 6px;
-  padding: 16px;
-  overflow-y: auto;
-}
-
-/* 按钮在右。错误在左，靠 flex: 1 占住左边剩下的位置——
-   它出现时按钮原地不动，不会跟着往左跳 */
-.modal-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex: 0 0 auto;
-  gap: 8px;
-  padding: 12px 16px;
-  border-top: 1px solid $color-border;
-}
-
-.modal-error {
+/* ---------- 六、弹窗底栏里的整体错误 ---------- */
+/* 外壳（遮罩、标题栏、底栏）都由 BaseDialog 提供，这一页只管插槽里
+   这一句：flex: 1 占住底栏左边剩下的位置，它出现时按钮原地不动，
+   不会跟着往左跳 */
+.submit-error {
   flex: 1;
   /* 不加的话长文案会把按钮挤出容器外，加了两行就折行 */
   min-width: 0;
@@ -1603,7 +1528,7 @@ defineExpose({ openForm, openMilestoneForm })
   color: $color-danger;
 }
 
-/* ---------- 五、弹窗里的按钮 ---------- */
+/* ---------- 七、弹窗里的按钮 ---------- */
 /* 和 OverviewView / AddProjectView / PlanView 里的 .btn 是同一套外观，
    这是第四份。scoped 样式不能跨文件复用，抽公共组件要动四个页面，
    现在先各写一份，改样式时四处一起改（PlanView 里记的是同一笔账） */
@@ -1741,11 +1666,10 @@ defineExpose({ openForm, openMilestoneForm })
     min-height: 44px;
   }
 
-  /* 弹窗里的输入框、下拉和两个按钮同理：默认的 36 / 32px 是鼠标尺寸。
-     min-height 优先于 height，所以这里不用改上面那两条具体高度，
-     多行文本的 72px 也不受影响 */
-  .field-control,
-  .btn {
+  /* 弹窗里的输入框、下拉同理：默认的 36px 是鼠标尺寸。
+     min-height 优先于 height，所以这里不用改上面那条具体高度，
+     多行文本的 72px 也不受影响。按钮的 44px 由 BaseDialog 统一给 */
+  .field-control {
     min-height: 44px;
   }
 
