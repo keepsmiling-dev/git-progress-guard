@@ -86,9 +86,10 @@ export interface DiffResult {
   branch_changed?: boolean
   old_branch?: string | null
   new_branch?: string | null
-  /* 两次成功快照之间，状态变为 done 的任务数，以及对应的标题 */
-  tasks_completed?: number
-  tasks_completed_titles?: string[]
+  /* 两次成功快照之间，状态变为 done 的任务。带 id：M3 的 Evidence Pack
+     要按 `task:<id>` 引用，光有标题重名时分不清是哪条。
+     界面要用计数时取 length，不再单发一个和列表对不上号的数 */
+  tasks_completed?: Array<{ id: number; title: string }>
   /* 两次成功快照之间新建的任务数 */
   tasks_added?: number
 }

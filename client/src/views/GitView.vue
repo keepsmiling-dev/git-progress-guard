@@ -430,7 +430,7 @@ function diffFields(result: DiffResult | null) {
     commits: result.commits_added?.length ?? 0,
     filesAdded: result.changed_files_added?.length ?? 0,
     filesRemoved: result.changed_files_removed?.length ?? 0,
-    completed: result.tasks_completed ?? 0,
+    completed: result.tasks_completed?.length ?? 0,
     added: result.tasks_added ?? 0,
     branchChanged: result.branch_changed === true,
     oldBranch: result.old_branch ?? '未知',

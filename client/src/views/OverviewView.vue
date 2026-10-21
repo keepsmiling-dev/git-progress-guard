@@ -220,8 +220,8 @@
                  时 v-if 先算，读代码的人得先知道这条规则才看得懂顺序 -->
             <template v-else>
               <div
-                v-for="(reminder, index) in reminders"
-                :key="index"
+                v-for="reminder in reminders"
+                :key="reminder.source_id"
                 class="todo-item"
               >
                 <div class="todo-title">

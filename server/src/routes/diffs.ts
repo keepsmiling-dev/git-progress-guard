@@ -20,7 +20,7 @@ const selectRecentSuccess = db.prepare(`
    task_history。区间取左开右闭：上一次快照那一刻的状态已经在上一轮里，
    这一轮只数那之后到这次快照为止发生的事 */
 const selectCompletedTasks = db.prepare(`
-  SELECT title FROM tasks
+  SELECT id, title FROM tasks
   WHERE project_id = ?
     AND status = 'done'
     AND updated_at > ?
@@ -98,11 +98,13 @@ router.get('/:projectId/diffs', (req, res) => {
 
     /* 任务变化同样只看这两条快照之间的窗口。时间在库里是
        "YYYY-MM-DD HH:MM:SS" 的 UTC 文本，同一格式下字典序即时间序 */
+    /* 带上 id：M3 的 Evidence Pack 要拿 `task:<id>` 做证据引用，
+       只有标题的话重名任务分不清，也没法进白名单（docs/Agent设计规范.md 2.4） */
     const completedTasks = selectCompletedTasks.all(
       project.id,
       previous.created_at,
       current.created_at
-    ) as { title: string }[]
+    ) as { id: number; title: string }[]
     const addedTasks = countAddedTasks.get(
       project.id,
       previous.created_at,
@@ -123,11 +125,13 @@ router.get('/:projectId/diffs', (req, res) => {
       branch_changed: current.branch !== previous.branch,
       old_branch: previous.branch,
       new_branch: current.branch,
-      tasks_completed: completedTasks.length,
+      /* 是列表不是计数：界面要交代「具体是哪几个任务」，M3 还要按 id 引用。
+         计数用 length 就够，不再单发一个和它对不上号的任务数 */
+      tasks_completed: completedTasks.map((task) => ({
+        id: task.id,
+        title: task.title,
+      })),
       tasks_added: addedTasks.count,
-      /* 标题列表供界面交代「具体是哪几个任务」。
-         它和 tasks_completed 是同一次查询的结果，两个数不会各说各的 */
-      tasks_completed_titles: completedTasks.map((task) => task.title),
     })
   } catch (err) {
     console.error('GET /api/projects/:projectId/diffs failed:', err)

@@ -338,6 +338,7 @@ cd client && npm i <package>
 | `docs/任务清单.md` | 当前待办           |
 | `docs/决策记录.md` | 技术选型和变更     |
 | `docs/接口清单.md` | 接口路径和方法 |
+| `docs/Agent设计规范.md` | M3 AI 评估契约：Evidence Pack、输出 Schema、校验 |
 | `CLAUDE.md`        | 本文件，AI 上下文  |
 
 

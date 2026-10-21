@@ -9,10 +9,13 @@ const BASE_URL = `${API_ORIGIN}/api/projects`
 
 /* 与 GET /api/projects/:projectId/reminders 的数组项一一对应。
    响应体是 snake_case（CLAUDE.md 第八节），但这几个字段本来就是单个单词，
-   所以这里看起来和请求体风格一致，不是转过了。
-   没有 id：提醒是后端实时算出来的，不落表，也就没有主键可发——
-   列表渲染时只能用下标当 key（同一类型的提醒可能有好多条） */
+   所以这里看起来和请求体风格一致，不是转过了。 */
 export interface Reminder {
+  /* 触发这条提醒的记录，形如 `task:12` / `milestone:3` / `snapshot:57`。
+     提醒本身不落表、没有主键，这个引用是它唯一稳定的身份——
+     列表渲染拿它当 key，M3 的证据白名单也用它做引用
+     （格式见 docs/Agent设计规范.md 2.4） */
+  source_id: string
   /* 规则类型：overdue_milestone / stale_task / review_failed / many_uncommitted_changes。
      写 string 而不是四个字面量的联合：多加一条规则时后端先上、前端后跟，
      写成联合类型也不会在运行时拦下新值，只会让前端以为只有这四种。

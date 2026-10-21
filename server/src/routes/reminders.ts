@@ -27,8 +27,18 @@ type ReminderType =
   | 'many_uncommitted_changes'
 type ReminderLevel = 'danger' | 'warning'
 
+/* 触发这条提醒的记录。提醒本身不落表、没有主键，source_id 指向能解释它的
+   那条任务 / 里程碑 / 快照——形状与 docs/Agent设计规范.md 2.4 的 SourceId 一致，
+   M3 的 Evidence Pack 和证据白名单直接拿它做引用。
+   前缀不能省：任务和里程碑的 id 各自独立自增，光凭数字分不清指的是哪个表 */
+type ReminderSourceId =
+  | `task:${number}`
+  | `milestone:${number}`
+  | `snapshot:${number}`
+
 // 规则提醒
 interface Reminder {
+  source_id: ReminderSourceId
   type: ReminderType
   level: ReminderLevel
   title: string
@@ -36,6 +46,7 @@ interface Reminder {
 }
 
 interface PendingMilestone {
+  id: number
   title: string
   due_date: string
 }
@@ -49,10 +60,12 @@ interface ProjectReminderConfig {
 }
 
 interface StaleTask {
+  id: number
   title: string
 }
 
 interface LatestSnapshot {
+  id: number
   status: string
   error_message: string | null
   changed_files: string | null
@@ -66,7 +79,7 @@ const router = Router()
    due_date 可以是 NULL（里程碑允许不填日期），显式排除，
    否则 NULL 会一路传到差值计算里 */
 const selectPendingMilestones = db.prepare(`
-  SELECT title, due_date FROM milestones
+  SELECT id, title, due_date FROM milestones
   WHERE project_id = ?
     AND status != 'done'
     AND due_date IS NOT NULL
@@ -89,7 +102,7 @@ const selectPendingMilestones = db.prepare(`
    拼字符串等于每次请求都要重新 prepare，还多一处注入面。
    '-' || ? || ' days' 拼出来就是 '-5 days' 这种 SQLite 认的修饰符 */
 const selectStaleTasks = db.prepare(`
-  SELECT title FROM tasks
+  SELECT id, title FROM tasks
   WHERE project_id = ?
     AND status = 'in_progress'
     AND updated_at < datetime('now', '-' || ? || ' days')
@@ -99,7 +112,7 @@ const selectStaleTasks = db.prepare(`
 /* 最近一条快照，成功失败都算。created_at 只到秒，同一秒里的两条靠 id DESC 兜底
    （CLAUDE.md 第八节）。规则三要的就是这条记录本身的 status 和出错原因 */
 const selectLatestSnapshot = db.prepare(`
-  SELECT status, error_message, changed_files FROM snapshots
+  SELECT id, status, error_message, changed_files FROM snapshots
   WHERE project_id = ?
   ORDER BY created_at DESC, id DESC
   LIMIT 1
@@ -111,7 +124,7 @@ const selectLatestSnapshot = db.prepare(`
    取最近一条成功快照，报的是「上一次成功采集时看到的样子」，可能已经旧了，
    但比因为几次采集失败就整条规则哑掉要好 */
 const selectLatestSuccessSnapshot = db.prepare(`
-  SELECT changed_files FROM snapshots
+  SELECT id, changed_files FROM snapshots
   WHERE project_id = ? AND status = 'success'
   ORDER BY created_at DESC, id DESC
   LIMIT 1
@@ -209,7 +222,7 @@ router.get('/:projectId/reminders', (req, res) => {
       | LatestSnapshot
       | undefined
     const latestSuccess = selectLatestSuccessSnapshot.get(project.id) as
-      | { changed_files: string | null }
+      | { id: number; changed_files: string | null }
       | undefined
 
     const changedFiles = parseChangedFiles(latestSuccess?.changed_files ?? null)
@@ -225,6 +238,7 @@ router.get('/:projectId/reminders', (req, res) => {
 
       if (days < 0) {
         dueMilestones.push({
+          source_id: `milestone:${milestone.id}`,
           type: 'overdue_milestone',
           level: 'danger',
           title: '里程碑逾期',
@@ -232,6 +246,7 @@ router.get('/:projectId/reminders', (req, res) => {
         })
       } else if (days === 0) {
         dueMilestones.push({
+          source_id: `milestone:${milestone.id}`,
           type: 'milestone_due_soon',
           level: 'danger',
           title: '里程碑临期',
@@ -239,6 +254,7 @@ router.get('/:projectId/reminders', (req, res) => {
         })
       } else {
         dueMilestones.push({
+          source_id: `milestone:${milestone.id}`,
           type: 'milestone_due_soon',
           level: 'warning',
           title: '里程碑临期',
@@ -256,6 +272,8 @@ router.get('/:projectId/reminders', (req, res) => {
       failedEnabled === 1 && latest?.status === 'failed'
         ? [
             {
+              /* 这条规则说的是「最近一次采集失败」，触发它的就是那条失败快照 */
+              source_id: `snapshot:${latest.id}` as const,
               type: 'review_failed',
               level: 'danger',
               title: '仓库采集失败',
@@ -265,9 +283,11 @@ router.get('/:projectId/reminders', (req, res) => {
         : []
 
     const manyChanges: Reminder[] =
-      changedFiles.length > MANY_UNCOMMITTED_CHANGES
+      latestSuccess && changedFiles.length > MANY_UNCOMMITTED_CHANGES
         ? [
             {
+              /* 变更数是照着最近一次成功快照算的，引用那条快照而不是「当前」 */
+              source_id: `snapshot:${latestSuccess.id}` as const,
               type: 'many_uncommitted_changes',
               level: 'warning',
               title: '未提交变更较多',
@@ -284,6 +304,7 @@ router.get('/:projectId/reminders', (req, res) => {
       ...dueMilestones,
       ...failedReview,
       ...stale.map((task) => ({
+        source_id: `task:${task.id}` as const,
         type: 'stale_task' as const,
         level: 'warning' as const,
         title: '任务停滞',
