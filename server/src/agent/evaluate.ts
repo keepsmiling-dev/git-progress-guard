@@ -37,11 +37,11 @@ export type EvaluateProjectResult =
 const insertReview = db.prepare(`
   INSERT INTO reviews (
     project_id, snapshot_id, plan_snapshot, trigger_type,
-    ai_status, summary, evidence, risks, next_actions, confidence,
+    ai_status, title, summary, evidence, risks, next_actions, confidence,
     model_id, rule_version, data_scope, error_message
   ) VALUES (
     @projectId, @snapshotId, @planSnapshot, @triggerType,
-    @aiStatus, @summary, @evidence, @risks, @nextActions, @confidence,
+    @aiStatus, @title, @summary, @evidence, @risks, @nextActions, @confidence,
     @modelId, @ruleVersion, @dataScope, @errorMessage
   )
 `)
@@ -52,6 +52,7 @@ interface ReviewInsert {
   planSnapshot: string
   triggerType: ReviewTrigger
   aiStatus: string
+  title: string | null
   summary: string | null
   evidence: string | null
   risks: string | null
@@ -106,6 +107,7 @@ function recordSuccess(
     ...baseInsert(pack, options),
     aiStatus: evaluation.status,
     // JSON 字段写入前 stringify（CLAUDE.md 第五节）
+    title: evaluation.title,
     summary: evaluation.summary,
     evidence: JSON.stringify(evaluation.evidence),
     risks: JSON.stringify(evaluation.risks),
@@ -125,6 +127,7 @@ function recordFailure(
   const info = insertReview.run({
     ...baseInsert(pack, options),
     aiStatus: '评估不可用',
+    title: null,
     summary: null,
     evidence: null,
     risks: null,

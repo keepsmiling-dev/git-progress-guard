@@ -93,6 +93,7 @@ db.exec(`
     plan_version TEXT,
     trigger_type TEXT NOT NULL DEFAULT 'manual',
     ai_status TEXT,
+    title TEXT,
     summary TEXT,
     evidence TEXT,
     risks TEXT,
@@ -161,4 +162,22 @@ for (const column of projectColumnMigrations) {
   if (projectColumns.has(column.name)) continue
   db.exec(`ALTER TABLE projects ADD COLUMN ${column.name} ${column.definition}`)
   console.log(`[DB] projects 表补列：${column.name}`)
+}
+
+/* reviews 的补列同理。title 是 2026-10-22 加的（Agent设计规范 3.1）：
+   报告页的大字标题。原先只能拿 summary 的第一句，带铺垫、不够凝练，
+   所以让模型单独给一句 20 字内的结论。老库里已有的 reviews 没有这个值，
+   读出来是 NULL，前端按「无标题」降级，不回填 */
+const reviewColumns = new Set(
+  (db.prepare('PRAGMA table_info(reviews)').all() as { name: string }[]).map(
+    (column) => column.name
+  )
+)
+
+const reviewColumnMigrations = [{ name: 'title', definition: 'TEXT' }] as const
+
+for (const column of reviewColumnMigrations) {
+  if (reviewColumns.has(column.name)) continue
+  db.exec(`ALTER TABLE reviews ADD COLUMN ${column.name} ${column.definition}`)
+  console.log(`[DB] reviews 表补列：${column.name}`)
 }

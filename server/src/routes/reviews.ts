@@ -1,4 +1,7 @@
 import { Router } from 'express'
+import { db } from '../db'
+import type { Evaluation } from '../agent/schema'
+import type { DataScope } from '../agent/types'
 import { parseId, requireProject } from '../utils/http'
 import { runReview } from '../utils/review'
 
@@ -33,6 +36,117 @@ router.post('/:projectId/review', async (req, res) => {
   } catch (err) {
     console.error('POST /api/projects/:projectId/review failed:', err)
     res.status(500).json({ error: '审查失败' })
+  }
+})
+
+/* ---------- 单次报告的 AI 结论 ---------- */
+  
+/* reviews 表的一行。JSON 列同样写成 string 而不是数组，
+   让「忘了 parse」在类型上过不去（见 utils/response.ts 的同一约定）。
+
+   title 是 2026-10-22 加的：报告页的大字标题，模型单独给的一句 20 字内的结论。
+   老库里的行没有这个值，读出来是 NULL，前端降级到 summary */
+interface ReviewRow {
+  id: number
+  project_id: number
+  snapshot_id: number
+  trigger_type: string
+  ai_status: string | null
+  title: string | null
+  summary: string | null
+  evidence: string | null
+  risks: string | null
+  next_actions: string | null
+  confidence: string | null
+  model_id: string | null
+  rule_version: string | null
+  data_scope: string | null
+  error_message: string | null
+  created_at: string
+}
+
+/* 对外的形状：JSON 列还原成结构，字段类型直接取 Evaluation，
+   不在这里手抄一份——契约改字段时（Agent设计规范 3.2）这边跟着变 */
+interface ReviewResponse
+  extends Omit<
+    ReviewRow,
+    'evidence' | 'risks' | 'next_actions' | 'confidence' | 'data_scope'
+  > {
+  evidence: Evaluation['evidence'] | null
+  risks: Evaluation['risks'] | null
+  next_actions: Evaluation['next_actions'] | null
+  confidence: Evaluation['confidence'] | null
+  data_scope: DataScope[] | null
+}
+
+/* 与 utils/response.ts 同理：不吞 JSON.parse 的异常。这些列只由
+   agent/evaluate.ts 写入，要么 NULL，要么是 stringify 出来的合法 JSON；
+   解析失败说明库被外部改过，该让 500 暴露出来 */
+function parseJsonColumn<T>(raw: string | null): T | null {
+  return raw === null ? null : (JSON.parse(raw) as T)
+}
+
+function toReviewResponse(row: ReviewRow): ReviewResponse {
+  return {
+    ...row,
+    evidence: parseJsonColumn<Evaluation['evidence']>(row.evidence),
+    risks: parseJsonColumn<Evaluation['risks']>(row.risks),
+    next_actions: parseJsonColumn<Evaluation['next_actions']>(row.next_actions),
+    confidence: parseJsonColumn<Evaluation['confidence']>(row.confidence),
+    data_scope: parseJsonColumn<DataScope[]>(row.data_scope),
+  }
+}
+
+/* 快照必须属于这个项目：光按 snapshot_id 查会让 A 项目的报告页
+   读到 B 项目挂在同一条快照上的结论，前端看不出串了 */
+const selectSnapshotInProject = db.prepare(
+  'SELECT id FROM snapshots WHERE id = ? AND project_id = ?'
+)
+
+/* 一次快照可能有多条 reviews（调试接口、失败后手动重试都会再插一行），
+   取最新一条：报告页展示的是最后一次评估。同秒落的两行靠 id DESC 兜底
+   （CLAUDE.md 第八节：created_at 精度到秒，不带 id 排序时谁在前由查询计划决定） */
+const selectLatestReview = db.prepare(`
+  SELECT id, project_id, snapshot_id, trigger_type, ai_status, title, summary,
+         evidence, risks, next_actions, confidence, model_id, rule_version,
+         data_scope, error_message, created_at
+  FROM reviews
+  WHERE snapshot_id = ?
+  ORDER BY created_at DESC, id DESC
+  LIMIT 1
+`)
+
+/* GET /api/projects/:projectId/snapshots/:snapshotId/review
+
+   按快照取而不是按 review id：前端的 /report/:id 里那个 id 就是快照主键
+   （docs/接口清单.md「审查」），页面手上没有 review id，
+   也不该为了拼 URL 先去列表里找一次 */
+router.get('/:projectId/snapshots/:snapshotId/review', (req, res) => {
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
+
+  const snapshotId = parseId(req.params.snapshotId)
+  if (
+    snapshotId === null ||
+    !selectSnapshotInProject.get(snapshotId, project.id)
+  ) {
+    res.status(404).json({ error: '快照不存在' })
+    return
+  }
+
+  try {
+    const row = selectLatestReview.get(snapshotId) as ReviewRow | undefined
+
+    /* 没有评估过回 200 + null，不回 404：报告页对「还没有结论」有独立的
+       占位状态（结论待生成），而 404 已经被「项目 / 快照不存在」占用。
+       两者都回 404 的话，前端只能靠 error 文案区分，文案一改就静默失效 */
+    res.json(row ? toReviewResponse(row) : null)
+  } catch (err) {
+    console.error(
+      'GET /api/projects/:projectId/snapshots/:snapshotId/review failed:',
+      err
+    )
+    res.status(500).json({ error: '查询 AI 评估失败' })
   }
 })
 

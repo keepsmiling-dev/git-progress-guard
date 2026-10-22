@@ -50,6 +50,15 @@ const NextActionSchema = z.object({
 export const EvaluationSchema = z
   .object({
     status: z.enum(EVALUATION_STATUS),
+    // 报告页的大字标题。summary 的第一句通常带铺垫，直接当标题不够凝练，
+    // 所以单独要一句 20 字内的结论；40 是校验上限，留出润色余量，不是目标长度
+    title: z
+      .string()
+      .min(1)
+      .max(40)
+      .describe(
+        '一句话提炼的核心结论，例如：本周期完成2项任务验收/发现1项里程碑延期风险'
+      ),
     summary: z.string().min(1).max(300),
     evidence: z.array(EvidenceItemSchema).max(12), // 空数组只在「证据不足」下合法
     risks: z.array(RiskSchema).max(5),

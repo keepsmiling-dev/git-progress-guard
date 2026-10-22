@@ -1,7 +1,7 @@
 <template>
   <!-- 单次审查报告详情页（/report/:id，id 即快照主键，由审查历史列表页传入）。
-       标题里的编号来自路由参数；结论、证据、建议四块内容仍是写死的假数据，
-       等 reviews 表接上后，把 script 里的常量换成接口返回值，模板不用动 -->
+       结论卡片接的是 GET /api/projects/:projectId/snapshots/:snapshotId/review；
+       证据 / 待处理 / 本次使用的数据三块仍是占位内容，等各自的口径定下来再接 -->
 
   <div class="report">
     <!-- ---------- 标题区 ---------- -->
@@ -9,12 +9,10 @@
       <div class="page-header-row">
         <div class="page-header-title">
           <h1 class="page-title">审查报告 #{{ reportId }}</h1>
-          <p class="page-subtitle">Atlas 工作台 · 定时审查 · 2026-09-28 09:00</p>
+          <p class="page-subtitle">{{ subtitle }}</p>
         </div>
 
         <div class="page-header-actions">
-          <!-- 反馈结论：打开纠错弹窗，提交后写进 corrections 表（FR-09）。
-               导出仍是占位，还没有对应的接口 -->
           <button
             type="button"
             class="btn btn--ghost"
@@ -27,33 +25,45 @@
       </div>
     </header>
 
-    <!-- ---------- 两栏区（7 : 4.5） ---------- -->
+    <!-- ---------- 两栏区 ---------- -->
     <div class="two-columns">
       <!-- ========== 左栏 ========== -->
       <div class="left-column">
         <!-- ---------- 结论 ---------- -->
         <section class="block conclusion-card">
           <div class="card-body">
-            <!-- 第一行：状态 + 置信度 + 计划版本 -->
-            <div class="conclusion-meta">
-              <span class="status status--on_track">
+            <!-- 第一行：状态 + 置信度。状态点分「绿 / 红 / 灰」三档：
+                 推进中、已完成是绿的；存在风险、停滞、评估不可用是红的；
+                 证据不足（以及将来的未知状态）走中性灰 -->
+            <div v-if="review" class="conclusion-meta">
+              <span class="status" :class="`status--${statusTone}`">
                 <span class="status-dot"></span>
-                按计划推进
+                {{ review.ai_status ?? '结论待生成' }}
               </span>
-              <span class="meta-item">置信度：中</span>
-              <span class="meta-item">计划版本 v8</span>
+              <span v-if="review.confidence" class="meta-item">
+                置信度：{{ review.confidence.level }}
+              </span>
             </div>
 
-            <p class="conclusion-headline">本周期完成 1 项任务验收</p>
-
-            <p class="conclusion-text">
-              过去 24 小时内有 3 个提交进入主分支，其中 2 个对应「报告详情页」任务；
-              里程碑 M2 在本周期通过验收。整体节奏与计划一致，剩余任务集中在移动端适配。
+            <!-- 大字标题：优先用模型给的 title；老行没有这个值时退回「评估已生成」。
+                 还没评估过和评估不可用是另外两种文案，不能让它们也显示成「已生成」 -->
+            <p class="conclusion-headline" :class="{ 'conclusion-headline--muted': headlineMuted }">
+              {{ headline }}
             </p>
 
-            <!-- 建议块：浅黄底 + 橙色左边框，和状态色同源（variables.scss 的 $color-warning） -->
-            <div class="conclusion-tip">
-              <strong>建议今天确认</strong>：任务 #14 的验收记录还没有补上，补齐后本周期完成率会从 83% 升到 92%。
+            <p
+              v-if="bodyText !== ''"
+              class="conclusion-text"
+              :class="{ 'conclusion-text--error': error !== '' }"
+            >
+              {{ bodyText }}
+            </p>
+
+            <!-- 建议块：只取第一条建议。浅黄底 + 橙色左边框，
+                 和状态色同源（variables.scss 的 $color-warning） -->
+            <div v-if="firstAction" class="conclusion-tip">
+              <strong>建议</strong>：{{ firstAction.action }}
+              <template v-if="firstAction.target">（目标：{{ firstAction.target }}）</template>
             </div>
           </div>
         </section>
@@ -180,10 +190,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import NoteTip from '@/components/common/NoteTip.vue'
 import CorrectionDialog from '@/components/report/CorrectionDialog.vue'
+import { getReview, type Review, type ReviewNextAction } from '@/api/reviews'
 
 /* ---------- 当前项目 ---------- */
 /* M1 只跑单项目：这里写死项目 1，和 Git 审查页（GitView）、审查历史页
@@ -200,6 +211,135 @@ const reportId = computed(() => {
   const id = Number(route.params.id)
   return Number.isFinite(id) ? String(id) : '—'
 })
+
+/* ---------- AI 结论 ---------- */
+/* 三态互斥：加载中 / 出错 / 有结果。结果还要再分两种——null 表示这条快照
+   还没评估过（M2 的老快照都是这样），和「评估过但结论不可用」是两回事 */
+const review = ref<Review | null>(null)
+const loading = ref(true)
+const error = ref('')
+
+async function loadReview(): Promise<void> {
+  const snapshotId = Number(route.params.id)
+
+  /* 非数字、0、负数直接当错误，不发请求：后端也会拒，但让它先回 404
+     就分不清是「编号写错」还是「快照被删了」 */
+  if (!Number.isInteger(snapshotId) || snapshotId <= 0) {
+    review.value = null
+    error.value = '报告编号无效'
+    loading.value = false
+    return
+  }
+
+  loading.value = true
+  error.value = ''
+  try {
+    /* null 是合法返回（还没评估过），不抛错；
+       项目或快照不存在、后端 500 才会 reject */
+    review.value = await getReview(PROJECT_ID, snapshotId)
+  } catch (err) {
+    review.value = null
+    error.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    loading.value = false
+  }
+}
+
+/* 监听路由参数，不只在 onMounted 里取一次：/report/1 → /report/2 复用的是
+   同一个组件，onMounted 不会再跑，页面会一直显示上一份结论。
+   immediate 同时顶替了 onMounted 的首屏加载 */
+watch(
+  () => route.params.id,
+  () => {
+    void loadReview()
+  },
+  { immediate: true },
+)
+
+/* ---------- 结论卡片 ---------- */
+type StatusTone = 'success' | 'danger' | 'neutral'
+
+/* 状态点三档色：绿=顺利，红=有问题，灰=没结论 / 证据不足。
+   直接按中文字面量判，不做中英映射——ai_status 落库和接口返回都是中文
+   （Agent设计规范 3.1）。认不出的状态落到中性灰，不染成红色 */
+function toneOf(status: string | null): StatusTone {
+  if (status === '推进中' || status === '已完成') return 'success'
+  if (status === '存在风险' || status === '停滞' || status === '评估不可用') {
+    return 'danger'
+  }
+  return 'neutral'
+}
+
+const statusTone = computed(() => toneOf(review.value?.ai_status ?? null))
+
+/* 大字标题。title 是模型单独提炼的一句话；老库里的行没有这个值，
+   退回「评估已生成」。剩下两种状态各有各的文案：
+   还没有评估不能显示成「已生成」，评估不可用更不能 */
+const headline = computed(() => {
+  if (loading.value) return '正在加载 AI 结论'
+  if (error.value !== '') return 'AI 结论加载失败'
+
+  const current = review.value
+  if (current === null) return '结论待生成'
+  if (current.ai_status === '评估不可用') return 'AI 评估不可用'
+  return current.title ?? '评估已生成'
+})
+
+/* 加载中不写正文：这时多一行「请稍候」只会让首屏闪两下 */
+const bodyText = computed(() => {
+  if (loading.value) return ''
+  if (error.value !== '') return error.value
+
+  const current = review.value
+  if (current === null) return '点右上角重新评估'
+  if (current.ai_status === '评估不可用') {
+    return current.error_message ?? '模型没有返回可用结论，可以稍后重试。'
+  }
+  return current.summary ?? ''
+})
+
+/* 「待生成」「加载中」用灰字，和真正有结论的黑色标题拉开层级；
+   加载失败保持正常字色，错误信息在正文里用红色 */
+const headlineMuted = computed(() => loading.value || (error.value === '' && review.value === null))
+
+/* 建议块只渲染第一条（需求要的是「一句话提示」，不是操作清单） */
+const firstAction = computed<ReviewNextAction | null>(() => {
+  const actions = review.value?.next_actions
+  if (actions === null || actions === undefined || actions.length === 0) return null
+  return actions[0] ?? null
+})
+
+/* ---------- 标题区副标题 ---------- */
+const TRIGGER_TEXT: Record<string, string> = {
+  manual: '手动审查',
+  scheduled: '定时审查',
+}
+
+/* 副标题原来是写死的「定时审查 · 2026-09-28 09:00」，现在跟着结论走。
+   认不出的触发方式原样显示，不兜成「定时」——手动审查被标成定时，
+   会和用户刚在 Git 审查页点过的事对不上 */
+const subtitle = computed(() => {
+  if (loading.value) return '正在加载 AI 结论'
+  if (error.value !== '') return 'AI 结论暂时不可用'
+
+  const current = review.value
+  if (current === null) return '还没有 AI 评估'
+
+  const trigger = TRIGGER_TEXT[current.trigger_type] ?? current.trigger_type
+  return `${trigger} · ${formatUtc(current.created_at)}`
+})
+
+/* reviews.created_at 是 UTC（SQLite 的 datetime('now') 输出带空格、不带时区），
+   补成 T + Z 才是明确的 UTC 时刻（铁律 9），再按浏览器时区显示——
+   项目时区要等接口带上项目信息再换，和 ReportView 的 parseUtc 同一套口径 */
+function formatUtc(createdAt: string): string {
+  const ms = Date.parse(`${createdAt.replace(' ', 'T')}Z`)
+  if (Number.isNaN(ms)) return '—'
+
+  const date = new Date(ms)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 
 /* ---------- 反馈结论 ---------- */
 const correctionVisible = ref(false)
@@ -228,9 +368,12 @@ onBeforeUnmount(() => {
   if (toastTimer !== undefined) clearTimeout(toastTimer)
 })
 
-/* ---------- 假数据 ---------- */
-/* 这一版只搭布局，下面三组都写死。等 reviews 表接上后，
-   下面对应接口字段，模板不用动 */
+/* ---------- 占位数据 ---------- */
+/* 结论卡片已经接真实接口（见上面的 loadReview），这一段只剩另外两块
+   还没接：证据列表、本次使用的数据。它们对应的字段其实已经在
+   Review 里（evidence / data_scope），但展示口径还没定——
+   比如 evidence 的 fact / inference 怎么翻译、data_scope 的七个类别
+   怎么和这里的四行对齐——所以先留着，接的时候模板要一起改 */
 
 /* 证据列表。四列：灰底标签 / 加粗主文字 / 灰色辅文字 / 右侧 id。
    ref 是铁律 6 要求的那条线索：每条结论都能指回任务、里程碑或快照 */
@@ -413,14 +556,15 @@ const sourceRows: SourceRow[] = [
   font-size: 13px;
 }
 
-/* 置信度 / 计划版本：中性的两个数，和上面的状态分开放 */
+/* 置信度：中性的一个数，和上面的状态分开放 */
 .meta-item {
   padding-left: 16px;
   color: $color-text-secondary;
   border-left: 1px solid $color-border;
 }
 
-/* 状态圆点 + 文字。和 OverviewView 里那套几何一致 */
+/* 状态圆点 + 文字。和 OverviewView 里那套几何一致。
+   三档色对应脚本里的 toneOf：绿=顺利，红=有问题，灰=没结论 */
 .status {
   display: inline-flex;
   align-items: center;
@@ -428,8 +572,16 @@ const sourceRows: SourceRow[] = [
   font-size: 14px;
   font-weight: 600;
 
-  &--on_track {
+  &--success {
     color: $color-success;
+  }
+
+  &--danger {
+    color: $color-danger;
+  }
+
+  &--neutral {
+    color: $color-text-secondary;
   }
 }
 
@@ -447,6 +599,13 @@ const sourceRows: SourceRow[] = [
   font-weight: 700;
   line-height: 1.4;
   color: $color-text-primary;
+
+  /* 加载中 / 结论待生成：没有结论时不要用黑色大字，
+     那会让占位文案看起来像一条真实判断 */
+  &--muted {
+    font-weight: 600;
+    color: $color-text-secondary;
+  }
 }
 
 .conclusion-text {
@@ -454,6 +613,11 @@ const sourceRows: SourceRow[] = [
   font-size: 13px;
   line-height: 1.75;
   color: $color-text-regular;
+
+  /* 请求失败：整段是错误原因，用危险色 */
+  &--error {
+    color: $color-danger;
+  }
 }
 
 /* 建议块：浅黄底、橙色左边框。底色由 $color-warning 调淡派生，

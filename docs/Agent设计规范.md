@@ -288,11 +288,12 @@ pack 组装器仍然直接查库，不调用这两个 HTTP 接口——服务端
 
 ## 三、输出定义：Evaluation Schema
 
-### 3.1 六个固定字段
+### 3.1 固定字段
 
 | 字段 | 类型 | 约束 | 落库列 |
 | --- | --- | --- | --- |
 | `status` | 枚举 | 推进中 / 存在风险 / 停滞 / 已完成 / 证据不足 | `reviews.ai_status` |
+| `title` | string | 1–40 字，Prompt 要求 20 字内；一句话核心结论，报告页的大字标题 | `reviews.title` |
 | `summary` | string | 1–300 字，说明本周期发生了什么、与计划的关系 | `reviews.summary` |
 | `evidence` | array | 1–12 条；每条 `type` / `source_id` / `content` | `reviews.evidence` |
 | `risks` | array | 0–5 条；`description` / `severity` / `trigger` / `impact` | `reviews.risks` |
@@ -342,6 +343,11 @@ const NextActionSchema = z.object({
 export const EvaluationSchema = z
   .object({
     status: z.enum(EVALUATION_STATUS),
+    title: z
+      .string()
+      .min(1)
+      .max(40)
+      .describe('一句话提炼的核心结论，例如：本周期完成2项任务验收/发现1项里程碑延期风险'),
     summary: z.string().min(1).max(300),
     evidence: z.array(EvidenceItemSchema).max(12), // 空数组只在「证据不足」下合法
     risks: z.array(RiskSchema).max(5),
@@ -391,6 +397,12 @@ export type Evaluation = z.infer<typeof EvaluationSchema>
 `next_actions.target_id` 同样是为可追溯加的：`target` 是给人看的文字，
 `target_id` 是给校验器看的引用，非空时必须在白名单里。
 纯流程类建议（「补充该任务的完成标准」）允许 `target_id: null`，但要写明 `target`。
+
+`title` 是 2026-10-22 新增的：`summary` 的第一句习惯性带铺垫（「过去 24 小时内……」），
+直接当报告页标题不够凝练。Zod 上限 40、Prompt 要求 20，中间这段差是留给模型措辞的余量——
+按 20 字卡死会把「完成2项任务、发现1项延期风险」这类该说的信息挤掉，而超过 40 字就不是标题了。
+落库走 `reviews.title`（`db.ts` 的补列迁移），报告详情由
+`GET /api/projects/:projectId/snapshots/:snapshotId/review` 返回。
 
 长度上限不是审美问题：没有上限时模型会把 `summary` 写成三段文档，
 前端卡片放不下，`reviews` 的 JSON 也会持续膨胀。

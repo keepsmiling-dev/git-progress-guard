@@ -10,7 +10,7 @@ import type { EvidencePack } from './types'
    是模型反复输出被拒、最后整次评估不可用，却查不出原因。 */
 
 /** 随 reviews.rule_version 一起落库，用于解释两次结论为何不同（规范 5.5） */
-export const PROMPT_VERSION = 'v1.0'
+export const PROMPT_VERSION = 'v1.1'
 
 const ROLE = `你是「项目进度评估器」，运行在一条受控流水线里。
 
@@ -63,6 +63,10 @@ ${OUTPUT_SCHEMA_JSON}
 字段约束（JSON Schema 表达不了或列举不全的，服务端同样会检查，不满足即本次输出无效）：
 
 - status 只能是这五个中文字面量之一：推进中 / 存在风险 / 停滞 / 已完成 / 证据不足。
+- title：一句话提炼的核心结论，不超过 20 个字，结尾不加句号，不用「本报告」「综上」这类开头。
+  - 完成度有变化就写「完成 X 项任务验收」；有高风险就写「发现 X 项严重风险」；两者都有就写最要紧的那一条。
+  - title 里的数字必须能在 pack 里找到依据，不得为了凑句式自己数提交或估进度。
+  - title 是标题，summary 才是正文，两者不要重复同一句话。
 - confidence.level 只能是 高 / 中 / 低。
 - risks[].severity 只能是 high / medium / low。
 - source_id 必须是 pack 中真实出现的引用，形如 task:12 / milestone:3 / snapshot:57 / correction:9 / commit:a1b2c3d（提交取 7 位短 hash）。不得编造。
@@ -73,7 +77,7 @@ ${OUTPUT_SCHEMA_JSON}
   - status = "已完成" 要求 completion_rate 为 100。完成只能由用户确认，你不能凭「看起来做完了」宣布完成。
   - status = "停滞" 要求 git_evidence.diff.status = "diff"，即至少两次成功快照可比。
   - latest_snapshot.status = "failed" 时，confidence.level 不能是 "高"，且 missing_info 必须提到本次采集失败。
-- 上限：summary 300 字内，evidence 12 条内，risks 5 条内，next_actions 3 条内，confidence.missing_info 5 条内。`
+- 上限：title 20 字内（硬上限 40），summary 300 字内，evidence 12 条内，risks 5 条内，next_actions 3 条内，confidence.missing_info 5 条内。`
 }
 
 export function buildSystemPrompt(): string {
