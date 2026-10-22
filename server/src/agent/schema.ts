@@ -1,0 +1,90 @@
+import { z } from 'zod'
+
+/* 评估结论的 Zod 契约，逐条对应 docs/Agent设计规范.md 3.2。
+   这份 schema 有两个用处：
+   1. 服务端校验（validate.ts，尚未接）；
+   2. 生成给模型看的 JSON Schema（prompt.ts）。
+   两处同源，所以这里不写第二份手抄版结构说明（规范 5.6）。 */
+
+export const EVALUATION_STATUS = [
+  '推进中',
+  '存在风险',
+  '停滞',
+  '已完成',
+  '证据不足',
+] as const
+export const CONFIDENCE_LEVEL = ['高', '中', '低'] as const
+export const RISK_SEVERITY = ['high', 'medium', 'low'] as const
+
+/** 与 types.ts 的 SourceId 保持同一形状；提交只认 7 位短 hash */
+export const SOURCE_ID_PATTERN =
+  /^(?:task|milestone|snapshot|correction):\d+|commit:[0-9a-f]{7}$/
+
+const SourceIdSchema = z
+  .string()
+  .regex(SOURCE_ID_PATTERN, 'source_id 必须是 pack 中的合法引用')
+
+const EvidenceItemSchema = z.object({
+  type: z.enum(['fact', 'inference']),
+  source_id: SourceIdSchema,
+  content: z.string().min(1).max(200),
+})
+
+const RiskSchema = z.object({
+  description: z.string().min(1).max(120),
+  severity: z.enum(RISK_SEVERITY),
+  trigger: z.string().min(1).max(200),
+  impact: z.string().min(1).max(200),
+})
+
+const NextActionSchema = z.object({
+  action: z.string().min(1).max(120),
+  target: z.string().min(1).max(80),
+  // 能落到具体对象时必须给引用；纯流程建议（如「补充完成标准」）可为 null
+  target_id: SourceIdSchema.nullable(),
+})
+
+/* superRefine 里的跨字段规则表达不进 JSON Schema（规范 3.4），
+   只在服务端生效，Prompt 里用自然语言再说一遍（prompt.ts 第五段）。
+   z.toJSONSchema 会忽略这一段，生成的结构仍然完整（zod 4.6.5 实测） */
+export const EvaluationSchema = z
+  .object({
+    status: z.enum(EVALUATION_STATUS),
+    summary: z.string().min(1).max(300),
+    evidence: z.array(EvidenceItemSchema).max(12), // 空数组只在「证据不足」下合法
+    risks: z.array(RiskSchema).max(5),
+    next_actions: z.array(NextActionSchema).max(3),
+    confidence: z.object({
+      level: z.enum(CONFIDENCE_LEVEL),
+      missing_info: z.array(z.string().min(1).max(120)).max(5),
+    }),
+  })
+  .superRefine((value, ctx) => {
+    if (value.status === '证据不足') {
+      if (value.confidence.level !== '低') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['confidence', 'level'],
+          message: '「证据不足」时置信度必须是低',
+        })
+      }
+      if (value.confidence.missing_info.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['confidence', 'missing_info'],
+          message: '「证据不足」必须说明缺少哪些信息',
+        })
+      }
+      return
+    }
+
+    if (!value.evidence.some((item) => item.type === 'fact')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['evidence'],
+        message: '非「证据不足」的结论至少需要一条 fact 证据',
+      })
+    }
+  })
+
+export type Evaluation = z.infer<typeof EvaluationSchema>

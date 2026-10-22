@@ -1,3 +1,4 @@
+import 'dotenv/config'
 import express from 'express'
 import checkRouter from './routes/check'
 import overviewRouter from './routes/overview'
