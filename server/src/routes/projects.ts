@@ -1,8 +1,10 @@
 import { Router } from 'express'
 import cron from 'node-cron'
+import { evaluateProject } from '../agent/evaluate'
 import { buildEvidencePack } from '../agent/pack'
 import { db } from '../db'
 import { initScheduler } from '../jobs/scheduler'
+import { getLatestSnapshot } from '../utils/snapshots'
 import {
   badRequest,
   parseId,
@@ -334,6 +336,40 @@ router.get('/:id/debug-pack', async (req, res) => {
   } catch (err) {
     console.error('GET /api/projects/:id/debug-pack failed:', err)
     res.status(500).json({ error: '生成 Evidence Pack 失败' })
+  }
+})
+
+/* 临时调试入口：串一次 pack → prompt → 模型 → 校验 → 落 reviews。
+   返回的 ok / raw 是给调试看的：校验失败时原文照样回给调用方，
+   省得再去翻后端控制台。和正式审查走同一个 evaluateProject，
+   区别只是它复用最近一条快照、由请求方主动触发。
+   接上 security/ 的脱敏，并确认前端不再依赖它之后删掉，理由同 debug-pack */
+// GET /api/projects/:id/debug-evaluate
+router.get('/:id/debug-evaluate', async (req, res) => {
+  const project = requireProject(res, parseId(req.params.id))
+  if (!project) return
+
+  /* reviews.snapshot_id 是 NOT NULL，没有快照就写不进去。
+     这里挂最近一条快照，不重新采集：调试关心的是「模型对当前数据说了什么」，
+     再采一次不会让结论更有意义，反而每次调试都多一条快照历史 */
+  const snapshot = getLatestSnapshot(project.id)
+  if (!snapshot) {
+    res.status(400).json({ error: '这个项目还没有快照，先做一次手动审查' })
+    return
+  }
+
+  try {
+    res.json(
+      await evaluateProject(project.id, {
+        snapshotId: snapshot.id,
+        triggerType: 'manual',
+      })
+    )
+  } catch (err) {
+    console.error('GET /api/projects/:id/debug-evaluate failed:', err)
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'AI 评估失败',
+    })
   }
 })
 

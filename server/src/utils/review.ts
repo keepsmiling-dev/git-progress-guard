@@ -1,3 +1,4 @@
+import { evaluateProject } from '../agent/evaluate'
 import { db } from '../db'
 import { collectSnapshot } from '../git/collector'
 import {
@@ -88,6 +89,24 @@ export async function runReview(
   console.log(
     `[Review] 项目 ${project.id} ${triggerType} 审查完成：快照 ${snapshot.id}（${snapshot.status}）`
   )
+
+  /* 快照落库之后调 AI 评估（规范 4.5：快照先落，AI 结论是附加的）。
+     采集失败也照样评估——pack 里的 latest_snapshot 会标成 failed，
+     模型据此说「本次无有效 Git 数据」，validate.ts 的规则 3 / 4 就是
+     为这种情况准备的（验收场景 5）。
+
+     失败不往外抛：调用方是手动接口和调度器，模型挂了不能把审查报成失败，
+     也不能让调度器把这次执行算作「没跑成」而下一轮补跑。
+     evaluateProject 自己已经把失败写成一条「评估不可用」的 reviews 记录，
+     这里 catch 的只是落库本身出错这类意外 */
+  try {
+    await evaluateProject(project.id, {
+      snapshotId: snapshot.id,
+      triggerType,
+    })
+  } catch (err) {
+    console.error(`[Review] 项目 ${project.id} 的 AI 评估未写入:`, err)
+  }
 
   return toSnapshotResponse(snapshot)
 }

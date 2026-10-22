@@ -1,0 +1,204 @@
+import { db } from '../db'
+import type { ReviewTrigger } from '../utils/review'
+import { callLLM, LLMTimeoutError, MODEL_ID } from './adapter'
+import { buildEvidencePack } from './pack'
+import { buildSystemPrompt, buildUserPrompt, PROMPT_VERSION } from './prompt'
+import type { Evaluation } from './schema'
+import type { EvidencePack } from './types'
+import { validateEvaluation } from './validate'
+
+/* 评估的一次完整执行：pack → prompt → 模型 → 解析 → 校验 → 落库。
+
+   规范 4.3 的重试口径：
+   - 只有「输出不对」才重试（JSON 解析失败、Zod / 白名单 / 一致性不过），
+     第二次把上一轮的原因拼进 user message，让它修而不是重抽；
+   - 只重试一次。两次都不过就写「评估不可用」，不存在部分展示；
+   - 传输层失败（超时、网络、HTTP 错误、没配 key）不重试：重发同一份
+     prompt 拿不到新信息，超时再等一轮会让一次审查拖过一分钟，
+     而定时审查的补跑还可能叠上来。
+
+   失败照样落一条 reviews（规范 4.5）：结论字段为 NULL、ai_status 是
+   「评估不可用」、error_message 记原因。model_id / rule_version /
+   data_scope 仍然写，它们回答「这次是谁、用什么提示词、发了哪些数据」，
+   是排查失败原因必需的（需求第 6 节），不属于结论字段。 */
+
+const MAX_ATTEMPTS = 2
+
+/** 与 reviews.trigger_type 同一取值 */
+export interface EvaluateOptions {
+  snapshotId: number
+  triggerType: ReviewTrigger
+}
+
+export type EvaluateProjectResult =
+  | { ok: true; evaluation: Evaluation; raw: string; reviewId: number }
+  | { ok: false; reason: string; raw: string; reviewId: number }
+
+const insertReview = db.prepare(`
+  INSERT INTO reviews (
+    project_id, snapshot_id, plan_snapshot, trigger_type,
+    ai_status, summary, evidence, risks, next_actions, confidence,
+    model_id, rule_version, data_scope, error_message
+  ) VALUES (
+    @projectId, @snapshotId, @planSnapshot, @triggerType,
+    @aiStatus, @summary, @evidence, @risks, @nextActions, @confidence,
+    @modelId, @ruleVersion, @dataScope, @errorMessage
+  )
+`)
+
+interface ReviewInsert {
+  projectId: number
+  snapshotId: number
+  planSnapshot: string
+  triggerType: ReviewTrigger
+  aiStatus: string
+  summary: string | null
+  evidence: string | null
+  risks: string | null
+  nextActions: string | null
+  confidence: string | null
+  modelId: string
+  ruleVersion: string
+  dataScope: string
+  errorMessage: string | null
+}
+
+/* error_message 落库前再截一次（规范 4.3 上限 500 字）。validate.ts 的
+   校验原因已经截过，但传输层错误带的是服务端返回的片段，长度不受控 */
+function truncate(text: string): string {
+  return text.length <= 500 ? text : `${text.slice(0, 500)}…`
+}
+
+/* plan_snapshot 存 pack 里那份计划，不重新查库：
+   它就是模型这次看到的输入，失败时也能复现「当时判断的是什么」。
+   注意它只含未结束的任务和未完成的里程碑（规范 2.5）——这是有意的，
+   全量计划的历史由 snapshots 和任务自己的 updated_at 承担 */
+function baseInsert(
+  pack: EvidencePack,
+  options: EvaluateOptions
+): Pick<
+  ReviewInsert,
+  | 'projectId'
+  | 'snapshotId'
+  | 'planSnapshot'
+  | 'triggerType'
+  | 'modelId'
+  | 'ruleVersion'
+  | 'dataScope'
+> {
+  return {
+    projectId: pack.project_info.project_id,
+    snapshotId: options.snapshotId,
+    planSnapshot: JSON.stringify(pack.plan_snapshot),
+    triggerType: options.triggerType,
+    modelId: MODEL_ID,
+    ruleVersion: PROMPT_VERSION,
+    dataScope: JSON.stringify(pack.meta.data_scope),
+  }
+}
+
+function recordSuccess(
+  pack: EvidencePack,
+  options: EvaluateOptions,
+  evaluation: Evaluation
+): number {
+  const info = insertReview.run({
+    ...baseInsert(pack, options),
+    aiStatus: evaluation.status,
+    // JSON 字段写入前 stringify（CLAUDE.md 第五节）
+    summary: evaluation.summary,
+    evidence: JSON.stringify(evaluation.evidence),
+    risks: JSON.stringify(evaluation.risks),
+    nextActions: JSON.stringify(evaluation.next_actions),
+    confidence: JSON.stringify(evaluation.confidence),
+    errorMessage: null,
+  } satisfies ReviewInsert)
+
+  return Number(info.lastInsertRowid)
+}
+
+function recordFailure(
+  pack: EvidencePack,
+  options: EvaluateOptions,
+  reason: string
+): number {
+  const info = insertReview.run({
+    ...baseInsert(pack, options),
+    aiStatus: '评估不可用',
+    summary: null,
+    evidence: null,
+    risks: null,
+    nextActions: null,
+    confidence: null,
+    errorMessage: truncate(reason),
+  } satisfies ReviewInsert)
+
+  return Number(info.lastInsertRowid)
+}
+
+export async function evaluateProject(
+  projectId: number,
+  options: EvaluateOptions
+): Promise<EvaluateProjectResult> {
+  const pack = await buildEvidencePack(projectId)
+  const systemPrompt = buildSystemPrompt()
+
+  let raw = ''
+  let reason = ''
+  let retryReason: string | undefined
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      raw = await callLLM(systemPrompt, buildUserPrompt(pack, retryReason))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (err instanceof LLMTimeoutError) {
+        console.warn(`[Agent] 项目 ${projectId} 的模型调用超时，不重试`)
+      } else {
+        console.warn(`[Agent] 项目 ${projectId} 的模型调用失败，不重试：${message}`)
+      }
+      return {
+        ok: false,
+        reason: message,
+        raw,
+        reviewId: recordFailure(pack, options, message),
+      }
+    }
+
+    /* 解析失败也算闸门 1（规范 4.3）：模型吐了围栏、寒暄或截断的 JSON，
+       重试时要告诉它「不是合法 JSON」，否则第二次还是同一个毛病 */
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch (err) {
+      reason = err instanceof Error ? err.message : String(err)
+      retryReason = '输出不是合法 JSON'
+      console.warn(
+        `[Agent] 项目 ${projectId} 第 ${attempt} 次输出不是合法 JSON（${reason}）`
+      )
+      continue
+    }
+
+    /* 白名单用的是发出去的那一份 pack，不是重新组一次的 pack：
+       两次组装之间任务可能被改，重新组会让白名单比模型看到的宽（规范 4.2） */
+    const result = validateEvaluation(parsed, pack)
+    if (result.ok) {
+      const reviewId = recordSuccess(pack, options, result.value)
+      console.log(
+        `[Agent] 项目 ${projectId} 评估完成：${result.value.status}（review ${reviewId}）`
+      )
+      return { ok: true, evaluation: result.value, raw, reviewId }
+    }
+
+    reason = result.reason
+    retryReason = result.reason
+    console.warn(
+      `[Agent] 项目 ${projectId} 第 ${attempt} 次评估未通过校验：${reason}`
+    )
+  }
+
+  const reviewId = recordFailure(pack, options, reason)
+  console.warn(`[Agent] 项目 ${projectId} 两次评估均未通过，记为评估不可用（review ${reviewId}）`)
+
+  return { ok: false, reason, raw, reviewId }
+}
