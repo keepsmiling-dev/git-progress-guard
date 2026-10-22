@@ -200,8 +200,7 @@
           </header>
           <div class="card-body">
             <!-- 四种状态互斥，按「加载 → 失败 → 空 → 列表」排优先级，同其他卡片。
-                 数据来自 GET /api/projects/:id/reminders：提醒是后端实时算出来的，
-                 没有主键，所以列表用下标当 key（同一类型的提醒可能有多条） -->
+                 数据来自 GET /api/projects/:id/reminders：提醒本身不落表、没有主键。 -->
             <div v-if="remindersLoading" class="project-state">加载中...</div>
             <div
               v-else-if="remindersError"
@@ -219,9 +218,11 @@
                  外面套一层 template v-else：v-if 和 v-for 写在同一个元素上
                  时 v-if 先算，读代码的人得先知道这条规则才看得懂顺序 -->
             <template v-else>
+              <!-- key 拼上 type：同一个任务可能同时命中「停滞」和「逾期」两条规则，
+                   只拿 source_id 会撞 key，Vue 按重复 key 更新时会认错行 -->
               <div
                 v-for="reminder in reminders"
-                :key="reminder.source_id"
+                :key="`${reminder.type}:${reminder.source_id}`"
                 class="todo-item"
               >
                 <div class="todo-title">

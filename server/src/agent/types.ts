@@ -121,6 +121,7 @@ export interface ReminderEvidence {
     | 'overdue_milestone'
     | 'milestone_due_soon'
     | 'stale_task'
+    | 'overdue_task'
     | 'review_failed'
     | 'many_uncommitted_changes'
   level: 'danger' | 'warning'

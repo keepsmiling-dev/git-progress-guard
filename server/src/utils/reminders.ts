@@ -1,21 +1,17 @@
 import { db } from '../db'
 import { daysUntil, todayIn } from './time'
 
-/* 规则提醒的计算。原先整段写在 routes/reminders.ts 里，M3 的 Evidence Pack
-   也要这一份结果（docs/Agent设计规范.md 2.3：直接复用同一套计算，
-   不重新实现），所以挪到 utils/——路由只留 HTTP 那一层。
+/* 规则提醒的计算
 
-   提醒是实时算出来的，不落表：FR-07 要求的是「对当前计划状态给出提醒」，
-   提醒本身没有生命周期（读过、忽略、已处理），存下来只会多一份会过期的数据。
-   按项目设阈值、关掉单项提醒（FR-07 / FR-12）也不需要额外的表——
-   阈值就存在 projects 表的三个字段里，每次请求现读。
+   提醒是实时算出来的，不落表：FR-07 要求的是「对当前计划状态给出提醒」
+   阈值、单项提醒开关保存在 projects 表
 
-   四条规则，前两条看计划（不依赖首次审查），后两条看最近一次采集：
-   1. 里程碑临期：未完成且到期日距离今天不超过 milestone_reminder_days 天
-      （已逾期的也算，差值为负同样 <= 阈值）。
+   五条规则：
+   1. 里程碑临期/逾期：未完成且到期日距离今天不超过 milestone_reminder_days 天
    2. 停滞任务：进行中的任务超过 task_stale_days 天没有更新。
    3. 审查失败：review_failed_reminder_enabled 为 1 且最近一条快照是 failed。
-   4. 未提交变更过多：最近一条成功快照的 changed_files 超过 10 个。 */
+   4. 未提交变更过多：最近一条成功快照的 changed_files 超过 10 个。
+   5. 任务逾期：未完成（且未取消）的任务，到期日早于项目时区的今天。 */
 
 // 触发「未提交变更较多」的文件数阈值（严格大于才触发）。
 // 这一条没有做成可配置：FR-07 只要求「超过一定数量」，
@@ -26,6 +22,7 @@ export type ReminderType =
   | 'overdue_milestone'
   | 'milestone_due_soon'
   | 'stale_task'
+  | 'overdue_task'
   | 'review_failed'
   | 'many_uncommitted_changes'
 export type ReminderLevel = 'danger' | 'warning'
@@ -65,6 +62,12 @@ interface ProjectReminderConfig {
 interface StaleTask {
   id: number
   title: string
+}
+
+interface OverdueTask {
+  id: number
+  title: string
+  due_date: string
 }
 
 interface LatestSnapshot {
@@ -108,6 +111,24 @@ const selectStaleTasks = db.prepare(`
     AND status = 'in_progress'
     AND updated_at < datetime('now', '-' || ? || ' days')
   ORDER BY updated_at ASC, id ASC
+`)
+
+/* 任务逾期。「今天」按项目时区算（todayIn），不用 UTC 日期——
+   口径和里程碑规则、界面上的日期保持一致（铁律 9）。
+   done / cancelled 不算：已经收尾的任务谈不上逾期。
+   due_date 可以是 NULL（任务允许不填日期），显式排除。
+
+   这里只做粗筛，真正的「早于今天」在 JS 里用 daysUntil 判：
+   SQL 的字符串比较对格式不对的老数据（比如手改成 '2026/10/01'）没有防线，
+   而 daysUntil 遇到非 'YYYY-MM-DD' 会返回 null，正好跳过。
+   参数走 ?，不拼进 SQL，理由同上面停滞任务 */
+const selectOverdueTasks = db.prepare(`
+  SELECT id, title, due_date FROM tasks
+  WHERE project_id = ?
+    AND status NOT IN ('done', 'cancelled')
+    AND due_date IS NOT NULL
+    AND due_date < ?
+  ORDER BY due_date ASC, id ASC
 `)
 
 /* 最近一条快照，成功失败都算。created_at 只到秒，同一秒里的两条靠 id DESC 兜底
@@ -169,6 +190,7 @@ export function computeReminders(projectId: number): Reminder[] {
 
   const pending = selectPendingMilestones.all(projectId) as PendingMilestone[]
   const stale = selectStaleTasks.all(projectId, staleDays) as StaleTask[]
+  const overdue = selectOverdueTasks.all(projectId, today) as OverdueTask[]
   const latest = selectLatestSnapshot.get(projectId) as
     | LatestSnapshot
     | undefined
@@ -247,12 +269,33 @@ export function computeReminders(projectId: number): Reminder[] {
         ]
       : []
 
+  /* 规则五。daysUntil 返回 null（日期格式不对）或 >= 0（就是今天到期，
+     归临期那一档，不算逾期）的都跳过 */
+  const overdueTasks: Reminder[] = []
+  for (const task of overdue) {
+    const days = daysUntil(today, task.due_date)
+    if (days === null || days >= 0) continue
+
+    overdueTasks.push({
+      source_id: `task:${task.id}` as const,
+      type: 'overdue_task',
+      level: 'danger',
+      title: '任务逾期',
+      message: `「${task.title}」已逾期，目标日期 ${task.due_date}。`,
+    })
+  }
+
   /* danger 排前面：采集失败和逾期都是「现在就得处理」的。
-     同类之间的顺序由 selectPendingMilestones / selectStaleTasks 的
-     ORDER BY 决定——里程碑按到期日从早到晚（拖得最久的先看），
-     停滞按 updated_at 从早到晚（停得最久的先看） */
-  return [
+     同类之间的顺序由 selectPendingMilestones / selectOverdueTasks /
+     selectStaleTasks 的 ORDER BY 决定——里程碑和任务都按到期日从早到晚
+     （拖得最久的先看），停滞按 updated_at 从早到晚（停得最久的先看）。
+
+     最后的 sort 只为把 danger 拎到前面：里程碑那条规则一个循环里既产出
+     逾期（danger）也产出临期（warning），不排序时一个三天后到期的里程碑
+     会排在已逾期的任务前面。V8 的 sort 是稳定的，同级别之间保持上面拼进去的顺序 */
+  const reminders: Reminder[] = [
     ...dueMilestones,
+    ...overdueTasks,
     ...failedReview,
     ...stale.map((task) => ({
       source_id: `task:${task.id}` as const,
@@ -263,4 +306,9 @@ export function computeReminders(projectId: number): Reminder[] {
     })),
     ...manyChanges,
   ]
+
+  return reminders.sort((a, b) => {
+    const rank = (item: Reminder) => (item.level === 'danger' ? 0 : 1)
+    return rank(a) - rank(b)
+  })
 }

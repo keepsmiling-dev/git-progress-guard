@@ -16,9 +16,10 @@ export interface Reminder {
      列表渲染拿它当 key，M3 的证据白名单也用它做引用
      （格式见 docs/Agent设计规范.md 2.4） */
   source_id: string
-  /* 规则类型：overdue_milestone / stale_task / review_failed / many_uncommitted_changes。
-     写 string 而不是四个字面量的联合：多加一条规则时后端先上、前端后跟，
-     写成联合类型也不会在运行时拦下新值，只会让前端以为只有这四种。
+  /* 规则类型：overdue_milestone / milestone_due_soon / stale_task / overdue_task /
+     review_failed / many_uncommitted_changes。
+     写 string 而不是字面量的联合：多加一条规则时后端先上、前端后跟，
+     写成联合类型也不会在运行时拦下新值，只会让前端以为只有这几种。
      真要按类型分支时再按字面量判 */
   type: string
   /* 只有这两档，界面靠它定圆点颜色。后端目前也只发这两个值 */

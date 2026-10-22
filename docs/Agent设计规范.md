@@ -199,7 +199,7 @@ export interface SnapshotDiffEvidence {
 
 export interface ReminderEvidence {
   source_id: SourceId             // 触发提醒的任务 / 里程碑 / 快照
-  type: 'overdue_milestone' | 'milestone_due_soon' | 'stale_task'
+  type: 'overdue_milestone' | 'milestone_due_soon' | 'stale_task' | 'overdue_task'
       | 'review_failed' | 'many_uncommitted_changes'
   level: 'danger' | 'warning'
   title: string
