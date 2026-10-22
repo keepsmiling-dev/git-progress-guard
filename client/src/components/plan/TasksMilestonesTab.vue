@@ -1109,63 +1109,20 @@ defineExpose({ openForm, openMilestoneForm })
 <style scoped lang="scss">
 @use '@/styles/variables' as *;
 
-/* 四块内容纵向排列，各占多高由下面各自的 flex / height 决定。
-   不写 padding：外层 .content（MainLayout）已经有 $content-padding 的
-   24px 内边距，这里再加一次会变成 48px，与设计稿不符 */
 .tab-content {
   display: flex;
   flex-direction: column;
-  /* 四块之间 16px。比页面级的 24px 紧一档：
-     这几块是同一件事的几个切面，挨近一点更像一组 */
   gap: 16px;
-  /* 高度锁在 .tab-panel 给的那一格上，不随内容变高。
-     .tab-panel 的高度来自 .plan 的 100%（再往上是 .content），
-     是个确定高度，所以这个百分比有参照。
-
-     这一条是下面两个百分比高度成立的前提：百分比要有一个「按谁的百分之几」
-     才谈得上计算，这个 100% 就是那个参照物。容器高度不定（比如窄屏下
-     .content 退回 auto）时，子项的百分比高度一律失效、退回内容高度 */
   height: 100%;
   /* 不能省：不加的话自动最小高度等于内容高度，内容一多就把外层顶高，
      固定高度当场失效 */
   min-height: 0;
-  /* 刻意不写 overflow：这一层不滚。
-     滚动条只出现在两张卡片的表格区里，否则会变成
-     「外层先滚一段、再在卡片里滚一段」的两重滚动 */
 }
 
-/* ---------- 一、统计方块 ---------- */
-/* 外观和内部排布都在 StatsCard 里（三个页面共用）。
-   这一页要覆盖的只有高度：那两页是 104px 定值，这里按容器高度的百分比算
-   （.tab-content 有确定的 100%），上下限两头兜底——窗口矮时不低于 80px，
-   高时不超过 110px，中间那段区间里按 13.5% 走。
-   注意下限 80px < 内容实际需要的约 102px（标签 12px + 数值 22px +
-   说明 11px + 上下各 16px 内边距）。窗口矮到这个下限时说明那行会被裁掉，
-   这是「高度必须有界」换来的一致性，见交付说明。
-
-   选择器多写一层 .tab-content >：StatsCard 自己也有一条 .stats-card 的高度规则，
-   两份样的特异性本来就相同（类 + scoped 属性），谁生效取决于样式注入顺序。
-   多这一层就是把它压过去，不依赖那个顺序 */
-// .tab-content > .stats {
-//   height: 13.5%;
-//   min-height: 80px;
-//   max-height: 110px;
-// }
-
 /* ---------- 二、三、卡片 ---------- */
-/* 两张卡片外观完全一样，规则只写一份 */
 .card {
   display: flex;
   flex-direction: column;
-  /* 高度按容器高度的百分比算，两张卡取同一个值、所以一样高。
-     这里不能留 flex: 1：flex: 1 的意思是 flex-basis: 0%，而 flex 主轴尺寸
-     优先取 basis、不看 height——留着它，下面这行 height 会被无声忽略，
-     卡片又变回「等分剩余」。所以这里不写 flex，让 flex-basis 保持默认的
-     auto，height 才有话语权。
-     下限 160px／上限 260px 同样是两头兜底；
-     这里写了显式的 min-height，就不再触发「自动最小尺寸 = 内容高」那条规则，
-     卡片可以被压到比内容矮，于是滚动条落在下面的 .table-scroll 上（要的就是这个）。
-     overflow: hidden 兜住圆角，并让标题栏底部的分割线能顶到卡片左右边缘 */
   height: 35%;
   min-height: 160px;
   max-height: 260px;
@@ -1191,7 +1148,6 @@ defineExpose({ openForm, openMilestoneForm })
 }
 
 .card-title {
-  /* h2 默认有 margin */
   margin: 0;
   font-size: 14px;
   font-weight: 600;
@@ -1221,10 +1177,6 @@ defineExpose({ openForm, openMilestoneForm })
 .card-body {
   display: flex;
   flex-direction: column;
-  /* 吃掉卡片里标题栏之外的高度。
-     这一条不能省：不写 flex 的话 basis 是 auto，本层高度就等于自身内容高，
-     里面 .table-scroll 的 flex: 1 没有确定高度可分，会塌成 0 高，
-     行全被 overflow: hidden 吃掉 */
   flex: 1;
   /* 同 .card：不加的话自动最小高度等于内容高度，滚动区撑不出来 */
   min-height: 0;

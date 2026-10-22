@@ -45,8 +45,6 @@ function zonedNow(timezone: string | null, now: Date): ZonedNow {
 
 /* 项目时区里的「今天」，'YYYY-MM-DD'。
    必须按项目时区算，不能直接取 UTC 的日期：'Asia/Shanghai' 比 UTC 早 8 小时，
-   UTC 还是 10-19 晚上时上海已经是 10-20 早上，这个窗口里用 UTC 日期，
-   昨天到期的里程碑要再等 8 小时才会被报出来。
    界面上的日期也是按项目时区展示的（铁律 9），两处口径必须一致 */
 export function todayIn(
   timezone: string | null,

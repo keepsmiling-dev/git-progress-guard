@@ -19,9 +19,6 @@ import type {
 } from './types'
 
 /* Evidence Pack 组装器。契约见 docs/Agent设计规范.md 第二节。
-   只读数据库，不调采集、不调 HTTP 接口、不写库。所有能算的数字
-   （完成率、天数差、变更数量）都在这里算好再放进去——模型不参与算数，
-   就不会算错，也不会拿它算出来的数字反驳真相（规范 2.1）。
 
    数据缺失一律用 null 或 []：没有快照和「0 个提交」是两回事，
    合并成一个会让模型把「还没审查过」读成「仓库没活动」（规范 2.1 / 2.6）。 */
@@ -177,6 +174,7 @@ function parseJsonLines(raw: string | null): string[] | null {
   return raw === null ? null : (JSON.parse(raw) as string[])
 }
 
+// 快照记录转成agent的证据对象
 function toSnapshotEvidence(row: SnapshotRow): SnapshotEvidence {
   const commits = parseJsonLines(row.recent_commits) ?? []
   const changedFiles = parseJsonLines(row.changed_files)
@@ -321,9 +319,7 @@ function toCorrections(projectId: number): CorrectionEvidence[] {
 export async function buildEvidencePack(
   projectId: number
 ): Promise<EvidencePack> {
-  /* 一次取定「现在」，后面所有时间字段都以它为准：
-     local_now、utc_now 和 generated_at 各自 new Date() 的话，
-     跨分钟的边界上会出现三个互相差一分钟的时间戳 */
+  /* 一次取定「现在」，后面所有时间字段都以它为准 */
   const now = new Date()
 
   const project = selectProject.get(projectId) as ProjectPackRow | undefined
