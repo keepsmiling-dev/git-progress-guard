@@ -50,16 +50,26 @@ const NextActionSchema = z.object({
 export const EvaluationSchema = z
   .object({
     status: z.enum(EVALUATION_STATUS),
-    // 报告页的大字标题。summary 的第一句通常带铺垫，直接当标题不够凝练，
-    // 所以单独要一句 20 字内的结论；40 是校验上限，留出润色余量，不是目标长度
+    /* 报告页的大字标题。summary 的第一句通常带铺垫，直接当标题不够凝练，
+       所以单独要一句结论。这里的 40 只是形状上限，真正的口子在
+       validate.ts 的 20 字硬上限（prompt 要求 15 字内）：
+       模型偶尔会把两句拼一起，靠 maxLength 直接判整次输出无效太糙，
+       留给 validate 带一句可操作的提示去重试 */
     title: z
       .string()
       .min(1)
       .max(40)
       .describe(
-        '一句话提炼的核心结论，例如：本周期完成2项任务验收/发现1项里程碑延期风险'
+        '一句话说清本周期发生了什么，15 字内，必须带「本周期」，例如：本周期完成2项任务验收／本周期无更新／连续3天无任务更新'
       ),
-    summary: z.string().min(1).max(300),
+    /* 100 字和 prompt 的 SUMMARY_RULES 同一口径，不再留润色余量：
+       上限放宽的结果是模型稳定写超，报告页正文变长，而 prompt 里的
+       「100 字」变成一句没人执行的话。超长时这里先拒，validate.ts 的
+       checkSummary 兜底并给出可操作的提示 */
+    summary: z
+      .string()
+      .min(1)
+      .max(100, '超过 100 字上限，请压缩到 100 字以内重试'),
     evidence: z.array(EvidenceItemSchema).max(12), // 空数组只在「证据不足」下合法
     risks: z.array(RiskSchema).max(5),
     next_actions: z.array(NextActionSchema).max(3),

@@ -9,13 +9,10 @@ import { daysUntil, todayIn } from './time'
    五条规则：
    1. 里程碑临期/逾期：未完成且到期日距离今天不超过 milestone_reminder_days 天
    2. 停滞任务：进行中的任务超过 task_stale_days 天没有更新。
-   3. 审查失败：review_failed_reminder_enabled 为 1 且最近一条快照是 failed。
-   4. 未提交变更过多：最近一条成功快照的 changed_files 超过 10 个。
-   5. 任务逾期：未完成（且未取消）的任务，到期日早于项目时区的今天。 */
+   3. 任务逾期：未完成（且未取消）的任务，到期日早于项目时区的今天。
+   4. 审查失败：review_failed_reminder_enabled 为 1 且最近一条快照是 failed。
+   5. 未提交变更过多：最近一条成功快照的 changed_files 超过 10 个。*/
 
-// 触发「未提交变更较多」的文件数阈值（严格大于才触发）。
-// 这一条没有做成可配置：FR-07 只要求「超过一定数量」，
-// 而设置页上给出的三项分别是里程碑、停滞任务、采集失败
 const MANY_UNCOMMITTED_CHANGES = 10
 
 export type ReminderType =
@@ -27,10 +24,8 @@ export type ReminderType =
   | 'many_uncommitted_changes'
 export type ReminderLevel = 'danger' | 'warning'
 
-/* 触发这条提醒的记录。提醒本身不落表、没有主键，source_id 指向能解释它的
-   那条任务 / 里程碑 / 快照——形状与 docs/Agent设计规范.md 2.4 的 SourceId 一致，
-   M3 的 Evidence Pack 和证据白名单直接拿它做引用。
-   前缀不能省：任务和里程碑的 id 各自独立自增，光凭数字分不清指的是哪个表 */
+/* 触发这条提醒的记录
+   以前缀区分提醒类型， id 各自独立自增 */
 export type ReminderSourceId =
   | `task:${number}`
   | `milestone:${number}`
@@ -51,7 +46,7 @@ interface PendingMilestone {
   due_date: string
 }
 
-/* 项目配置。时区用于算「今天」，三个阈值决定前三条规则的触发条件 */
+/* 项目配置 */
 interface ProjectReminderConfig {
   timezone: string | null
   milestone_reminder_days: number

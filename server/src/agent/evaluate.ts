@@ -34,6 +34,37 @@ export type EvaluateProjectResult =
   | { ok: true; evaluation: Evaluation; raw: string; reviewId: number }
   | { ok: false; reason: string; raw: string; reviewId: number }
 
+/* reviews 只存版本号，原文按版本存一份到 prompt_versions：
+   既不用每次审查重复写几 KB，也不至于版本对不上原文。
+
+   已存在同版本号时不覆盖：原文是随代码发布的，重写只会掩盖「改了 prompt
+   却忘了升 PROMPT_VERSION」——那样两次审查的 rule_version 相同、实际发给
+   模型的提示词不同，可追溯性就是假的。所以这里只 warn，让问题在日志里露头 */
+const selectPromptVersion = db.prepare(
+  'SELECT content FROM prompt_versions WHERE version = ?'
+)
+const insertPromptVersion = db.prepare(
+  'INSERT OR IGNORE INTO prompt_versions (version, content) VALUES (?, ?)'
+)
+
+function ensurePromptVersion(version: string, content: string): void {
+  const existing = selectPromptVersion.get(version) as
+    | { content: string }
+    | undefined
+
+  if (existing === undefined) {
+    insertPromptVersion.run(version, content)
+    console.log(`[Agent] 记录提示词版本 ${version}`)
+    return
+  }
+
+  if (existing.content !== content) {
+    console.warn(
+      `[Agent] 提示词内容已改但 PROMPT_VERSION 仍是 ${version}，本次审查无法追溯到实际发送的 prompt，请升版本号`
+    )
+  }
+}
+
 const insertReview = db.prepare(`
   INSERT INTO reviews (
     project_id, snapshot_id, plan_snapshot, trigger_type,
@@ -145,6 +176,10 @@ export async function evaluateProject(
 ): Promise<EvaluateProjectResult> {
   const pack = await buildEvidencePack(projectId)
   const systemPrompt = buildSystemPrompt()
+
+  /* 先记原文再落 reviews：本次无论成功还是失败都会写一条 reviews，
+     两条路径都带 rule_version，原文必须在那一刻就能查到 */
+  ensurePromptVersion(PROMPT_VERSION, systemPrompt)
 
   let raw = ''
   let reason = ''

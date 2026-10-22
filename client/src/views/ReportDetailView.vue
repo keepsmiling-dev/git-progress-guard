@@ -31,6 +31,10 @@
       <div class="left-column">
         <!-- ---------- 结论 ---------- -->
         <section class="block conclusion-card">
+          <header class="card-header">
+            <h2 class="card-title">结论</h2>
+          </header>
+
           <div class="card-body">
             <!-- 第一行：状态 + 置信度。状态点分「绿 / 红 / 灰」三档：
                  推进中、已完成是绿的；存在风险、停滞、评估不可用是红的；

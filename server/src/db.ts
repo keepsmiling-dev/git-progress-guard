@@ -108,6 +108,20 @@ db.exec(`
     FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE
   );
 
+  /* 提示词版本表：reviews.rule_version 存的是 PROMPT_VERSION（如 v1.1），
+     原文按版本号只存一次。不存进 reviews 是避免每次审查重复写几 KB 的
+     system prompt；也不加外键，因为版本原文是随代码发布的常量、不是用户数据，
+     老库里的历史审查本来就没有对应原文，外键反而会让这些行无法保留。
+
+     version 唯一：同一个版本号只允许一份原文。改 prompt 却不升版本号时，
+     evaluate.ts 会打 warn，不会悄悄用旧原文覆盖（见 ensurePromptVersion） */
+  CREATE TABLE IF NOT EXISTS prompt_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version TEXT NOT NULL UNIQUE,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   /* 纠错记录（FR-09）：用户指出某次评估有误时写明原因，后续评估要参考。
      只存文本，不存「改了哪条结论」——M3 的评估还没有落 reviews，
      现在没有稳定的评估行可挂。task_id 是「这条纠错针对哪个任务」，

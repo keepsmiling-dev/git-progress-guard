@@ -27,6 +27,44 @@ function truncate(text: string): string {
     : `${text.slice(0, MAX_REASON_LENGTH)}…`
 }
 
+/* title 的硬上限：prompt 要求 15 字内，这里卡 20（schema 的 maxLength
+   是 40，只是形状上限）。超长标题在报告页会撑成两行，也说明模型没按
+   句式库压缩。按 code point 数，不按 UTF-16 长度——emoji 和扩展区汉字
+   在后者里算两个，模型和用户数的都是一个 */
+const MAX_TITLE_LENGTH = 20
+
+function checkTitle(value: Evaluation): ValidationResult | null {
+  const length = [...value.title].length
+  if (length <= MAX_TITLE_LENGTH) return null
+
+  return {
+    ok: false,
+    reason:
+      `title 有 ${length} 个字，超过硬上限 ${MAX_TITLE_LENGTH} 字。` +
+      'title 只写本周期的一条增量事实，按句式库压到 15 字内' +
+      '（如「本周期完成 2 项任务验收」「本周期无更新」），细节放进 summary。',
+  }
+}
+
+/* summary 的 100 字和 prompt 的 SUMMARY_RULES 同一口径。
+   schema.ts 的 maxLength 现在也是 100，所以超长文本会在 Zod 那道
+   先被拒；这里再检查一次是兜底——schema 以后若为了润色余量放宽，
+   这条不会跟着失效，提示也比 Zod 默认的英文 message 更像给人看的 */
+const MAX_SUMMARY_LENGTH = 100
+
+function checkSummary(value: Evaluation): ValidationResult | null {
+  const length = [...value.summary].length
+  if (length <= MAX_SUMMARY_LENGTH) return null
+
+  return {
+    ok: false,
+    reason:
+      `summary 有 ${length} 个字，超过 ${MAX_SUMMARY_LENGTH} 字上限。` +
+      'summary 只写本周期发生了什么、与计划的关系：' +
+      '砍掉铺垫和复述 title 的内容，保留结论和依据。',
+  }
+}
+
 /* 白名单只从「实际发出去的那份 pack」建，不回查数据库：
    组装和校验之间任务可能被改，回查会让白名单比模型看到的宽，
    模型引用了一个它根本没见过的对象也能过 */
@@ -144,6 +182,14 @@ export function validateEvaluation(
     return { ok: false, reason: truncate(formatIssues(parsed.error)) }
   }
   const value = parsed.data
+
+  /* 闸门 1 的补充：形状对了但标题没压缩，也判无效。
+     放在白名单之前——它是纯文本规则，不需要 pack，先卡掉能少走一步 */
+  const titleIssue = checkTitle(value)
+  if (titleIssue) return titleIssue
+
+  const summaryIssue = checkSummary(value)
+  if (summaryIssue) return summaryIssue
 
   // 闸门 2：引用白名单
   const allowed = buildWhitelist(pack)
