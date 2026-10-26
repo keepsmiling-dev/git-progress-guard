@@ -176,7 +176,7 @@ export interface SnapshotEvidence {
   captured_at: string             // UTC
   branch: string | null
   head: string | null             // 完整 40 位
-  commits: CommitEvidence[]       // 最新 5 条，按时间倒序
+  commits: CommitEvidence[]       // 恒为空数组：历史提交不发，提交证据只走 diff.commits_added
   changed_files_count: number | null   // 工作区 + 暂存区变更数
   untracked_count: number | null
   error_message: string | null    // failed 时的原因
@@ -222,7 +222,7 @@ export interface CorrectionEvidence {
 | `plan_snapshot.completion_rate` | `utils/stats.ts` | 已完成权重 ÷ 非取消权重；分母为 0 时 0 |
 | `plan_snapshot.milestones` | `milestones` | 只取 `status != 'done'`；`days_left` 与提醒路由的 `daysUntil` 同一算法 |
 | `plan_snapshot.tasks` | `tasks` | 只发未结束的（`in_progress` / `not_started` / `blocked`）。`done` 是历史事实，完成率里已算过、`diff.tasks_completed` 负责交代；`cancelled` 不参与完成率，放进去只会诱导模型重算 |
-| `git_evidence.latest_snapshot` | `snapshots` | 最新一条，成功失败都算 |
+| `git_evidence.latest_snapshot` | `snapshots` | 最新一条，成功失败都算；`commits` 恒为空，不传历史提交 |
 | `git_evidence.last_success_snapshot` | `snapshots` | 最新一条 `success`，仅当 latest 为 failed 时出现 |
 | `git_evidence.diff` | `snapshots` ×2 | 与 `GET /api/projects/:id/diffs` 同口径；pack 组装器直接查库，不复用 HTTP 路由的响应 |
 | `system_reminders` | `GET /reminders` 的同一套计算 | 直接复用 `routes/reminders.ts` 的计算函数，不重新实现 |
@@ -235,7 +235,7 @@ export interface CorrectionEvidence {
 | `task:` | `task:12` | 主键 | `plan_snapshot.tasks`、`diff.tasks_completed`、提醒 |
 | `milestone:` | `milestone:3` | 主键 | `plan_snapshot.milestones`、提醒 |
 | `snapshot:` | `snapshot:57` | 主键 | `latest` / `last_success` / `diff.from` / `diff.to` |
-| `commit:` | `commit:a1b2c3d` | 提交行的前 7 位（与 M2 `commitKey` 一致，缩写长度不固定） | `commits`、`diff.commits_added` |
+| `commit:` | `commit:a1b2c3d` | 提交行的前 7 位（与 M2 `commitKey` 一致，缩写长度不固定） | `diff.commits_added` |
 | `correction:` | `correction:9` | 主键 | `user_corrections` |
 
 提交只认前 7 位：`git log --oneline` 的缩写长度会变，整行字符串不能稳定做引用键。
@@ -246,7 +246,7 @@ export interface CorrectionEvidence {
 | --- | --- | --- |
 | `plan_snapshot.tasks` | 50 | 只发未结束的任务（`in_progress` / `not_started` / `blocked`），`done` 和 `cancelled` 不发给模型；按 `in_progress` → `blocked` → `not_started` 排序，同类按 `updated_at DESC` |
 | `plan_snapshot.milestones` | 20 | 按 `due_date` 升序，无日期的排最后 |
-| `latest_snapshot.commits` | 5 | 时间倒序取前 5（采集本身存了 20 条） |
+| `latest_snapshot.commits` | 0 | 恒为空数组：快照里的提交是跨周期的历史，发出去会被模型当成本周期证据。提交只走 `diff.commits_added` |
 | `diff.commits_added` | 5 | 同上，另给 `commits_added_count` 记完整数量 |
 | `user_corrections` | 3 | 最新 3 条 |
 | `changed_files` | 不传文件名 | 只传数量：FR-10 要求最小化采集，文件名属于敏感路径范畴 |

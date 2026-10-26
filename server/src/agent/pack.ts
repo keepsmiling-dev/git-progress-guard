@@ -40,7 +40,6 @@ const FULL_DATA_SCOPE: DataScope[] = [
 /* 数量上限（规范 2.5）。超限按固定优先级取，不随机截断 */
 const MILESTONE_LIMIT = 20
 const TASK_LIMIT = 50
-const SNAPSHOT_COMMIT_LIMIT = 5
 const DIFF_COMMIT_LIMIT = 5
 const CORRECTION_LIMIT = 3
 
@@ -174,9 +173,12 @@ function parseJsonLines(raw: string | null): string[] | null {
   return raw === null ? null : (JSON.parse(raw) as string[])
 }
 
-// 快照记录转成agent的证据对象
+/* 快照记录转成agent的证据对象。
+   快照里的 recent_commits 是最近 20 条历史，跨多个周期，不是「本周期新增」。
+   发出去会让模型把旧账当成本周期证据（出现过「本周期无新增提交」和
+   三条 commit 事实并列的自相矛盾），所以 commits 一律给空数组：
+   提交证据只能来自 diff.commits_added，口径唯一。 */
 function toSnapshotEvidence(row: SnapshotRow): SnapshotEvidence {
-  const commits = parseJsonLines(row.recent_commits) ?? []
   const changedFiles = parseJsonLines(row.changed_files)
 
   return {
@@ -185,9 +187,7 @@ function toSnapshotEvidence(row: SnapshotRow): SnapshotEvidence {
     captured_at: row.created_at,
     branch: row.branch,
     head: row.head,
-    /* 采集本身存了 20 条，这里只取最新的 5 条：够看出最近在动什么，
-       又不至于让 pack 体积失控（规范 2.5） */
-    commits: commits.slice(0, SNAPSHOT_COMMIT_LIMIT).map(toCommitEvidence),
+    commits: [],
     changed_files_count: changedFiles === null ? null : changedFiles.length,
     untracked_count: row.untracked_count,
     error_message: row.error_message,

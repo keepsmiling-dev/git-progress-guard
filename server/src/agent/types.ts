@@ -94,7 +94,7 @@ export interface SnapshotEvidence {
   captured_at: string // UTC
   branch: string | null
   head: string | null // 完整 40 位
-  commits: CommitEvidence[] // 最新 5 条，按时间倒序
+  commits: CommitEvidence[] // 恒为空数组：历史提交不发，提交证据只走 diff.commits_added
   changed_files_count: number | null // 工作区 + 暂存区变更数
   untracked_count: number | null
   error_message: string | null // failed 时的原因
