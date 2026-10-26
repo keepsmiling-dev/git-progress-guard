@@ -18,8 +18,24 @@ const dbPath = path.join(__dirname, '..', 'data.db')
    这一行是防着以后把库挪进子目录；recursive 对已存在的目录是空操作 */
 fs.mkdirSync(path.dirname(dbPath), { recursive: true })
 
-// 新建数据库
-export const db = new Database(dbPath)
+/* timeout 交给 better-sqlite3 设 busy_timeout：另一条连接正在写时，
+   这里最多等 5 秒再报 SQLITE_BUSY，而不是立刻失败。手动审查、定时审查
+   和评估结果落库会同时发生，没有这个等待，PUT /api/tasks/:id 这类
+   短写操作很容易撞上锁直接 500 */
+export const db = new Database(dbPath, { timeout: 5000 })
+
+/* 开启 WAL：读写不互斥，写操作不再阻塞查询。
+   切换 WAL 要拿数据库的排他锁，旧进程还没退干净时会抛 SQLITE_BUSY。
+   这里绝不能让它冒出去：WAL 是写进数据库头的持久设置，这次没切上，
+   下次启动会补上；为了一个可以下次再来的优化把整个服务打死不值当 */
+try {
+  db.pragma('journal_mode = WAL')
+} catch (err) {
+  console.warn(
+    '[DB] WAL 模式启用失败（可能是旧进程未退出），将在下次启动时重试',
+    err instanceof Error ? err.message : String(err)
+  )
+}
 
 // SQLite 默认不开外键，必须手动开
 db.pragma('foreign_keys = ON')
