@@ -1,8 +1,8 @@
 <template>
   <!-- 单次审查报告详情页（/report/:id，id 即快照主键，由审查历史列表页传入）。
-       结论卡片和证据卡片接的是
+       结论 / 证据 / 待处理都接
        GET /api/projects/:projectId/snapshots/:snapshotId/review；
-       待处理 / 本次使用的数据两块仍是占位内容，等各自的口径定下来再接 -->
+       「本次使用的数据」仍是占位内容，等 data_scope 的口径定下来再接 -->
 
   <div class="report">
     <!-- ---------- 标题区 ---------- -->
@@ -64,10 +64,10 @@
               {{ bodyText }}
             </p>
 
-            <!-- 建议块：只取第一条建议。浅黄底 + 橙色左边框，
-                 和状态色同源（variables.scss 的 $color-warning） -->
-            <div v-if="firstAction" class="conclusion-tip">
-              <strong>建议</strong>：{{ firstAction.action }}
+            <!-- 建议块：模型给的一句话方向（老报告退回第一条行动项）。
+                 浅黄底 + 橙色左边框，和状态色同源（variables.scss 的 $color-warning） -->
+            <div v-if="adviceText" class="conclusion-tip">
+              <strong>建议</strong>：{{ adviceText }}
             </div>
           </div>
         </section>
@@ -124,42 +124,81 @@
         <section class="block todo-card">
           <header class="card-header">
             <h2 class="card-title">待处理</h2>
-            <button type="button" class="card-action">打开任务</button>
           </header>
 
           <div class="card-body">
-            <div class="todo-item">
-              <div class="todo-head">
-                <span class="todo-title">完成报告详情页布局</span>
-                <span class="todo-tag">今天到期</span>
+            <!-- 还没有可判断的结论（加载中 / 请求失败 / 没评估过 /
+                 证据不足 / 评估不可用）：不能显示成「运行平稳」，
+                 那是在替模型下判断 -->
+            <p v-if="todoState === 'pending'" class="todo-pending">
+              {{ todoPendingText }}
+            </p>
+
+            <!-- 有结论、但风险和行动项都为空：整块给一个平稳态 -->
+            <div v-else-if="todoState === 'calm'" class="todo-calm">
+              <svg
+                class="todo-calm-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.6" />
+                <path
+                  d="M7.5 12.2 10.6 15.3 16.6 9"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <p class="todo-calm-text">项目运行平稳，暂无需要处理的风险与后续操作</p>
+            </div>
+
+            <template v-else>
+              <!-- 上半：风险。没有风险时，只有能下判断的结论才说「无显著风险」 -->
+              <div v-if="riskRows.length > 0" class="todo-risks">
+                <div
+                  v-for="(risk, index) in riskRows"
+                  :key="index"
+                  class="todo-item"
+                >
+                  <!-- 头部：风险名 + 该对象在计划里的截止日期。
+                       日期是本地查出来的真实 due_date，查不到就整块不显示——
+                       宁可少一个标签，也不拿模型的话当日期 -->
+                  <div class="todo-head">
+                    <span class="todo-title">{{ risk.description }}</span>
+                    <span
+                      v-if="risk.dueDate !== null"
+                      class="todo-due"
+                      :class="`todo-due--${risk.dueTone}`"
+                    >
+                      {{ risk.dueDate }}
+                    </span>
+                  </div>
+                  <p v-if="risk.trigger !== ''" class="todo-desc">{{ risk.trigger }}</p>
+                </div>
               </div>
-              <p class="todo-desc">
-                该任务仍处于「进行中」，没有验收记录。提交里有相关改动，
-                但任务状态需要人工确认。
+              <p v-else-if="canJudgeRisks" class="todo-calm-line">
+                系统运行平稳，无显著风险
               </p>
-            </div>
 
-            <div class="todo-divider"></div>
-
-            <div class="todo-actions">
-              <h3 class="todo-subtitle">建议操作</h3>
-              <ul>
-                <li>
-                  <span class="todo-action-dot"></span>
-                  <div class="todo-action-body">
-                    <p class="todo-action-title">确认任务 #14 是否已满足验收标准</p>
-                    <p class="todo-action-meta">负责人 李四 · 今天</p>
-                  </div>
-                </li>
-                <li>
-                  <span class="todo-action-dot"></span>
-                  <div class="todo-action-body">
-                    <p class="todo-action-title">补一条任务进展备注，减少下次评估的推断</p>
-                    <p class="todo-action-meta">负责人 李四 · 本周内</p>
-                  </div>
-                </li>
-              </ul>
-            </div>
+              <!-- 下半：行动项。没有就整块不出现，不留空标题 -->
+              <div v-if="actionRows.length > 0" class="todo-actions">
+                <div class="todo-divider"></div>
+                <h3 class="todo-subtitle">建议操作</h3>
+                <ul>
+                  <li v-for="(item, index) in actionRows" :key="index">
+                    <span class="todo-action-dot"></span>
+                    <div class="todo-action-body">
+                      <p class="todo-action-title">{{ item.action }}</p>
+                      <p v-if="item.target !== null" class="todo-action-meta">
+                        {{ item.target }}
+                      </p>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </template>
           </div>
         </section>
 
@@ -215,7 +254,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import NoteTip from '@/components/common/NoteTip.vue'
 import CorrectionDialog from '@/components/report/CorrectionDialog.vue'
-import { getReview, type Review, type ReviewNextAction } from '@/api/reviews'
+import { getReview, type Review } from '@/api/reviews'
 import { getTasks, type Task } from '@/api/tasks'
 import { getMilestones, type Milestone } from '@/api/milestones'
 
@@ -325,11 +364,156 @@ const bodyText = computed(() => {
    加载失败保持正常字色，错误信息在正文里用红色 */
 const headlineMuted = computed(() => loading.value || (error.value === '' && review.value === null))
 
-/* 建议块只渲染第一条（需求要的是「一句话提示」，不是操作清单） */
-const firstAction = computed<ReviewNextAction | null>(() => {
-  const actions = review.value?.next_actions
-  if (actions === null || actions === undefined || actions.length === 0) return null
-  return actions[0] ?? null
+/* 建议块只显示模型给的一句话方向（summary_advice）。
+   空值（之前的老报告没有这一列）就整块不显示：拿第一条行动项顶上，
+   会让同一句话在下面的「建议操作」里再出现一次 */
+const adviceText = computed<string | null>(() => {
+  const text = review.value?.summary_advice?.trim()
+  return text ? text : null
+})
+
+/* ---------- 待处理 ---------- */
+/* 上半是模型给的风险，下半是具体行动项，都来自同一条 review。
+   三态互斥：没有可判断的结论（加载中 / 失败 / 未评估 / 证据不足）→ 一句说明；
+   有结论但两块都空 → 平稳态；否则按有内容的块渲染。
+
+   数据可能来自老版本（字段缺失、不是数组），一律先判数组再遍历，
+   一处脏数据不该让整个右栏白屏 */
+
+type TodoState = 'pending' | 'calm' | 'content'
+
+/* 风险行：上方是风险名 + 截止日期，下方一行具体情况。
+   严重度（高 / 中 / 低）不再展示：卡片上的日期和一句话已经说明轻重，
+   再挂一个标签只是重复（2026-10-26） */
+interface RiskRow {
+  description: string
+  trigger: string
+  /* 风险对象在计划里的截止日期，'YYYY-MM-DD'。查不到（老报告没有
+     target_id、对象已删、任务列表没拉下来）时为 null，模板不显示标签 */
+  dueDate: string | null
+  /* 中性灰是常态，已逾期走浅黄；只是日期的视觉分层，不是替模型下判断 */
+  dueTone: 'neutral' | 'warning'
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+/* 读字符串字段：不是字符串就当没有，交给调用方决定隐藏还是降级 */
+function readString(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+/* 脏数据（null、对象、字符串）一律当空数组，遍历时不用再判 */
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+/* target_id → 本地任务 / 里程碑的 due_date。前缀或编号任一处不对都算查不到，
+   不抛错：日期标签是辅助信息，一条映射失败不该让右栏白屏 */
+function riskDueDate(targetId: string): string | null {
+  const sep = targetId.indexOf(':')
+  if (sep === -1) return null
+
+  const prefix = targetId.slice(0, sep)
+  const id = Number(targetId.slice(sep + 1))
+  if (!Number.isInteger(id) || id <= 0) return null
+
+  let due: string | null | undefined
+  if (prefix === 'task') due = taskById.value.get(id)?.due_date
+  else if (prefix === 'milestone') due = milestoneById.value.get(id)?.due_date
+  else return null
+
+  return typeof due === 'string' && due !== '' ? due : null
+}
+
+/* 浏览器本地日期的 YYYY-MM-DD。due_date 是不带时区的日期，单机使用时
+   浏览器时区就是项目时区，比到天足够判断是否逾期 */
+function todayYmd(): string {
+  const now = new Date()
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+const riskRows = computed<RiskRow[]>(() => {
+  const list = asArray(review.value?.risks)
+  const today = todayYmd()
+
+  /* description 是这一行的主句，没有它整条风险没法读，直接跳过。
+     日期和 trigger 缺了只是少一块内容，照常显示主句 */
+  return list.flatMap((raw): RiskRow[] => {
+    if (!isRecord(raw)) return []
+
+    const description = readString(raw.description)
+    if (description === '') return []
+
+    const dueDate = riskDueDate(readString(raw.target_id))
+    return [
+      {
+        description,
+        trigger: readString(raw.trigger),
+        dueDate,
+        dueTone: dueDate !== null && dueDate < today ? 'warning' : 'neutral',
+      },
+    ]
+  })
+})
+
+interface ActionRow {
+  action: string
+  /* 动作对象，纯流程建议没有对象时为 null */
+  target: string | null
+}
+
+/* 行动项直接遍历整个数组，不做「只取第一条」的截断。
+   v3.0 之前的老数据把建议存在 next_actions 列里，后端已经做了回退，
+   但字段名换过一轮，前端再兜一层：action_items 不是数组时翻旧字段 */
+const actionRows = computed<ActionRow[]>(() => {
+  const current = review.value
+  if (current === null) return []
+
+  const legacy: unknown = current.next_actions
+  const list: unknown[] = Array.isArray(current.action_items)
+    ? current.action_items
+    : asArray(legacy)
+
+  return list.flatMap((raw): ActionRow[] => {
+    if (!isRecord(raw)) return []
+
+    const action = readString(raw.action)
+    if (action === '') return []
+
+    const target = readString(raw.target)
+    return [{ action, target: target === '' ? null : target }]
+  })
+})
+
+/* 证据不足 / 评估不可用时模型并没有下判断，这时说起「无显著风险」是替它下结论。
+   这两种状态只在真有风险或行动项时才渲染内容，否则显示一句说明 */
+const canJudgeRisks = computed<boolean>(() => {
+  const status = review.value?.ai_status
+  return (
+    review.value !== null && status !== '证据不足' && status !== '评估不可用'
+  )
+})
+
+const todoState = computed<TodoState>(() => {
+  if (loading.value || error.value !== '' || review.value === null) return 'pending'
+
+  if (riskRows.value.length > 0 || actionRows.value.length > 0) return 'content'
+
+  return canJudgeRisks.value ? 'calm' : 'pending'
+})
+
+/* pending 态的一句话。加载中和加载失败分开说，不共用「暂无数据」 */
+const todoPendingText = computed(() => {
+  if (loading.value) return '正在加载待处理事项'
+  if (error.value !== '') return '待处理事项加载失败'
+
+  const current = review.value
+  if (current === null) return '本次审查还没有 AI 结论，暂无待处理事项'
+  if (current.ai_status === '评估不可用') return '本次评估不可用，无法给出风险与行动项'
+  return '本次证据不足，无法判断需要处理的事项'
 })
 
 /* ---------- 标题区副标题 ---------- */
@@ -650,7 +834,8 @@ const sourceRows: SourceRow[] = [
 /* ---------- 两栏区 ---------- */
 .two-columns {
   display: flex;
-  align-items: flex-start;
+  // align-items: flex-start;
+  align-items: stretch;
   gap: 16px;
 
   .left-column {
@@ -710,6 +895,38 @@ const sourceRows: SourceRow[] = [
 
 .card-body {
   padding: 16px;
+}
+
+/* ---------- 右栏高度分配 ---------- */
+/* 右栏两张卡片按 5 : 4 分掉整列高度：待处理（风险 + 行动项）篇幅长，
+   数据清单固定四行。两栏区是 align-items: stretch，右栏跟着左栏的高度走；
+   卡片内部切成竖向 flex，标题栏定高、body 吃掉剩余高度并内部滚动，
+   内容再多也不会把卡片撑得比分配到的位置更高 */
+.right-column .block {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 标题栏固定 44px，不参与伸缩 */
+.right-column .card-header {
+  flex: 0 0 auto;
+}
+
+.right-column .card-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.todo-card {
+  flex: 5 1 0;
+  min-height: 0;
+}
+
+.sources-card {
+  flex: 4 1 0;
+  min-height: 0;
 }
 
 /* ---------- 结论卡片 ---------- */
@@ -807,7 +1024,6 @@ const sourceRows: SourceRow[] = [
 }
 
 /* ---------- 证据 ---------- */
-
 .evidence-card .card-body {
   padding: 4px 16px;
 }
@@ -931,36 +1147,111 @@ const sourceRows: SourceRow[] = [
 }
 
 /* ---------- 待处理 ---------- */
+/* 风险和行动项加起来的篇幅不可控（风险最多 5 条、行动项最多 3 条），
+   高度由右栏的 5 : 4 分配定死（见上方「右栏高度分配」），超出部分在这里滚动 */
+.todo-card .card-body {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: $color-text-disabled transparent;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: $color-text-disabled;
+    border-radius: 3px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
 .todo-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
 }
 
+/* 多条风险之间画一条分隔线；只在块内画，第一条上面不留线 */
+.todo-item + .todo-item {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid $color-border;
+}
+
+/* 风险名允许收缩换行，长标题不会把右侧日期挤出卡片 */
 .todo-title {
+  min-width: 0;
   font-size: 14px;
   font-weight: 600;
   color: $color-text-primary;
 }
 
-/* 日期标签：浅黄底、红字。在同一个橙色系里，字色取危险色是因为
-   这一条是「今天到期」的提醒 */
-.todo-tag {
+/* 截止日期标签：浅灰底 + 同色字，和证据卡片的标签同一套做法。
+   已逾期用浅黄，提示时间已经过了；颜色只标注日期，不表示严重度 */
+.todo-due {
   flex: 0 0 auto;
   padding: 2px 8px;
   font-size: 12px;
   line-height: 16px;
-  color: $color-danger;
+  color: $color-text-secondary;
   white-space: nowrap;
-  background: rgba($color-warning, 0.12);
+  background: $color-bg-sidebar;
   border-radius: 4px;
+
+  &--warning {
+    color: $color-warning;
+    background: rgba($color-warning, 0.12);
+  }
 }
 
 .todo-desc {
   margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: $color-text-secondary;
+}
+
+/* 有行动项但没有风险：一行绿字，不占一个空区块 */
+.todo-calm-line {
+  margin: 0;
+  padding: 4px 0;
+  color: $color-success;
+}
+
+/* 风险和行动项都为空时的平稳态：绿色对勾居中 */
+.todo-calm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 200px;
+  padding: 24px 8px;
+  text-align: center;
+}
+
+.todo-calm-icon {
+  width: 40px;
+  height: 40px;
+  color: $color-success;
+}
+
+.todo-calm-text {
+  max-width: 260px;
+  margin: 0;
   font-size: 13px;
   line-height: 1.7;
+  color: $color-text-regular;
+}
+
+/* 不可判断 / 加载中：一行灰字，不用平稳态的绿色 */
+.todo-pending {
+  margin: 0;
+  padding: 8px 0;
   color: $color-text-secondary;
 }
 
@@ -1040,6 +1331,7 @@ const sourceRows: SourceRow[] = [
   display: flex;
   align-items: center;
   justify-content: space-between;
+  // flex: 1;
   gap: 12px;
   padding: 10px 0;
   font-size: 13px;
@@ -1122,6 +1414,18 @@ const sourceRows: SourceRow[] = [
       flex: none;
       width: 100%;
     }
+  }
+
+  /* 堆叠后右栏高度由内容撑开，5 : 4 的分配和卡片内滚动一起撤掉：
+     窄屏上把内容关进一个定高小框里滚，不如让整页滚 */
+  .todo-card,
+  .sources-card {
+    flex: none;
+  }
+
+  .right-column .card-body {
+    flex: none;
+    overflow-y: visible;
   }
 }
 

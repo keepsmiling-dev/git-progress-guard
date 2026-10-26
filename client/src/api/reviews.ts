@@ -24,14 +24,20 @@ export interface ReviewEvidence {
 }
 
 export interface ReviewRisk {
+  /* 风险名，点名具体任务或里程碑，如「任务#16 逾期」 */
   description: string
-  /* high / medium / low */
+  /* high / medium / low。模型仍会输出，报告页已不展示（2026-10-26 起） */
   severity: string
+  /* 风险指向的对象，task:16 / milestone:3。报告页靠它查 due_date；
+     老报告的 risks 里没有这个字段，按可能缺失处理 */
+  target_id?: string
+  /* 当前具体情况的一句话，如「状态为进行中；已逾期2天」 */
   trigger: string
-  impact: string
 }
 
-export interface ReviewNextAction {
+/* v3.0 起建议拆成两层：summary_advice 是一句话方向，action_items 是
+   拆出来的动作短语。对象结构和旧版的 next_actions 相同 */
+export interface ReviewActionItem {
   action: string
   target: string
   /* 纯流程建议（如「补充完成标准」）为 null */
@@ -57,7 +63,12 @@ export interface Review {
   summary: string | null
   evidence: ReviewEvidence[] | null
   risks: ReviewRisk[] | null
-  next_actions: ReviewNextAction[] | null
+  summary_advice: string | null
+  /* 具体行动项；老报告由后端从 next_actions 列回退到 action_items，
+     正常响应里不会出现 next_actions——下面那个可选字段只是为了
+     接口版本对不上时前端还能降级，不要主动依赖 */
+  action_items: ReviewActionItem[] | null
+  next_actions?: ReviewActionItem[] | null
   confidence: ReviewConfidence | null
   model_id: string | null
   rule_version: string | null
