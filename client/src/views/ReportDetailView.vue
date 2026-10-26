@@ -1,7 +1,8 @@
 <template>
   <!-- 单次审查报告详情页（/report/:id，id 即快照主键，由审查历史列表页传入）。
-       结论卡片接的是 GET /api/projects/:projectId/snapshots/:snapshotId/review；
-       证据 / 待处理 / 本次使用的数据三块仍是占位内容，等各自的口径定下来再接 -->
+       结论卡片和证据卡片接的是
+       GET /api/projects/:projectId/snapshots/:snapshotId/review；
+       待处理 / 本次使用的数据两块仍是占位内容，等各自的口径定下来再接 -->
 
   <div class="report">
     <!-- ---------- 标题区 ---------- -->
@@ -67,7 +68,6 @@
                  和状态色同源（variables.scss 的 $color-warning） -->
             <div v-if="firstAction" class="conclusion-tip">
               <strong>建议</strong>：{{ firstAction.action }}
-              <template v-if="firstAction.target">（目标：{{ firstAction.target }}）</template>
             </div>
           </div>
         </section>
@@ -80,18 +80,35 @@
           </header>
 
           <div class="card-body">
-            <div class="evidence-list">
+            <div v-if="evidenceRows.length > 0" class="evidence-list">
+              <!-- 每行三部分：来源标签 / 指向的记录 / 友好化的引用。
+                   中间列优先显示查到的真实任务名、里程碑名、提交信息，
+                   查不到才退回模型原文（快照永远用原文，见 describeSource）。
+                   ref 是铁律 6 的那条线索，但原生的 source_id 不直接给人看 -->
               <div
                 v-for="row in evidenceRows"
-                :key="row.ref"
+                :key="row.key"
                 class="evidence-row"
               >
                 <span class="evidence-label">{{ row.label }}</span>
-                <span class="evidence-title">{{ row.title }}</span>
-                <span class="evidence-detail">{{ row.detail }}</span>
-                <span class="evidence-ref">{{ row.ref }}</span>
+                <span class="evidence-title">
+                  <template v-if="row.name !== null">
+                    <span class="evidence-name">{{ row.name }}</span>
+                    <span
+                      v-if="row.status"
+                      class="evidence-status"
+                      :class="`evidence-status--${row.status.tone}`"
+                    >
+                      {{ row.status.text }}
+                    </span>
+                  </template>
+                  <template v-else>{{ row.content }}</template>
+                </span>
+                <span class="evidence-ref">{{ row.refText }}</span>
               </div>
             </div>
+
+            <p v-else class="evidence-empty">{{ evidenceEmptyText }}</p>
           </div>
         </section>
 
@@ -194,11 +211,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import NoteTip from '@/components/common/NoteTip.vue'
 import CorrectionDialog from '@/components/report/CorrectionDialog.vue'
 import { getReview, type Review, type ReviewNextAction } from '@/api/reviews'
+import { getTasks, type Task } from '@/api/tasks'
+import { getMilestones, type Milestone } from '@/api/milestones'
+import { getSnapshots, type Snapshot } from '@/api/snapshots'
 
 /* ---------- 当前项目 ---------- */
 /* M1 只跑单项目：这里写死项目 1，和 Git 审查页（GitView）、审查历史页
@@ -372,42 +392,225 @@ onBeforeUnmount(() => {
   if (toastTimer !== undefined) clearTimeout(toastTimer)
 })
 
-/* ---------- 占位数据 ---------- */
-/* 结论卡片已经接真实接口（见上面的 loadReview），这一段只剩另外两块
-   还没接：证据列表、本次使用的数据。它们对应的字段其实已经在
-   Review 里（evidence / data_scope），但展示口径还没定——
-   比如 evidence 的 fact / inference 怎么翻译、data_scope 的七个类别
-   怎么和这里的四行对齐——所以先留着，接的时候模板要一起改 */
+/* ---------- 证据 ---------- */
+/* 证据接真实数据：review.evidence 的每一项就是一行。
+   source_id 的合法前缀只有 task / milestone / snapshot / correction / commit
+   （server/src/agent/schema.ts 的 SOURCE_ID_PATTERN），这里把前缀翻成人话，
+   认不出的原样显示，不硬塞进某个分类。
 
-/* 证据列表。四列：灰底标签 / 加粗主文字 / 灰色辅文字 / 右侧 id。
-   ref 是铁律 6 要求的那条线索：每条结论都能指回任务、里程碑或快照 */
-interface EvidenceRow {
-  label: string
-  title: string
-  detail: string
-  ref: string
+   中间那一列优先显示本地查到的真实对象名，查不到才退回模型的 content：
+   模型写的是「一段话」，证据行要的是「指的是哪条记录」，一句话里夹着
+   推测和修饰，读起来比任务标题累。快照例外——两次快照之间变没变
+   只有模型知道，直接用 content */
+
+interface EvidenceStatus {
+  text: string
+  /* 对应 .evidence-status--<tone> 的类名后缀，和结论卡片同一套语义 */
+  tone: 'success' | 'primary' | 'danger' | 'neutral'
 }
 
-const evidenceRows: EvidenceRow[] = [
-  {
-    label: '计划记录',
-    title: '里程碑 M2 验收通过',
-    detail: '计划版本 v8 · 09-28 08:58',
-    ref: 'plan#8',
-  },
-  {
-    label: 'Git 提交',
-    title: '新增 3 个提交',
-    detail: 'feature/report-detail → main · 09-28 08:41',
-    ref: 'a3f9c21',
-  },
-  {
-    label: '计划快照',
-    title: '2 项任务状态变化',
-    detail: '任务 #14、#15 转为「已完成」',
-    ref: 'snap#28',
-  },
-]
+interface EvidenceRow {
+  key: string
+  label: string
+  /* 查到真实对象时为名字（任务带 #编号），查不到为 null，模板退回 content */
+  name: string | null
+  status: EvidenceStatus | null
+  content: string
+  refText: string
+}
+
+/* ---------- 引用对象的本地索引 ---------- */
+/* 报告页手上只有 review 一条数据，source_id 里的编号要落到名字上，
+   得先把任务、里程碑、提交拉下来。三个请求互不依赖，allSettled 并行发：
+   单个失败只让那一类证据退回模型原文，不拖垮整页——证据是辅助信息，
+   它没查到不该比结论本身先报错 */
+const taskById = ref(new Map<number, Task>())
+const milestoneById = ref(new Map<number, Milestone>())
+/* 短哈希 → 提交信息 */
+const commitByHash = ref(new Map<string, string>())
+
+onMounted(() => {
+  void loadEvidenceSources()
+})
+
+/* 快照里存的是 `git log --oneline` 的原样行：「短哈希 + 空格 + 信息」。
+   取最新 100 条（接口上限）足够覆盖报告引用的提交；
+   更早的提交查不到就退回模型原文，不报错 */
+function indexCommits(snapshots: Snapshot[]): Map<string, string> {
+  const map = new Map<string, string>()
+
+  for (const snapshot of snapshots) {
+    for (const line of snapshot.recent_commits ?? []) {
+      const space = line.indexOf(' ')
+      if (space === -1) continue
+
+      const hash = line.slice(0, space)
+      const message = line.slice(space + 1).trim()
+      /* 同一个提交会出现在多条快照里，先到的留着就行（内容相同） */
+      if (!map.has(hash) && message !== '') map.set(hash, message)
+    }
+  }
+
+  return map
+}
+
+async function loadEvidenceSources(): Promise<void> {
+  const [tasks, milestones, snapshots] = await Promise.allSettled([
+    getTasks(PROJECT_ID),
+    getMilestones(PROJECT_ID),
+    getSnapshots(PROJECT_ID, 100),
+  ])
+
+  if (tasks.status === 'fulfilled') {
+    taskById.value = new Map(tasks.value.map((task) => [task.id, task]))
+  }
+
+  if (milestones.status === 'fulfilled') {
+    milestoneById.value = new Map(
+      milestones.value.map((milestone) => [milestone.id, milestone]),
+    )
+  }
+
+  if (snapshots.status === 'fulfilled') {
+    commitByHash.value = indexCommits(snapshots.value)
+  }
+}
+
+/* 状态英文枚举 → 中文（铁律 10）。和 DetailView 的 statusText 同一套口径；
+   认不出的状态原样显示，不兜成「未开始」——那是替后端编了一个具体判断 */
+const STATUS_TEXT: Record<string, string> = {
+  not_started: '未开始',
+  in_progress: '进行中',
+  blocked: '受阻',
+  done: '已完成',
+  cancelled: '已取消',
+}
+
+function statusOf(status: string): EvidenceStatus {
+  const text = STATUS_TEXT[status] ?? status
+
+  if (status === 'done') return { text, tone: 'success' }
+  if (status === 'in_progress') return { text, tone: 'primary' }
+  if (status === 'blocked') return { text, tone: 'danger' }
+  return { text, tone: 'neutral' }
+}
+
+/* 模型可能给全哈希、也可能给更长的缩写，两边互相 startsWith 都算对上。
+   只在精确匹配不到时才做前缀匹配，避免两个短哈希互相误配 */
+function lookupCommit(hash: string): string | null {
+  const exact = commitByHash.value.get(hash)
+  if (exact !== undefined) return exact
+
+  for (const [known, message] of commitByHash.value) {
+    if (known.startsWith(hash) || hash.startsWith(known)) return message
+  }
+  return null
+}
+
+/* 把 source_id 解析成本地能显示的名字和状态。
+   返回 null 表示「查不到」——快照也走这条，模板据此退回 content */
+function describeSource(
+  prefix: string,
+  value: string,
+): { name: string; status: EvidenceStatus | null } | null {
+  const id = Number(value)
+  /* Number('') 是 0、Number('abc') 是 NaN，都当查不到 */
+  const isValidId = Number.isInteger(id) && id > 0
+
+  switch (prefix) {
+    case 'task': {
+      const task = isValidId ? taskById.value.get(id) : undefined
+      if (task === undefined) return null
+      return { name: `#${task.id} ${task.title}`, status: statusOf(task.status) }
+    }
+    case 'milestone': {
+      const milestone = isValidId ? milestoneById.value.get(id) : undefined
+      if (milestone === undefined) return null
+      return { name: milestone.title, status: statusOf(milestone.status) }
+    }
+    case 'commit': {
+      const message = lookupCommit(value)
+      if (message === null) return null
+      /* 提交没有「状态」，第二列就只是信息 */
+      return { name: message, status: null }
+    }
+    default:
+      /* snapshot / correction / 未知前缀：没有本地数据可查，直接用模型原文 */
+      return null
+  }
+}
+
+/* 标签按前缀分三组：计划类（任务 / 里程碑）、Git 提交、计划快照。
+   correction 不在需求里，但它也会出现在 source_id 中，给一个如实的标签 */
+const EVIDENCE_LABEL: Record<string, string> = {
+  task: '计划记录',
+  milestone: '计划记录',
+  commit: 'Git 提交',
+  snapshot: '计划快照',
+  correction: '用户纠错',
+}
+
+/* 提交不展示 hash，按它在证据里出现的先后编号。同一个提交被引用两次时
+   用同一个序号——序号是为了让人读，同一个东西不该有两个编号 */
+function formatEvidenceRef(sourceId: string, commitNo: Map<string, number>): string {
+  const sep = sourceId.indexOf(':')
+  const prefix = sep === -1 ? '' : sourceId.slice(0, sep)
+  const value = sep === -1 ? sourceId : sourceId.slice(sep + 1)
+
+  switch (prefix) {
+    case 'task':
+      return `TASK-${value}`
+    case 'milestone':
+      return `MS-${value}`
+    case 'snapshot':
+      return `快照 ${value}`
+    case 'commit':
+      return `提交 ${commitNo.get(sourceId) ?? '—'}`
+    case 'correction':
+      return `纠错 ${value}`
+    default:
+      return sourceId
+  }
+}
+
+const evidenceRows = computed<EvidenceRow[]>(() => {
+  const list = review.value?.evidence ?? []
+
+  /* 序号在「只含提交」的子集里计算，不受任务 / 快照证据的插入位置影响 */
+  const commitNo = new Map<string, number>()
+  for (const item of list) {
+    if (item.source_id.startsWith('commit:') && !commitNo.has(item.source_id)) {
+      commitNo.set(item.source_id, commitNo.size + 1)
+    }
+  }
+
+  return list.map((item, index) => {
+    const sep = item.source_id.indexOf(':')
+    const prefix = sep === -1 ? '' : item.source_id.slice(0, sep)
+    const value = sep === -1 ? item.source_id : item.source_id.slice(sep + 1)
+    const described = describeSource(prefix, value)
+
+    return {
+      /* 同一条证据可能重复引用同一个 source_id，用下标兜底避免 key 撞车 */
+      key: `${index}-${item.source_id}`,
+      label: EVIDENCE_LABEL[prefix] ?? '其他记录',
+      name: described?.name ?? null,
+      status: described?.status ?? null,
+      content: item.content,
+      refText: formatEvidenceRef(item.source_id, commitNo),
+    }
+  })
+})
+
+/* 没有证据的三种情形分开说：加载中、请求失败、模型没给证据 */
+const evidenceEmptyText = computed(() => {
+  if (loading.value) return '正在加载证据'
+  if (error.value !== '') return '证据加载失败'
+  return '本次评估没有提供可追溯的证据'
+})
+
+/* ---------- 本次使用的数据（占位） ---------- */
+/* data_scope 的七个类别和这里的四行还没对齐，先留着假数据 */
 
 /* 本次使用的数据。read = false 的一行是「未发送」：
    仓库代码内容不外发（铁律 8），界面上必须能看出这一条没被读过 */
@@ -643,18 +846,43 @@ const sourceRows: SourceRow[] = [
 }
 
 /* ---------- 证据 ---------- */
+
 .evidence-card .card-body {
   padding: 4px 16px;
 }
 
-/* 每行四列：标签 / 主文字 / 辅文字 / id。
-   四列都允许收缩，长提交信息在桌面端省略，不把 id 挤出卡片 */
+/* 证据多了卡片不能无限长（左栏下面还有说明条），固定 280px 内部滚动。
+   滚动条收细：它是卡片的附属物，不该比证据文字更醒目 */
+.evidence-list {
+  max-height: 280px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: $color-text-disabled transparent;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: $color-text-disabled;
+    border-radius: 3px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* 每行三列：标签 / 内容 / 引用。
+   内容列允许收缩，长句在桌面端省略，不把右侧引用挤出卡片；
+   原文仍可用，只是这一行放不下 */
 .evidence-row {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1.15fr) minmax(0, 1.35fr) auto;
+  grid-template-columns: 84px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   padding: 12px 0;
+
 
   & + & {
     border-top: 1px solid $color-border;
@@ -674,7 +902,12 @@ const sourceRows: SourceRow[] = [
   border-radius: 4px;
 }
 
+/* 中间列：名字 + 状态标签排一行，整体仍是加粗的主文字。
+   写 flex 而不是行内文本，是为了让状态标签贴住名字、不被长标题挤走 */
 .evidence-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   overflow: hidden;
   font-weight: 600;
   color: $color-text-primary;
@@ -682,17 +915,58 @@ const sourceRows: SourceRow[] = [
   white-space: nowrap;
 }
 
-.evidence-detail {
+/* 真实对象名（任务 #16 xxx / 提交信息）。flex 子项默认不收缩，
+   必须显式 min-width: 0，省略号才会出现在这一层而不是把整行撑破 */
+.evidence-name {
+  min-width: 0;
   overflow: hidden;
-  color: $color-text-secondary;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 状态标签：浅色底 + 同色字，和结论卡片的状态同源。
+   做小一号：它是名字的注解，不该和名字抢视觉重量 */
+.evidence-status {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  border-radius: 3px;
+
+  &--success {
+    color: $color-success;
+    background: rgba($color-success, 0.1);
+  }
+
+  &--primary {
+    color: $color-primary;
+    background: rgba($color-primary, 0.08);
+  }
+
+  &--danger {
+    color: $color-danger;
+    background: rgba($color-danger, 0.08);
+  }
+
+  &--neutral {
+    color: $color-text-secondary;
+    background: $color-bg-sidebar;
+  }
 }
 
 .evidence-ref {
   font-size: 12px;
   color: $color-text-secondary;
   white-space: nowrap;
+}
+
+/* 空态：和列表行同样的上下留白，避免卡片高度塌成一条 */
+.evidence-empty {
+  margin: 0;
+  padding: 12px 0;
+  color: $color-text-secondary;
 }
 
 /* ---------- 待处理 ---------- */
@@ -909,27 +1183,32 @@ const sourceRows: SourceRow[] = [
     gap: 12px;
   }
 
-  /* 证据行从四列改成「标签在左、三行文字在右」。
-     标签跨三行，右侧每行各自对齐，信息一条不丢 */
+  /* 证据行从三列改成「标签在左、文字在右」。
+     标签跨两行，右侧内容与引用各自一行，信息一条不丢 */
   .evidence-row {
     grid-template-columns: 72px minmax(0, 1fr);
     gap: 4px 12px;
   }
 
   .evidence-label {
-    grid-row: 1 / 4;
+    grid-row: 1 / 3;
     grid-column: 1;
     align-self: start;
   }
 
   .evidence-title,
-  .evidence-detail,
+  .evidence-name,
   .evidence-ref {
     grid-column: 2;
     /* 移动端不再单行省略：这里一行只放得下十几个字，
        省略号会吃掉后半句，改成允许折行 */
     overflow: visible;
     white-space: normal;
+  }
+
+  /* 折行后状态标签跟在名字末尾；名字太长时单独一行，标签不跟着断 */
+  .evidence-title {
+    flex-wrap: wrap;
   }
 
   .evidence-ref {
