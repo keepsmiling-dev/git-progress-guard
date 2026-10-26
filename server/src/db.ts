@@ -113,6 +113,10 @@ db.exec(`
     summary TEXT,
     evidence TEXT,
     risks TEXT,
+    summary_advice TEXT,
+    action_items TEXT,
+    /* v3.0 之前的建议列表：旧行只读兼容，新行不再写入。
+       报告接口读 action_items 时若为 NULL，回退到这一列（routes/reviews.ts） */
     next_actions TEXT,
     confidence TEXT,
     model_id TEXT,
@@ -204,7 +208,15 @@ const reviewColumns = new Set(
   )
 )
 
-const reviewColumnMigrations = [{ name: 'title', definition: 'TEXT' }] as const
+/* summary_advice / action_items 是 2026-10-26 加的（Agent设计规范 3.1，
+   PROMPT_VERSION v3.0）：建议拆成「总结性建议 + 具体行动项」两层。
+   老库里已有行没有这两个值，读出来是 NULL；报告接口对 action_items
+   回退到旧的 next_actions 列，summary_advice 没有可回退的来源，保持 NULL */
+const reviewColumnMigrations = [
+  { name: 'title', definition: 'TEXT' },
+  { name: 'summary_advice', definition: 'TEXT' },
+  { name: 'action_items', definition: 'TEXT' },
+] as const
 
 for (const column of reviewColumnMigrations) {
   if (reviewColumns.has(column.name)) continue
