@@ -7,7 +7,7 @@
   <div class="git">
     <!-- ---------- 标题区 ---------- -->
     <header class="page-header">
-      <!-- 第一行：左标题、右按钮，两端对齐（同 OverviewView / PlanView） -->
+      <!-- 第一行：左标题、右按钮，两端对齐 -->
       <div class="page-header-row">
         <h1 class="page-title">Git 审查</h1>
 
@@ -265,8 +265,12 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Icon as VanIcon } from 'vant'
+import { Icon as VanIcon, showLoadingToast, showToast } from 'vant'
 import 'vant/es/icon/style/index'
+/* Loading Toast 的样式按需引入。外观覆盖在文件末尾那段非 scoped 的 style 里
+   （Toast 是 teleport 到 body 上的，scoped 选择器够不着它） */
+import 'vant/es/toast/style/index'
+import { ApiError } from '@/api/error'
 import {
   getDiff,
   getSnapshots,
@@ -304,8 +308,11 @@ const diffError = ref('')
 const loading = ref(true)
 const error = ref('')
 
-/* 手动审查在途。只用来禁掉按钮，不参与页面状态——
-   这次动作没成不该把已经采到的数据整页盖掉 */
+/* 手动审查在途。禁掉按钮，防止连点产生重复快照；不参与页面状态——
+   这次动作没成不该把已经采到的数据整页盖掉。
+   在途期间的等待反馈由 handleReview 里的 Loading Toast 负责，它和这个标记
+   是两件事：这个标记挡住键盘（Enter 连发）和样式上的按钮态，
+   Toast 的 forbidClick 挡住鼠标和触摸 */
 const reviewing = ref(false)
 /* 刚才那次「立即审查」请求本身失败的原因（404 / 500 / 断网）。和 error 分开：
    一个是「这一页的数据没加载到」，一个是「这次动作没成」，
@@ -384,6 +391,28 @@ async function handleReview(): Promise<void> {
   if (reviewing.value) return
   reviewing.value = true
   reviewError.value = ''
+
+  /* 手动审查还包含一次大模型评估，整条链路 5-10 秒。此前只把按钮置灰，
+     界面上几乎没有变化，看起来像点了没反应，用户会反复点。
+     三个参数各有用途，缺一不可：
+     - duration: 0：不自动关，只由下面的 close 收掉。给个固定时长的话，
+       快的话提示还在、慢的话提示已经没了，两种都误导人
+     - forbidClick: true：在途期间全屏遮断点击，连点不会发出第二个请求
+       （服务端每个请求都会新增一条快照）
+     - className: 给末尾那段非 scoped 样式挂一个自己的类，
+       把 Vant 默认的深色块换成和本系统一致的白底卡片 */
+  const toast = showLoadingToast({
+    message: 'AI 正在深度评估项目进度，预计耗时 10 秒...',
+    duration: 0,
+    forbidClick: true,
+    className: 'review-toast',
+  })
+
+  /* 这次是不是撞上了定时审查（409）。不能用 reviewError 兼着表达：
+     那是「失败了」的口径，会显示在说明区并保留在页面上；
+     这一种既不是页面坏了也不是用户操作错了，只该弹一句、随后消失 */
+  let conflict = false
+
   try {
     /* 采集失败也是 201 加一条新快照，Promise 照样 resolve，只有看 status
        才知道成没成（见 api/snapshots.ts 的说明）。
@@ -395,11 +424,31 @@ async function handleReview(): Promise<void> {
        卡片还停在上一对快照的对比结果上 */
     await Promise.all([load(), loadDiff()])
   } catch (err) {
-    /* 只有项目不存在（404）和后端自己出错（500）走这里。这时没有重新加载，
-       副标题还是上一次的状态，所以原因必须留在这里显示 */
-    reviewError.value = err instanceof Error ? err.message : String(err)
+    /* 409：定时任务正在跑同一个项目（后端 routes/reviews.ts 拦下的）。
+       按状态码判而不是看 message：后端改一个字，文案比对就静默失效了 */
+    if (err instanceof ApiError && err.status === 409) {
+      conflict = true
+    } else {
+      /* 剩下的只有项目不存在（404）和后端自己出错（500）。这时没有重新加载，
+         副标题还是上一次的状态，所以原因必须留在这里显示 */
+      reviewError.value = err instanceof Error ? err.message : String(err)
+    }
   } finally {
+    /* 放 finally 而不是成功分支和 catch 各写一句：duration 是 0，
+       漏掉任何一条路径，这个带 forbidClick 的遮罩就永远盖在页面上，
+       整页都点不动，只能刷新 */
+    toast.close()
     reviewing.value = false
+  }
+
+  /* 放在 finally 之后：Vant 的 Toast 默认只有一个实例（allowMultiple 为 false），
+     showToast 复用的就是上面那个对象。先弹这句再 close，会把刚弹出来的
+     提示一起收掉，界面上什么都看不到 */
+  if (conflict) {
+    showToast({
+      message: '定时审查正在后台进行，请稍候刷新查看',
+      className: 'review-toast',
+    })
   }
 }
 
@@ -1538,5 +1587,45 @@ const activityFrom = '9月15日'
     border-top: 1px solid $color-border;
     cursor: pointer;
   }
+}
+</style>
+
+<!-- 「立即审查」的两种提示：在途时的 Loading，撞上定时任务时的纯文字提示。
+     这一段不写 scoped：Vant 的 Toast 是 teleport 到 body 上的，
+     scoped 选择器要求节点带本组件的 data-v 属性，弹到 body 上的那一块没有，
+     永远匹配不上。类名带了 review 前缀，不会波及页面上的其他元素。
+     （样式本身按需引入，见 script 顶部的 vant/es/toast/style） -->
+<style lang="scss">
+@use '@/styles/variables' as *;
+
+/* 和 ReportDetailView 的自绘提示同一套外观：白底、细边框、主文字色，
+   不跟 Vant 默认的深色块——这个系统里没有一处是深色浮层，
+   突然弹一个黑块出来，看着像别的应用的东西。
+   选择器写成 .van-toast.xxx（两个类）而不是单独的 .review-toast：
+   Vant 的 .van-toast 也是单类，谁覆盖谁取决于样式注入的先后，
+   那样会在打包顺序变化时悄悄失效。
+   Loading 和纯文字两种形态共用这一个类，只差一个 Loading 图标 */
+.van-toast.review-toast {
+  /* Vant 的这几项是在 :root 上定义的 CSS 变量，类级覆盖优先级更高。
+     自定义属性的值不会解析 Sass 变量，得用 Sass 的插值语法包一层 */
+  --van-toast-background: #{$color-bg-page};
+  --van-toast-text-color: #{$color-text-primary};
+  --van-toast-loading-icon-color: #{$color-primary};
+
+  /* 默认是 88×88 的方块，那句提示二十多个字，塞进去要折成三四行。
+     改由文字撑开，只给一个上限：窄屏下不超过一屏宽减两侧留白 */
+  width: max-content;
+  max-width: min(300px, calc(100vw - 48px));
+  min-height: 0;
+  padding: 16px 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: $color-text-primary;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+  /* 白底和白页面之间加一点投影，否则看不出这是个浮层。
+     和 ReportDetailView 的提示用同一个值 */
+  box-shadow: 0 4px 12px rgba($color-text-primary, 0.18);
 }
 </style>

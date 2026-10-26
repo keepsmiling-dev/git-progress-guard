@@ -1,0 +1,144 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { getSnapshots, runReview } from '@/api/snapshots'
+import { ApiError } from '@/api/error'
+import GitView from '@/views/GitView.vue'
+
+/* 挡掉真实请求：GitView 在 onMounted 里取快照和差异，点「立即审查」调 runReview。
+   不 mock 的话测试会去打 localhost:3000，结果取决于后端有没有起 */
+vi.mock('@/api/snapshots', () => ({
+  getSnapshots: vi.fn(),
+  getDiff: vi.fn(),
+  runReview: vi.fn(),
+}))
+
+/* Vant 的两个 Toast 换掉、其余照旧（模板里要用真的 Icon 组件）。
+   vi.hoisted：vi.mock 的工厂会被提到文件顶部执行，那时普通的 const
+   还没初始化，直接引用会撞上暂时性死区。
+   timeline 记调用顺序——「先关 Loading 再弹提示」这件事顺序错了就会
+   把刚弹出来的提示一起收掉，只断言两个都被调用是看不出来的 */
+const vantMocks = vi.hoisted(() => {
+  const timeline: string[] = []
+  return {
+    timeline,
+    showLoadingToast: vi.fn(() => ({
+      close: vi.fn(() => timeline.push('close')),
+    })),
+    showToast: vi.fn(() => {
+      timeline.push('toast')
+    }),
+  }
+})
+
+vi.mock('vant', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vant')>()
+  return {
+    ...actual,
+    showLoadingToast: vantMocks.showLoadingToast,
+    showToast: vantMocks.showToast,
+  }
+})
+
+const mockGetSnapshots = vi.mocked(getSnapshots)
+const mockRunReview = vi.mocked(runReview)
+
+/* 一条快照都没有的初始形态：够把页面渲染起来，用例只关心按钮那条路径 */
+async function mountGit() {
+  mockGetSnapshots.mockResolvedValue([])
+  const wrapper = mount(GitView)
+  await flushPromises()
+  return wrapper
+}
+
+function reviewButton(wrapper: Awaited<ReturnType<typeof mountGit>>) {
+  /* 标题区有两个按钮，「立即审查」是主色那个 */
+  return wrapper.get('.page-header-actions .btn--primary')
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vantMocks.timeline.length = 0
+})
+
+describe('立即审查：在途提示', () => {
+  it('点击后先弹 Loading，并且不允许点背景', async () => {
+    mockRunReview.mockResolvedValue({} as never)
+    const wrapper = await mountGit()
+
+    await reviewButton(wrapper).trigger('click')
+
+    expect(vantMocks.showLoadingToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'AI 正在深度评估项目进度，预计耗时 10 秒...',
+        duration: 0,
+        forbidClick: true,
+      }),
+    )
+  })
+
+  it('请求结束后关掉 Loading', async () => {
+    mockRunReview.mockResolvedValue({} as never)
+    const wrapper = await mountGit()
+
+    await reviewButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(vantMocks.timeline).toContain('close')
+  })
+})
+
+describe('立即审查：409 定时任务在跑', () => {
+  it('弹一句「请稍候」，不写进说明区的错误行', async () => {
+    mockRunReview.mockRejectedValue(
+      new ApiError('定时审查正在进行中，请稍后再试', undefined, 409),
+    )
+    const wrapper = await mountGit()
+
+    await reviewButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(vantMocks.showToast).toHaveBeenCalledWith(
+      expect.objectContaining({ message: '定时审查正在后台进行，请稍候刷新查看' }),
+    )
+    /* 说明区那行红字是给真错误留的，409 不该落到这里 */
+    expect(wrapper.find('.note-line--danger').exists()).toBe(false)
+  })
+
+  it('先关 Loading 再弹提示', async () => {
+    /* Vant 的 Toast 只有一个实例，顺序反了的话提示会被 close 一起收走，
+       界面上什么都看不到 */
+    mockRunReview.mockRejectedValue(new ApiError('冲突', undefined, 409))
+    const wrapper = await mountGit()
+
+    await reviewButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(vantMocks.timeline).toEqual(['close', 'toast'])
+  })
+
+  it('不重新拉数据：这次什么都没采到', async () => {
+    mockRunReview.mockRejectedValue(new ApiError('冲突', undefined, 409))
+    const wrapper = await mountGit()
+    /* 首次加载已经调过两次（最新一条 + 列表），这里只关心之后有没有再加 */
+    const before = mockGetSnapshots.mock.calls.length
+
+    await reviewButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(mockGetSnapshots.mock.calls.length).toBe(before)
+  })
+})
+
+describe('立即审查：真错误', () => {
+  it('500 仍然写进说明区的错误行，并且关掉 Loading', async () => {
+    mockRunReview.mockRejectedValue(new ApiError('审查失败', undefined, 500))
+    const wrapper = await mountGit()
+
+    await reviewButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.note-line--danger').text()).toBe('审查失败')
+    expect(vantMocks.showToast).not.toHaveBeenCalled()
+    expect(vantMocks.timeline).toContain('close')
+  })
+})

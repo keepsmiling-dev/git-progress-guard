@@ -134,6 +134,15 @@ const tasks = new Map<number, ScheduledTask>()
    服务恰好在触发时刻启动时，补跑和本轮定时会同时进来，落两条重复快照 */
 const runningProjects = new Set<number>()
 
+/* 这个项目有没有一次定时审查正在跑。
+   手动审查接口用它挡并发：同一个项目同时跑两次 runReview，会落两条
+   几乎一样的快照、发两次大模型调用，两条记录分不清哪条是哪次的结果。
+   只导出判断、不导出集合：调用方要的是「能不能进」，
+   直接拿到 Set 去 add / delete 就会和调度器的生命周期对不上 */
+export function isProjectReviewing(projectId: number): boolean {
+  return runningProjects.has(projectId)
+}
+
 /* 一次定时审查。source 只影响日志：日志里要能分清是到点触发的还是补跑的 */
 async function executeScheduledReview(
   project: ScheduledProject,

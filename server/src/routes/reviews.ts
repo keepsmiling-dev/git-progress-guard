@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { db } from '../db'
 import type { Evaluation } from '../agent/schema'
 import type { DataScope } from '../agent/types'
+import { isProjectReviewing } from '../jobs/scheduler'
 import { parseId, requireProject } from '../utils/http'
 import { runReview } from '../utils/review'
 
@@ -12,10 +13,24 @@ const router = Router()
 
 // POST /api/projects/:projectId/review
 router.post('/:projectId/review', async (req, res) => {
+  const projectId = parseId(req.params.projectId)
+
+  /* 定时审查正在跑同一个项目时直接 409，不再叠一次采集和评估。
+     两次 runReview 并行不会互相卡死（Node 单线程 + await git），
+     但会落两条几乎一样的快照、发两次大模型调用，而且分不清哪条是哪次的结果。
+     放在 requireProject 之前：能不能进由调度器状态决定，
+     和项目存不存在是两件事，先判这个才不用为一个必被拒的请求多查一次库。
+     projectId 解析不出来（null）时跳过，交给下面的 requireProject 回 400/404——
+     不做预处理，就不会出现「格式错的 id 报成并发冲突」 */
+  if (projectId !== null && isProjectReviewing(projectId)) {
+    res.status(409).json({ error: '定时审查正在进行中，请稍后再试' })
+    return
+  }
+
   /* 项目不存在回 404，不假装采集成了一条失败快照：
      project_id 有外键（db.ts），拿一个不存在的 id 去插会直接抛约束错误，
      变成 500——那看着像服务端出了故障，而实际只是 projectId 传错了 */
-  const project = requireProject(res, parseId(req.params.projectId))
+  const project = requireProject(res, projectId)
   if (!project) return
 
   try {

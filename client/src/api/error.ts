@@ -19,14 +19,20 @@
    500 和网关错误没有 field：那是服务端自己的问题，改哪个输入框都没用 */
 export class ApiError extends Error {
   field?: string
+  /* HTTP 状态码。绝大多数调用方只看 message 就够了，只有需要按状态码
+     走不同分支的地方来读它——目前是手动审查的 409（定时任务正在跑同一个项目），
+     那一格不该显示成错误，而要换成一句「请稍候」。
+     不靠 message 文案判断：后端改一个字，判断就静默失效了（同 field 的理由） */
+  status?: number
 
-  /* field 可选：解析失败、500、非 JSON 响应都只有 message */
-  constructor(message: string, field?: string) {
+  /* field / status 都可选：解析失败、网关错误这类响应只有 message */
+  constructor(message: string, field?: string, status?: number) {
     super(message)
     /* 名字固定写死，不用 this.constructor.name：
        打包压缩后类名会变，日志里就认不出来了 */
     this.name = 'ApiError'
     this.field = field
+    this.status = status
   }
 }
 
@@ -41,11 +47,13 @@ async function toError(res: Response): Promise<Error> {
          它是个自由字符串，这里不做白名单——认不出的 field
          由调用方落到「通用错误」分支，消息不会丢 */
       const field = typeof body.field === 'string' && body.field ? body.field : undefined
-      return new ApiError(body.error, field)
+      return new ApiError(body.error, field, res.status)
     }
   } catch {
     // 响应体不是 JSON，按状态码处理
   }
+  /* 解析不出响应体时不造 ApiError：它不是后端给的业务错误，
+     而是一段看不懂的响应。状态码照样塞进 message，日志里能看出来 */
   return new Error(`请求失败：HTTP ${res.status}`)
 }
 
