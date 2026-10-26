@@ -201,11 +201,22 @@ export function validateEvaluation(
       }
     }
   }
-  for (const action of value.next_actions) {
+  /* risks[].target_id 是前端查 due_date 的唯一线索。
+     形状已由 schema 卡成 task / milestone，这里再查它是否真在 pack 里：
+     引用一个不存在的编号，前端查不到日期，卡片就只剩标题 */
+  for (const risk of value.risks) {
+    if (!allowed.has(risk.target_id)) {
+      return {
+        ok: false,
+        reason: `risks 引用了本轮数据中不存在的对象：${risk.target_id}。target_id 只能取 Evidence Pack 里出现过的 task / milestone。`,
+      }
+    }
+  }
+  for (const action of value.action_items) {
     if (action.target_id !== null && !allowed.has(action.target_id)) {
       return {
         ok: false,
-        reason: `next_actions 引用了本轮数据中不存在的对象：${action.target_id}。只能引用 Evidence Pack 里出现过的 source_id。`,
+        reason: `action_items 引用了本轮数据中不存在的对象：${action.target_id}。只能引用 Evidence Pack 里出现过的 source_id。`,
       }
     }
   }

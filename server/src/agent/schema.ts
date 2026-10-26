@@ -20,9 +20,19 @@ export const RISK_SEVERITY = ['high', 'medium', 'low'] as const
 export const SOURCE_ID_PATTERN =
   /^(?:task|milestone|snapshot|correction):\d+|commit:[0-9a-f]{7}$/
 
+/* 风险只允许指向任务或里程碑：风险说的是「哪条计划记录出了问题」，
+   快照 / 提交 / 纠错都不是可跟踪的对象，写进 target_id 前端也查不出到期日。
+   形状在这里卡死，是否真在 pack 里由 validate.ts 的白名单检查 */
+export const RISK_TARGET_PATTERN = /^(?:task|milestone):\d+$/
+
 const SourceIdSchema = z
   .string()
   .regex(SOURCE_ID_PATTERN, 'source_id 必须是 pack 中的合法引用')
+
+const RiskTargetSchema = z
+  .string()
+  .regex(RISK_TARGET_PATTERN, 'target_id 必须指向任务或里程碑（task:16 / milestone:3）')
+  .describe('风险指向的任务或里程碑，如 task:16 / milestone:3')
 
 const EvidenceItemSchema = z.object({
   type: z.enum(['fact', 'inference']),
@@ -30,19 +40,31 @@ const EvidenceItemSchema = z.object({
   content: z.string().min(1).max(200),
 })
 
+/* 补 target_id（风险必须落到具体任务 / 里程碑，前端靠它查 due_date），
+   删 impact */
 const RiskSchema = z.object({
-  description: z.string().min(1).max(120),
+  description: z
+    .string()
+    .min(1)
+    .max(120)
+    .describe('风险名，点名具体任务或里程碑，如：任务#16 逾期'),
   severity: z.enum(RISK_SEVERITY),
-  trigger: z.string().min(1).max(200),
-  impact: z.string().min(1).max(200),
+  target_id: RiskTargetSchema,
+  trigger: z
+    .string()
+    .min(1)
+    .max(200)
+    .describe('一句话写清当前具体情况，如：状态为进行中；已逾期2天'),
 })
 
-const NextActionSchema = z.object({
+const ActionItemSchema = z.object({
   action: z.string().min(1).max(120),
   target: z.string().min(1).max(80),
   // 能落到具体对象时必须给引用；纯流程建议（如「补充完成标准」）可为 null
   target_id: SourceIdSchema.nullable(),
 })
+
+export type ActionItem = z.infer<typeof ActionItemSchema>
 
 /* superRefine 里的跨字段规则表达不进 JSON Schema（规范 3.4），
    只在服务端生效，Prompt 里用自然语言再说一遍（prompt.ts 第五段）。
@@ -72,7 +94,15 @@ export const EvaluationSchema = z
       .max(100, '超过 100 字上限，请压缩到 100 字以内重试'),
     evidence: z.array(EvidenceItemSchema).max(12), // 空数组只在「证据不足」下合法
     risks: z.array(RiskSchema).max(5),
-    next_actions: z.array(NextActionSchema).max(3),
+    /* 2026-10-26 起建议拆成「总结性建议 + 具体行动项」（v3.0）：
+       前者是给负责人看的一句话方向，后者是能直接照做的动作短语。
+       原先的 next_actions 把两件事塞进同一个数组，报告页只能取第一条，
+       后面的条目从来没露过面 */
+    summary_advice: z
+      .string()
+      .min(1)
+      .max(100, 'summary_advice 超过 100 字上限，请压缩成一句话重试'),
+    action_items: z.array(ActionItemSchema).max(3),
     confidence: z.object({
       level: z.enum(CONFIDENCE_LEVEL),
       missing_info: z.array(z.string().min(1).max(120)).max(5),

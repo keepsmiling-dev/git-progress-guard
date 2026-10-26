@@ -68,11 +68,13 @@ function ensurePromptVersion(version: string, content: string): void {
 const insertReview = db.prepare(`
   INSERT INTO reviews (
     project_id, snapshot_id, plan_snapshot, trigger_type,
-    ai_status, title, summary, evidence, risks, next_actions, confidence,
+    ai_status, title, summary, evidence, risks,
+    summary_advice, action_items, confidence,
     model_id, rule_version, data_scope, error_message
   ) VALUES (
     @projectId, @snapshotId, @planSnapshot, @triggerType,
-    @aiStatus, @title, @summary, @evidence, @risks, @nextActions, @confidence,
+    @aiStatus, @title, @summary, @evidence, @risks,
+    @summaryAdvice, @actionItems, @confidence,
     @modelId, @ruleVersion, @dataScope, @errorMessage
   )
 `)
@@ -87,7 +89,8 @@ interface ReviewInsert {
   summary: string | null
   evidence: string | null
   risks: string | null
-  nextActions: string | null
+  summaryAdvice: string | null
+  actionItems: string | null
   confidence: string | null
   modelId: string
   ruleVersion: string
@@ -142,7 +145,8 @@ function recordSuccess(
     summary: evaluation.summary,
     evidence: JSON.stringify(evaluation.evidence),
     risks: JSON.stringify(evaluation.risks),
-    nextActions: JSON.stringify(evaluation.next_actions),
+    summaryAdvice: evaluation.summary_advice,
+    actionItems: JSON.stringify(evaluation.action_items),
     confidence: JSON.stringify(evaluation.confidence),
     errorMessage: null,
   } satisfies ReviewInsert)
@@ -162,7 +166,8 @@ function recordFailure(
     summary: null,
     evidence: null,
     risks: null,
-    nextActions: null,
+    summaryAdvice: null,
+    actionItems: null,
     confidence: null,
     errorMessage: truncate(reason),
   } satisfies ReviewInsert)

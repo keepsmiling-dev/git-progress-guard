@@ -294,10 +294,11 @@ pack 组装器仍然直接查库，不调用这两个 HTTP 接口——服务端
 | --- | --- | --- | --- |
 | `status` | 枚举 | 推进中 / 存在风险 / 停滞 / 已完成 / 证据不足 | `reviews.ai_status` |
 | `title` | string | 1–40 字，Prompt 要求 20 字内；一句话核心结论，报告页的大字标题 | `reviews.title` |
-| `summary` | string | 1–300 字，说明本周期发生了什么、与计划的关系 | `reviews.summary` |
+| `summary` | string | 1–100 字，说明本周期发生了什么、与计划的关系 | `reviews.summary` |
 | `evidence` | array | 1–12 条；每条 `type` / `source_id` / `content` | `reviews.evidence` |
-| `risks` | array | 0–5 条；`description` / `severity` / `trigger` / `impact` | `reviews.risks` |
-| `next_actions` | array | 0–3 条；`action` / `target` / `target_id` | `reviews.next_actions` |
+| `risks` | array | 0–5 条；`description` / `severity` / `target_id` / `trigger` | `reviews.risks` |
+| `summary_advice` | string | 1–100 字；一句话总结整体建议方向 | `reviews.summary_advice` |
+| `action_items` | array | 0–3 条；`action` / `target` / `target_id` | `reviews.action_items` |
 | `confidence` | object | `level` 高/中/低；`missing_info` 0–5 条 | `reviews.confidence` |
 
 枚举值是固定字面量，模型必须原样输出，服务端不做中英映射——`reviews.ai_status`
@@ -326,14 +327,17 @@ const EvidenceItemSchema = z.object({
   content: z.string().min(1).max(200),
 })
 
+// 风险必须落到具体任务 / 里程碑：target_id 是前端查 due_date 的唯一线索
+const RiskTargetSchema = z.string().regex(/^(?:task|milestone):\d+$/)
+
 const RiskSchema = z.object({
   description: z.string().min(1).max(120),
   severity: z.enum(RISK_SEVERITY),
+  target_id: RiskTargetSchema,
   trigger: z.string().min(1).max(200),
-  impact: z.string().min(1).max(200),
 })
 
-const NextActionSchema = z.object({
+const ActionItemSchema = z.object({
   action: z.string().min(1).max(120),
   target: z.string().min(1).max(80),
   // 能落到具体对象时必须给引用；纯流程建议（如「补充完成标准」）可为 null
@@ -348,10 +352,11 @@ export const EvaluationSchema = z
       .min(1)
       .max(40)
       .describe('一句话提炼的核心结论，例如：本周期完成2项任务验收/发现1项里程碑延期风险'),
-    summary: z.string().min(1).max(300),
+    summary: z.string().min(1).max(100),
     evidence: z.array(EvidenceItemSchema).max(12), // 空数组只在「证据不足」下合法
     risks: z.array(RiskSchema).max(5),
-    next_actions: z.array(NextActionSchema).max(3),
+    summary_advice: z.string().min(1).max(100),
+    action_items: z.array(ActionItemSchema).max(3),
     confidence: z.object({
       level: z.enum(CONFIDENCE_LEVEL),
       missing_info: z.array(z.string().min(1).max(120)).max(5),
@@ -390,13 +395,23 @@ export type Evaluation = z.infer<typeof EvaluationSchema>
 
 ### 3.3 相对 4.3 节字段表的补充
 
-需求只写了「风险描述、严重度、触发依据、可能影响」，落到 schema 里拆成四个字段：
-`description`（风险描述）、`severity`、`trigger`、`impact`。
-需求原文没单列 `description`，但缺了它，`trigger` 和 `impact` 就成了没头没尾的两句话。
+需求只写了「风险描述、严重度、触发依据、可能影响」，现在落到 schema 里是三个字段：
+`description`（风险名，点名具体任务或里程碑）、`severity`、`trigger`（当前具体情况）。
 
-`next_actions.target_id` 同样是为可追溯加的：`target` 是给人看的文字，
+2026-10-26 增 `target_id`、删 `impact`：报告页右栏的风险卡片改成「任务名 + 截止日期」的样式，
+`target_id` 是前端查 `due_date` 的唯一线索，必须是本轮 pack 中出现过的 task / milestone
+（校验见 `validate.ts` 的白名单）；`impact` 前端不再展示，留着只会让模型多写一句没人读的话。
+`severity` 仍要求模型输出，但报告页已不渲染「高 / 中 / 低」标签。
+
+`action_items.target_id` 同样是为可追溯加的：`target` 是给人看的文字，
 `target_id` 是给校验器看的引用，非空时必须在白名单里。
 纯流程类建议（「补充该任务的完成标准」）允许 `target_id: null`，但要写明 `target`。
+
+`summary_advice` / `action_items` 是 2026-10-26（PROMPT_VERSION v3.0）从原来的
+`next_actions` 拆出来的，对应高管汇报的「总-分」结构：前者一句话说方向、面向项目负责人，
+后者是最多 3 条动词短语、能直接照做。原先两者混在一个数组里，报告页只能取第一条，
+其余条目从未露过面。落库走 `reviews.summary_advice` / `reviews.action_items` 两列；
+v3.0 之前的老行仍存在 `reviews.next_actions` 列里，报告接口读取时回退，不对外返回该字段。
 
 `title` 是 2026-10-22 新增的：`summary` 的第一句习惯性带铺垫（「过去 24 小时内……」），
 直接当报告页标题不够凝练。Zod 上限 40、Prompt 要求 20，中间这段差是留给模型措辞的余量——
@@ -490,11 +505,11 @@ export function validateEvaluation(
       }
     }
   }
-  for (const action of value.next_actions) {
+  for (const action of value.action_items) {
     if (action.target_id !== null && !allowed.has(action.target_id)) {
       return {
         ok: false,
-        reason: `next_actions 引用了本轮数据中不存在的对象：${action.target_id}`,
+        reason: `action_items 引用了本轮数据中不存在的对象：${action.target_id}`,
       }
     }
   }

@@ -10,7 +10,7 @@ import type { EvidencePack } from './types'
    是模型反复输出被拒、最后整次评估不可用，却查不出原因。 */
 
 /* 随 reviews.rule_version 一起落库，用于解释两次结论为何不同（规范 5.5） */
-export const PROMPT_VERSION = 'v1.5'
+export const PROMPT_VERSION = 'v1.6'
 
 const ROLE = `你是「项目进度评估器」，运行在一条受控流水线里。
 
@@ -94,18 +94,44 @@ const SUMMARY_RULES = `- summary：不得超过 100 字。必须紧扣 title 的
   - 严禁编造“由用户确认完成”等没有任何底层数据支撑的表述（直接写“标记为完成”或“完成”）。
   - 严禁在正文中抄写任何具体的 Git Hash 或代码细节（这些属于 evidence 证据列表）`
 
-/* next_actions 是用户唯一能直接照着做的东西，写得空就等于没写：
-   「继续保持」「关注进度」这类话用户看完之后没有任何下一步动作。
-   所以这里的规则管的是「能不能被执行」，不只是「格式对不对」 */
-const NEXT_ACTIONS_RULES = `- next_actions：最多 3 条。必须是具体、可执行的动作指南。
-  - 动词开头：必须以明确的动词开头（如：确认、评估、推进、更新、拆分、沟通）。
-  - 针对性：必须明确指出要处理的任务或里程碑（target 字段），并带上 target_id。
-  - 紧迫感：如果任务已逾期（days_left 为负），建议中必须体现时间紧迫性（如「今天内」「立即」）；如果临期，使用「本周内」。
-  - 严禁空洞废话：严禁「继续保持」「关注进度」「希望能完成」这类无法执行的废话。
-  - 示例句式：
-    - 「今天内确认任务#16 的完成标准是否已达成，并更新状态。」
-    - 「评估 M3 剩余 2 天的交付风险，必要时调整里程碑日期。」
-    - 「拆分任务#17 的剩余开发工作，指派给具体人员跟进。」`
+/* 风险的写法决定右栏卡片能不能聚焦到具体任务：
+   description 是卡片标题，必须点名对象；trigger 是卡片底部那一行，
+   只写当前状态；target_id 是前端查 due_date 的唯一线索，必须给。
+   impact 已从 schema 删掉（前端不展示），这里明说一句，防止模型按旧习惯补回来 */
+const RISK_RULES = `- risks：0–5 条，每条只指向一个具体的任务或里程碑，不写宏观概括。
+  - target_id：必填，只能是 task:<编号> 或 milestone:<编号>，且必须是本轮 pack 中出现过的对象。不得写 snapshot / commit，也不得编造编号。
+  - description：必须直接写出具体的任务或里程碑（格式为：#ID 对象名称，如：“#16 Prompt 设计”或“M3 AI 评估”）。**绝对禁止**在 description 中包含“逾期”、“临期”、“风险”等任何定性词汇（因为定性词和剩余天数已经由 trigger 表达了）。
+  - trigger：一句话写明具体情况，用分号隔开。必须按需包含以下三个维度（能包含几个包含几个）：
+    - 状态与时间：如「状态为进行中，已逾期2天」。
+    - 关联明细：如果是里程碑，点出未开始的任务（如「其下任务#18、#19未开始」）。
+    - 产出缺失：如果本周期该任务/里程碑没有状态更新、没有新增提交、或没有验收记录，必须明确指出（如「本次审查未发现验收记录」或「超1天无推进」）。
+    - 示例句式：
+      “状态为进行中；已逾期2天；本次审查未发现验收记录。”
+      “其下任务#18、#19今日到期未开始；本周期无新增提交。”
+  - 不输出 impact 字段，输出了本次结论即为无效。
+  - 防父子级重复
+    - 优先汇总到父级：如果某个里程碑（如 M3）存在逾期或高风险，且其风险原因主要是其下某个任务（如 #18、#19）未开始或到期，请在里程碑的 trigger 里完整写明子任务的情况（如：“其下任务#18、#19今日到期未开始”）。
+    - 子任务不单列：既然父级里程碑的 trigger 已经交代清楚了子任务，就绝对不要再单独把 #18、#19 拎出来作为一条独立的 risk 输出。以避免信息重复。
+    - 例外：只有当子任务有完全独立于父级的致命问题（比如“任务#16 进行中但停滞了 10 天”），才可以单独列出子任务的风险。
+    `
+
+/* 建议按高管汇报的「总-分」结构拆成两层（v3.0）：
+   summary_advice 是一句话方向，面向项目负责人；action_items 是拆出来的
+   动作短语，能直接照着做。原先的 next_actions 把两件事混在一个数组里，
+   报告页只能取第一条，后面几条从未露过面；写得空（「继续保持」）
+   就等于没写，所以这里的规则管的是「能不能被执行」 */
+const ADVICE_RULES = `- summary_advice：一句话总结整体建议方向，不超过 100 字，面向项目负责人。
+  - 是「现在该做什么」的方向，不是复述 summary 的结论。
+  - 逾期或临期时把时间紧迫性写在这里（如「今天」「本周内」），不要塞进 action_items。
+  - 示例：「建议今天确认 #25 的剩余工作量。若目标日期需要调整，请更新计划并写明原因。」
+- action_items：从 summary_advice 拆解出的具体执行动作，最多 3 条。
+  - 每条 action 必须是极简的动作短语，动词开头，不加主语、不加标点、不写成整句。
+  - 不同 action 的动词禁止雷同（例如不要连续使用“确认”、“检查”），请根据实际情况使用不同的动词（如：推进、解决、评估、调整、跟进、排期）。
+  - 合并同类项，如果多个任务面临同一种问题（比如都在等同样的外部条件，或都属于同一个里程碑的拖延），请将其合并为一条动作，并在 target 中列出多个任务。
+  - 示例：「确认剩余工作量」「调整计划日期」。
+  - 必须明确指出要处理的任务或里程碑（target 字段）；能落到具体对象时给 target_id。
+  - 紧迫感不重复写进 action，已经由 summary_advice 交代。
+  - 严禁「继续保持」「关注进度」「希望能完成」这类无法执行的空话。`
 
 /* 剩下几条不属于某个字段的独立段落：两个枚举值白名单，和引用 id 的格式。
    原样搬过来，不并进 STATUS_RULES——status 的取值和 confidence / severity
@@ -113,7 +139,7 @@ const NEXT_ACTIONS_RULES = `- next_actions：最多 3 条。必须是具体、�
 const OTHER_FIELD_RULES = `- confidence.level 只能是 高 / 中 / 低。
 - risks[].severity 只能是 high / medium / low。
 - source_id 必须是 pack 中真实出现的引用，形如 task:12 / milestone:3 / snapshot:57 / correction:9 / commit:a1b2c3d（提交取 7 位短 hash）。不得编造。
-- next_actions[].target_id 能落到具体对象时必须给引用，纯流程建议（如「补充完成标准」）给 null，但 target 要写明对象。`
+- action_items[].target_id 能落到具体对象时必须给引用，纯流程建议（如「补充完成标准」）给 null，但 target 要写明对象。`
 
 const CROSS_FIELD_RULES = `- 跨字段规则：
   - status = "证据不足" 时，confidence.level 必须是 "低"，missing_info 不能为空；此时 evidence 可以为空数组。
@@ -124,7 +150,7 @@ const CROSS_FIELD_RULES = `- 跨字段规则：
 
 /* summary 的 100 字只在 SUMMARY_RULES 里写：同一句限制写两遍，
    以后改一处忘另一处，模型会看到两个互相矛盾的上限 */
-const LIMIT_RULES = `- 上限：title 15 字内（硬上限 20），evidence 12 条内，risks 5 条内，next_actions 3 条内，confidence.missing_info 5 条内。`
+const LIMIT_RULES = `- 上限：title 15 字内（硬上限 20），summary_advice 100 字内，evidence 12 条内，risks 5 条内，action_items 3 条内，confidence.missing_info 5 条内。`
 
 function buildOutputContract(): string {
   return `## 输出契约
@@ -142,7 +168,8 @@ ${OUTPUT_SCHEMA_JSON}
 ${STATUS_RULES}
 ${TITLE_RULES}
 ${SUMMARY_RULES}
-${NEXT_ACTIONS_RULES}
+${RISK_RULES}
+${ADVICE_RULES}
 ${OTHER_FIELD_RULES}
 ${CROSS_FIELD_RULES}
 ${LIMIT_RULES}`

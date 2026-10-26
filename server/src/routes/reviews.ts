@@ -71,6 +71,9 @@ interface ReviewRow {
   summary: string | null
   evidence: string | null
   risks: string | null
+  summary_advice: string | null
+  action_items: string | null
+  /* v3.0 之前的建议列，只为老行回读，新行恒为 NULL */
   next_actions: string | null
   confidence: string | null
   model_id: string | null
@@ -85,11 +88,19 @@ interface ReviewRow {
 interface ReviewResponse
   extends Omit<
     ReviewRow,
-    'evidence' | 'risks' | 'next_actions' | 'confidence' | 'data_scope'
+    | 'evidence'
+    | 'risks'
+    | 'summary_advice'
+    | 'action_items'
+    | 'next_actions'
+    | 'confidence'
+    | 'data_scope'
   > {
   evidence: Evaluation['evidence'] | null
   risks: Evaluation['risks'] | null
-  next_actions: Evaluation['next_actions'] | null
+  /* v3.0 起 summary_advice 是字符串列，不是 JSON */
+  summary_advice: Evaluation['summary_advice'] | null
+  action_items: Evaluation['action_items'] | null
   confidence: Evaluation['confidence'] | null
   data_scope: DataScope[] | null
 }
@@ -101,12 +112,21 @@ function parseJsonColumn<T>(raw: string | null): T | null {
   return raw === null ? null : (JSON.parse(raw) as T)
 }
 
+/* action_items 对老行回退到 next_actions：v3.0 之前的评估把建议存在那一列，
+   结构完全相同（action / target / target_id），报告页不该因为升级了一版提示词
+   就看不到历史报告的待办。next_actions 不对外返回，响应体只跟当前的
+   Evaluation 契约走，少一个「有时有、有时没有」的字段 */
 function toReviewResponse(row: ReviewRow): ReviewResponse {
+  const { next_actions: legacyActions, ...rest } = row
+
   return {
-    ...row,
+    ...rest,
     evidence: parseJsonColumn<Evaluation['evidence']>(row.evidence),
     risks: parseJsonColumn<Evaluation['risks']>(row.risks),
-    next_actions: parseJsonColumn<Evaluation['next_actions']>(row.next_actions),
+    summary_advice: row.summary_advice,
+    action_items:
+      parseJsonColumn<Evaluation['action_items']>(row.action_items) ??
+      parseJsonColumn<Evaluation['action_items']>(legacyActions),
     confidence: parseJsonColumn<Evaluation['confidence']>(row.confidence),
     data_scope: parseJsonColumn<DataScope[]>(row.data_scope),
   }
@@ -123,8 +143,8 @@ const selectSnapshotInProject = db.prepare(
    （CLAUDE.md 第八节：created_at 精度到秒，不带 id 排序时谁在前由查询计划决定） */
 const selectLatestReview = db.prepare(`
   SELECT id, project_id, snapshot_id, trigger_type, ai_status, title, summary,
-         evidence, risks, next_actions, confidence, model_id, rule_version,
-         data_scope, error_message, created_at
+         evidence, risks, summary_advice, action_items, next_actions,
+         confidence, model_id, rule_version, data_scope, error_message, created_at
   FROM reviews
   WHERE snapshot_id = ?
   ORDER BY created_at DESC, id DESC
