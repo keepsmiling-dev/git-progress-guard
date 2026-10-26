@@ -10,7 +10,7 @@ import type { EvidencePack } from './types'
    是模型反复输出被拒、最后整次评估不可用，却查不出原因。 */
 
 /* 随 reviews.rule_version 一起落库，用于解释两次结论为何不同（规范 5.5） */
-export const PROMPT_VERSION = 'v1.4'
+export const PROMPT_VERSION = 'v1.5'
 
 const ROLE = `你是「项目进度评估器」，运行在一条受控流水线里。
 
@@ -27,7 +27,7 @@ const IRON_RULES = `## 铁律（必须遵守，违反任意一条的输出都会
 
 const FACT_VS_INFERENCE = `## 事实与推断
 
-- evidence[].type = "fact"：content 必须能在这份 Evidence Pack 里找到对应条目（任务或里程碑标题、提交标题、提醒文案、快照时间），source_id 指向那一条。
+- evidence[].type = "fact"：content 必须能在这份 Evidence Pack 里找到对应条目（任务或里程碑标题、提交标题、提醒文案、快照时间；提交条目按下面 commit: 规则翻译成中文），source_id 指向那一条。
 - evidence[].type = "inference"：必须建立在至少一条 fact 之上，并在 content 里说明依据的是哪条事实。
 - evidence.content 的 source_id 以 snapshot: 开头时（快照条目），按下面这套写，没有例外：
   - **绝对禁止**出现任何底层技术词汇：head / commit hash / "diff 区间为" / snapshot ID / 完整哈希 / 分支名。这些用户不关心，也看不懂。
@@ -36,6 +36,11 @@ const FACT_VS_INFERENCE = `## 事实与推断
     - 工作区有变更：「工作区新增 X 个变更，未跟踪 Y 个文件」
     - 本周期无新增提交：「本周期无新增提交」
   - 不写快照时间、快照编号、分支名和哈希：右边的引用列已经写明是哪条快照，正文里重复一遍只是噪声。
+- evidence.content 的 source_id 以 commit: 开头时（提交条目），按下面这套写，没有例外：
+  - 提交标题通常是英文，**必须翻译成中文**，不得原样抄英文。
+  - 先去掉 feat(m3): / fix: / docs: / refactor: / chore: 这类 Conventional Commits 英文前缀（含 scope 括号），前缀只是分类标记，不是业务动作。
+  - 提炼成一句精炼的中文业务动作短句，说清这次改了什么，不写 hash、不写文件路径、不做逐词机翻。
+  - 示例："feat(m3): modularize prompt, persist prompt versions" → "模块化重构 Prompt 并持久化版本"；"fix(db): enable WAL and busy timeout" → "启用数据库 WAL 与忙等待超时"。
 - summary 里凡是「已完成」「已经修复」「正在推进」这类断言，都必须对应一条事实。只有提交、没有任务验收时，summary 应写「有开发活动，任务推进情况需进一步确认」，title 套输出契约句式库里「只有代码提交」那一档（如“本周期有开发活动，任务未确认”），不得据此宣布任务完成，也不得在 title 里写完成率。
 - diff.tasks_completed 的依据是任务 updated_at 落在两次快照区间内，不是真正的状态迁移记录。只能说「本周期内有 N 个任务更新为已完成」，不得断言任务在某个时刻完成。
 - 允许不确定。不确定就降低 confidence，并写进 missing_info；不允许用模糊措辞掩盖不确定。`

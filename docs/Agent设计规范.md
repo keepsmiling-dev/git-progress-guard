@@ -600,6 +600,9 @@ user message 只有两段：`Evidence Pack` 的 JSON 原文，以及重试时的
 ### 5.2 事实与推断
 
 - `evidence[].type = 'fact'` 的 `content` 必须能在 pack 里找到对应条目（任务标题、提交标题、提醒文案、快照时间）；`source_id` 就是那条。
+- `source_id` 以 `commit:` 开头的 fact，`content` 必须是精炼的中文业务动作短句：翻译提交标题，
+  去掉 `feat(m3):` / `fix:` / `docs:` 等 Conventional Commits 英文前缀，再提炼成一句话
+  （如 `feat(m3): modularize prompt, persist prompt versions` → 「模块化重构 Prompt 并持久化版本」）。
 - `type = 'inference'` 必须是在至少一条 fact 之上给出的判断，且在 `content` 里明示依据的是哪条事实。
 - `summary` 里凡是「已完成」「已经修复」「正在推进」这类断言，都必须对应一条事实；
   只有提交、没有任务验收时，只能写「有开发活动，完成度尚待确认」（验收场景 3 的原文口径）。
