@@ -82,8 +82,8 @@
           <div class="card-body">
             <div v-if="evidenceRows.length > 0" class="evidence-list">
               <!-- 每行三部分：来源标签 / 指向的记录 / 友好化的引用。
-                   中间列优先显示查到的真实任务名、里程碑名、提交信息，
-                   查不到才退回模型原文（快照永远用原文，见 describeSource）。
+                   中间列优先显示查到的真实任务名、里程碑名，
+                   查不到才退回模型原文（快照和提交永远用原文，见 describeSource）。
                    ref 是铁律 6 的那条线索，但原生的 source_id 不直接给人看 -->
               <div
                 v-for="row in evidenceRows"
@@ -218,7 +218,6 @@ import CorrectionDialog from '@/components/report/CorrectionDialog.vue'
 import { getReview, type Review, type ReviewNextAction } from '@/api/reviews'
 import { getTasks, type Task } from '@/api/tasks'
 import { getMilestones, type Milestone } from '@/api/milestones'
-import { getSnapshots, type Snapshot } from '@/api/snapshots'
 
 /* ---------- 当前项目 ---------- */
 /* M1 只跑单项目：这里写死项目 1，和 Git 审查页（GitView）、审查历史页
@@ -400,8 +399,9 @@ onBeforeUnmount(() => {
 
    中间那一列优先显示本地查到的真实对象名，查不到才退回模型的 content：
    模型写的是「一段话」，证据行要的是「指的是哪条记录」，一句话里夹着
-   推测和修饰，读起来比任务标题累。快照例外——两次快照之间变没变
-   只有模型知道，直接用 content */
+   推测和修饰，读起来比任务标题累。快照和提交例外——两次快照之间变没变
+   只有模型知道；提交内容后端已经翻译成中文短句（Prompt v1.5），
+   本地快照里的英文 message 反而更差，两者都直接用 content */
 
 interface EvidenceStatus {
   text: string
@@ -421,44 +421,21 @@ interface EvidenceRow {
 
 /* ---------- 引用对象的本地索引 ---------- */
 /* 报告页手上只有 review 一条数据，source_id 里的编号要落到名字上，
-   得先把任务、里程碑、提交拉下来。三个请求互不依赖，allSettled 并行发：
+   得先把任务、里程碑拉下来。两个请求互不依赖，allSettled 并行发：
    单个失败只让那一类证据退回模型原文，不拖垮整页——证据是辅助信息，
-   它没查到不该比结论本身先报错 */
+   它没查到不该比结论本身先报错。
+   提交不查本地：后端已把 commit 标题翻译成中文短句，直接用模型原文 */
 const taskById = ref(new Map<number, Task>())
 const milestoneById = ref(new Map<number, Milestone>())
-/* 短哈希 → 提交信息 */
-const commitByHash = ref(new Map<string, string>())
 
 onMounted(() => {
   void loadEvidenceSources()
 })
 
-/* 快照里存的是 `git log --oneline` 的原样行：「短哈希 + 空格 + 信息」。
-   取最新 100 条（接口上限）足够覆盖报告引用的提交；
-   更早的提交查不到就退回模型原文，不报错 */
-function indexCommits(snapshots: Snapshot[]): Map<string, string> {
-  const map = new Map<string, string>()
-
-  for (const snapshot of snapshots) {
-    for (const line of snapshot.recent_commits ?? []) {
-      const space = line.indexOf(' ')
-      if (space === -1) continue
-
-      const hash = line.slice(0, space)
-      const message = line.slice(space + 1).trim()
-      /* 同一个提交会出现在多条快照里，先到的留着就行（内容相同） */
-      if (!map.has(hash) && message !== '') map.set(hash, message)
-    }
-  }
-
-  return map
-}
-
 async function loadEvidenceSources(): Promise<void> {
-  const [tasks, milestones, snapshots] = await Promise.allSettled([
+  const [tasks, milestones] = await Promise.allSettled([
     getTasks(PROJECT_ID),
     getMilestones(PROJECT_ID),
-    getSnapshots(PROJECT_ID, 100),
   ])
 
   if (tasks.status === 'fulfilled') {
@@ -469,10 +446,6 @@ async function loadEvidenceSources(): Promise<void> {
     milestoneById.value = new Map(
       milestones.value.map((milestone) => [milestone.id, milestone]),
     )
-  }
-
-  if (snapshots.status === 'fulfilled') {
-    commitByHash.value = indexCommits(snapshots.value)
   }
 }
 
@@ -495,20 +468,8 @@ function statusOf(status: string): EvidenceStatus {
   return { text, tone: 'neutral' }
 }
 
-/* 模型可能给全哈希、也可能给更长的缩写，两边互相 startsWith 都算对上。
-   只在精确匹配不到时才做前缀匹配，避免两个短哈希互相误配 */
-function lookupCommit(hash: string): string | null {
-  const exact = commitByHash.value.get(hash)
-  if (exact !== undefined) return exact
-
-  for (const [known, message] of commitByHash.value) {
-    if (known.startsWith(hash) || hash.startsWith(known)) return message
-  }
-  return null
-}
-
 /* 把 source_id 解析成本地能显示的名字和状态。
-   返回 null 表示「查不到」——快照也走这条，模板据此退回 content */
+   返回 null 表示「查不到」——快照和提交都走这条，模板据此退回 content */
 function describeSource(
   prefix: string,
   value: string,
@@ -529,10 +490,10 @@ function describeSource(
       return { name: milestone.title, status: statusOf(milestone.status) }
     }
     case 'commit': {
-      const message = lookupCommit(value)
-      if (message === null) return null
-      /* 提交没有「状态」，第二列就只是信息 */
-      return { name: message, status: null }
+      /* 提交内容后端已翻译成中文短句（Prompt v1.5），直接用模型原文；
+         本地快照里存的是英文 Conventional Commits 原始信息，显示出来
+         反而比 content 差。这里返回 null，模板退回 item.content */
+      return null
     }
     default:
       /* snapshot / correction / 未知前缀：没有本地数据可查，直接用模型原文 */
