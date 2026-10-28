@@ -54,6 +54,10 @@ async function main(): Promise<void> {
   console.log(`读取项目 ${projectId} 的 Evidence Pack…`)
   const pack = await buildEvidencePack(projectId)
 
+  /* 先打 data_scope 再请求模型：包组装失败 / 模型调不通时，
+     至少能看到这次到底打算发哪些数据 */
+  console.log(`data_scope：${JSON.stringify(pack.meta.data_scope)}`)
+
   const systemPrompt = buildSystemPrompt()
   const userPrompt = buildUserPrompt(pack)
 

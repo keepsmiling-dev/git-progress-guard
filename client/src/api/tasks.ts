@@ -32,6 +32,7 @@ export interface Task {
   weight: number
   due_date: string | null
   done_criteria: string | null
+  assignee: string | null
   created_at: string
   updated_at: string
 }
@@ -52,6 +53,8 @@ export interface CreateTaskInput {
      但在 PUT 上不一样——PUT 只改传进来的字段，省掉就是保持原值 */
   milestoneId?: number | null
   doneCriteria?: string
+  /* 选填，空串由后端存成 NULL（同 dueDate / doneCriteria） */
+  assignee?: string
 }
 
 /* 更新任务的请求体。字段和创建时一样，但全部可选：
@@ -68,6 +71,8 @@ export interface UpdateTaskInput {
      省略这个字段会被后端当成「没改动」原样留着 */
   milestoneId?: number | null
   doneCriteria?: string
+  /* 显式传空串才是清空；省略这个字段会被后端当成「没改动」保留原值 */
+  assignee?: string
 }
 
 export function getTasks(projectId: number): Promise<Task[]> {

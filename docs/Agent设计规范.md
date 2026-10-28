@@ -99,15 +99,13 @@ export type SourceId =
   | `correction:${number}`
   | `commit:${string}` // 7 位短 hash
 
-/** 本次实际发送的数据类别，写入 reviews.data_scope，前端原样展示 */
+/** 本次实际发送的数据类别，写入 reviews.data_scope，前端原样展示。
+    由组装器按包里真实有的实体推出，不是固定清单 */
 export type DataScope =
-  | 'project'        // 名称、分支、时区
-  | 'plan'           // 里程碑、任务的标题、状态、权重、日期
-  | 'done_criteria'  // 任务的完成标准
-  | 'git_meta'       // 分支、HEAD、变更数量
-  | 'commit_subject' // 提交标题（不含正文）
-  | 'reminders'
-  | 'corrections'
+  | 'plan'          // 计划与任务：里程碑、任务的标题、状态、权重、日期、完成标准
+  | 'git_meta'      // 分支、HEAD、变更数量、提交标题（不含正文）
+  | 'code_content'  // 仓库代码内容（铁律 8：当前一律不发）
+  | 'remote_status' // 远端仓库状态（M2.5：当前 pack 里还没有这个字段）
 
 export interface EvidencePack {
   meta: {
@@ -161,6 +159,7 @@ export interface PlanTask {
   due_date: string | null
   days_left: number | null
   done_criteria: string | null
+  assignee: string | null         // 负责人，选填；模型可在建议里点名
   updated_at: string              // UTC
 }
 
@@ -298,7 +297,7 @@ pack 组装器仍然直接查库，不调用这两个 HTTP 接口——服务端
 | `evidence` | array | 1–12 条；每条 `type` / `source_id` / `content` | `reviews.evidence` |
 | `risks` | array | 0–5 条；`description` / `severity` / `target_id` / `trigger` | `reviews.risks` |
 | `summary_advice` | string | 1–100 字；一句话总结整体建议方向 | `reviews.summary_advice` |
-| `action_items` | array | 0–3 条；`action` / `target` / `target_id` | `reviews.action_items` |
+| `action_items` | array | 0–3 条；`action` / `target` / `target_id` / `assignee` / `time_hint` / `detail` | `reviews.action_items` |
 | `confidence` | object | `level` 高/中/低；`missing_info` 0–5 条 | `reviews.confidence` |
 
 枚举值是固定字面量，模型必须原样输出，服务端不做中英映射——`reviews.ai_status`
@@ -342,6 +341,13 @@ const ActionItemSchema = z.object({
   target: z.string().min(1).max(80),
   // 能落到具体对象时必须给引用；纯流程建议（如「补充完成标准」）可为 null
   target_id: SourceIdSchema.nullable(),
+  // 2026-10-27：按建议性质二选一，具体任务类填前两个，宏观流程类填 detail
+  assignee: z.string().min(1).max(40).nullable(),
+  time_hint: z
+    .string()
+    .regex(/^(?:已逾期|今天内|[1-9]\d*天内)$/)
+    .nullable(),
+  detail: z.string().min(1).max(20).nullable(),
 })
 
 export const EvaluationSchema = z
@@ -406,6 +412,18 @@ export type Evaluation = z.infer<typeof EvaluationSchema>
 `action_items.target_id` 同样是为可追溯加的：`target` 是给人看的文字，
 `target_id` 是给校验器看的引用，非空时必须在白名单里。
 纯流程类建议（「补充该任务的完成标准」）允许 `target_id: null`，但要写明 `target`。
+
+2026-10-27（PROMPT_VERSION v1.8）给 `action_items` 补了 `assignee` / `time_hint` / `detail`：
+报告页第二行小字不再死板地拼 `target`，而是按建议性质生成。
+
+- 具体任务类（`target_id` 为 `task:<id>`）：`assignee` 取该任务在 pack 里的负责人，
+  没有则 null；`time_hint` 由 `days_left` 推断，只允许「已逾期」「今天内」「X天内」；
+  `detail` 为 null。
+- 宏观 / 流程类（`target_id` 为 `milestone:<id>` 或 null）：`assignee` 和 `time_hint`
+  必须为 null，`detail` 写 20 字内的操作指导。
+- `time_hint` 用正则约束而不是枚举，因为「X天内」的 X 随 `days_left` 变；
+  正则同时挡住「本周内」「10月30日前」这类编造的日期。
+- 三个字段都是 nullable，老报告没有它们，前端按缺省空值处理并回退到「目标：target」。
 
 `summary_advice` / `action_items` 是 2026-10-26（PROMPT_VERSION v3.0）从原来的
 `next_actions` 拆出来的，对应高管汇报的「总-分」结构：前者一句话说方向、面向项目负责人，

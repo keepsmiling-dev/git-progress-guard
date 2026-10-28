@@ -81,6 +81,7 @@ db.exec(`
     weight REAL NOT NULL DEFAULT 1,
     due_date TEXT,
     done_criteria TEXT,
+    assignee TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -222,4 +223,21 @@ for (const column of reviewColumnMigrations) {
   if (reviewColumns.has(column.name)) continue
   db.exec(`ALTER TABLE reviews ADD COLUMN ${column.name} ${column.definition}`)
   console.log(`[DB] reviews 表补列：${column.name}`)
+}
+
+/* tasks 的补列同理。assignee 是 2026-10-27 加的：任务负责人，选填。
+   老库里已有的任务没有这个值，读出来是 NULL，前端按「未指派」显示破折号，
+   不回填——首版是本地单人使用，历史任务本来就没派给谁 */
+const taskColumns = new Set(
+  (db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map(
+    (column) => column.name
+  )
+)
+
+const taskColumnMigrations = [{ name: 'assignee', definition: 'TEXT' }] as const
+
+for (const column of taskColumnMigrations) {
+  if (taskColumns.has(column.name)) continue
+  db.exec(`ALTER TABLE tasks ADD COLUMN ${column.name} ${column.definition}`)
+  console.log(`[DB] tasks 表补列：${column.name}`)
 }

@@ -42,6 +42,14 @@ export interface ReviewActionItem {
   target: string
   /* 纯流程建议（如「补充完成标准」）为 null */
   target_id: string | null
+  /* 下面三个字段是（Prompt v1.8）加的，按建议性质二选一：
+     具体任务类填 assignee / time_hint，宏观流程类填 detail。
+     老报告没有这三个字段，一律按可选、缺省当 null 处理 */
+  assignee?: string | null
+  /* 只能是「已逾期」「今天内」「X天内」 */
+  time_hint?: string | null
+  /* 宏观/流程类建议的操作指导，20 字内 */
+  detail?: string | null
 }
 
 export interface ReviewConfidence {

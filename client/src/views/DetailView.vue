@@ -183,10 +183,8 @@
                 <div v-for="task in visibleTasks" :key="task.id" class="task-table-row">
                   <!-- 编号就是 tasks 表的主键，后面接任务标题 -->
                   <div class="task-title">#{{ task.id }} {{ task.title }}</div>
-                  <!-- 负责人这一列后端没有这个概念：数据模型里 tasks 表没有这个
-                       字段，本地单人使用，任务不派给谁。留着这一列是因为版面
-                       是既定的四列，不是等着接一个还不存在的接口 -->
-                  <div>—</div>
+                  <!-- 负责人选填，没填时后端存 NULL，显示破折号 -->
+                  <div>{{ task.assignee ?? '—' }}</div>
                   <div>{{ formatDueDate(task.due_date) }}</div>
                   <div>
                     <!-- 圆点和文字同色：文字继承 .status--* 的 color，

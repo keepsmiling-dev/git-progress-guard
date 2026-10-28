@@ -10,7 +10,7 @@ import type { EvidencePack } from './types'
    是模型反复输出被拒、最后整次评估不可用，却查不出原因。 */
 
 /* 随 reviews.rule_version 一起落库，用于解释两次结论为何不同（规范 5.5） */
-export const PROMPT_VERSION = 'v1.6'
+export const PROMPT_VERSION = 'v1.8'
 
 const ROLE = `你是「项目进度评估器」，运行在一条受控流水线里。
 
@@ -122,7 +122,7 @@ const RISK_RULES = `- risks：0–5 条，每条只指向一个具体的任务�
    就等于没写，所以这里的规则管的是「能不能被执行」 */
 const ADVICE_RULES = `- summary_advice：一句话总结整体建议方向，不超过 100 字，面向项目负责人。
   - 是「现在该做什么」的方向，不是复述 summary 的结论。
-  - 逾期或临期时把时间紧迫性写在这里（如「今天」「本周内」），不要塞进 action_items。
+  - 逾期或临期时把时间紧迫性写在这里（如「今天」「本周内」）；action_items 的 time_hint 是给具体任务的结构化提示，两者可以并存，但不要在 action 文本里重复。
   - 示例：「建议今天确认 #25 的剩余工作量。若目标日期需要调整，请更新计划并写明原因。」
 - action_items：从 summary_advice 拆解出的具体执行动作，最多 3 条。
   - 每条 action 必须是极简的动作短语，动词开头，不加主语、不加标点、不写成整句。
@@ -130,7 +130,21 @@ const ADVICE_RULES = `- summary_advice：一句话总结整体建议方向，不
   - 合并同类项，如果多个任务面临同一种问题（比如都在等同样的外部条件，或都属于同一个里程碑的拖延），请将其合并为一条动作，并在 target 中列出多个任务。
   - 示例：「确认剩余工作量」「调整计划日期」。
   - 必须明确指出要处理的任务或里程碑（target 字段）；能落到具体对象时给 target_id。
-  - 紧迫感不重复写进 action，已经由 summary_advice 交代。
+  - 每条建议必须判断类型，并按下面的规则填 assignee / time_hint / detail，三个字段不能乱放：
+    - 具体任务类（target_id 形如 task:<编号>）：
+      - assignee：从 pack 中该任务的 assignee 原样填入；该任务没有负责人时必须填 null，不得编造人名。
+      - time_hint：按该任务的 days_left 推断，只能填三种写法之一：
+        - days_left < 0 →「已逾期」
+        - days_left = 0 →「今天内」
+        - days_left > 0 →「<days_left>天内」，如 days_left 为 2 就填「2天内」
+        - days_left 为 null → null
+      - detail：填 null。
+    - 宏观 / 流程类（target_id 为 milestone:<编号> 或 null，如调整里程碑、重排期、补充完成标准）：
+      - assignee：必须为 null，不硬凑负责人。
+      - detail：写一句 20 字以内的具体操作指导，如「记录变更原因，供下次审查参考」。
+      - time_hint：填 null。
+  - 严禁编造负责人姓名或具体年月日；时间提示只允许「已逾期」「今天内」「X天内」三种写法，不得写「本周内」「10月30日前」这类日期表达。
+  - 紧迫感不重复写进 action，已经由 summary_advice 和 time_hint 交代。
   - 严禁「继续保持」「关注进度」「希望能完成」这类无法执行的空话。`
 
 /* 剩下几条不属于某个字段的独立段落：两个枚举值白名单，和引用 id 的格式。
@@ -150,7 +164,7 @@ const CROSS_FIELD_RULES = `- 跨字段规则：
 
 /* summary 的 100 字只在 SUMMARY_RULES 里写：同一句限制写两遍，
    以后改一处忘另一处，模型会看到两个互相矛盾的上限 */
-const LIMIT_RULES = `- 上限：title 15 字内（硬上限 20），summary_advice 100 字内，evidence 12 条内，risks 5 条内，action_items 3 条内，confidence.missing_info 5 条内。`
+const LIMIT_RULES = `- 上限：title 15 字内（硬上限 20），summary_advice 100 字内，evidence 12 条内，risks 5 条内，action_items 3 条内（detail 20 字内），confidence.missing_info 5 条内。`
 
 function buildOutputContract(): string {
   return `## 输出契约

@@ -43,6 +43,9 @@ interface Task {
   weight: number
   due_date: string | null
   done_criteria: string | null
+  /* 选填的负责人名字。存文本而不是用户表：首版单人使用，
+     名字只是个标签，不需要外键、也不参与任何计算 */
+  assignee: string | null
   created_at: string
   updated_at: string
 }
@@ -86,8 +89,8 @@ const selectMilestoneById = db.prepare(
   'SELECT project_id FROM milestones WHERE id = ?',
 )
 const insertTask = db.prepare(`
-  INSERT INTO tasks (project_id, milestone_id, title, status, weight, due_date, done_criteria)
-  VALUES (@projectId, @milestoneId, @title, @status, @weight, @dueDate, @doneCriteria)
+  INSERT INTO tasks (project_id, milestone_id, title, status, weight, due_date, done_criteria, assignee)
+  VALUES (@projectId, @milestoneId, @title, @status, @weight, @dueDate, @doneCriteria, @assignee)
 `)
 const deleteTask = db.prepare('DELETE FROM tasks WHERE id = ?')
 
@@ -152,7 +155,7 @@ router.post('/projects/:projectId/tasks', (req, res) => {
 
   /* 选填字段没传时给什么：status 补数据库的默认值 not_started、
      weight 补 1（同 projects.ts 给 branch 补 'main' 的写法），
-     其余三个存 NULL——「没填」和「填了空串」在库里是两回事 */
+     其余四个存 NULL——「没填」和「填了空串」在库里是两回事 */
   let status: TaskStatus = 'not_started'
   if (body.status !== undefined) {
     if (typeof body.status !== 'string' || !isTaskStatus(body.status)) {
@@ -187,6 +190,7 @@ router.post('/projects/:projectId/tasks', (req, res) => {
       weight,
       dueDate: toNullableText(body.dueDate),
       doneCriteria: toNullableText(body.doneCriteria),
+      assignee: toNullableText(body.assignee),
     })
     const created = selectTaskById.get(
       Number(info.lastInsertRowid),
@@ -225,7 +229,13 @@ router.put('/tasks/:id', (req, res) => {
   const patch: Partial<
     Pick<
       Task,
-      'title' | 'status' | 'weight' | 'due_date' | 'done_criteria' | 'milestone_id'
+      | 'title'
+      | 'status'
+      | 'weight'
+      | 'due_date'
+      | 'done_criteria'
+      | 'assignee'
+      | 'milestone_id'
     >
   > = {}
 
@@ -261,6 +271,12 @@ router.put('/tasks/:id', (req, res) => {
 
   if (body.doneCriteria !== undefined) {
     patch.done_criteria = toNullableText(body.doneCriteria)
+  }
+
+  /* 传空串就是清空负责人，和 dueDate / doneCriteria 同一种处理：
+     PUT 只改传进来的字段，想把负责人删掉只能显式传空 */
+  if (body.assignee !== undefined) {
+    patch.assignee = toNullableText(body.assignee)
   }
 
   if (body.milestoneId !== undefined) {

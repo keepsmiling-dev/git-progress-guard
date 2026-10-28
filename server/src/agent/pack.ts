@@ -25,18 +25,6 @@ import type {
 
 const PACK_VERSION = '1.0' as const
 
-/* 全部数据类别。FR-10 的「用户可配置发送范围」还没做，先把默认值
-   （全开）固定在一处，接配置时只改这里 */
-const FULL_DATA_SCOPE: DataScope[] = [
-  'project',
-  'plan',
-  'done_criteria',
-  'git_meta',
-  'commit_subject',
-  'reminders',
-  'corrections',
-]
-
 /* 数量上限（规范 2.5）。超限按固定优先级取，不随机截断 */
 const MILESTONE_LIMIT = 20
 const TASK_LIMIT = 50
@@ -69,6 +57,7 @@ interface TaskRow {
   weight: number
   due_date: string | null
   done_criteria: string | null
+  assignee: string | null
   updated_at: string
 }
 
@@ -103,7 +92,7 @@ const countPendingMilestones = db.prepare(`
    超限时的取舍顺序（规范 2.5）：in_progress → blocked → not_started  */
 const selectPlanTasks = db.prepare(`
   SELECT id, milestone_id, title, status, weight, due_date, done_criteria,
-         updated_at
+         assignee, updated_at
   FROM tasks
   WHERE project_id = ? AND status IN ('in_progress', 'not_started', 'blocked')
   ORDER BY
@@ -285,6 +274,8 @@ function toPlanTasks(projectId: number, today: string): PlanTask[] {
     days_left:
       row.due_date === null ? null : daysUntil(today, row.due_date),
     done_criteria: row.done_criteria,
+    /* 选填，没填就是 null。模型靠它决定建议里要不要点名到人 */
+    assignee: row.assignee,
     updated_at: row.updated_at,
   }))
 }
@@ -313,6 +304,45 @@ function toCorrections(projectId: number): CorrectionEvidence[] {
   }))
 }
 
+/* pack 顶层有没有某个字段，且不是 null。
+   code_content / remote_status 现在 types.ts 里都没有：代码内容受铁律 8
+   限制一律不发，远端状态要等 M2.5。这里不做成写死的 false——哪天 pack
+   真的带上了这两个字段，data_scope 自动多一项，报告页那行跟着变绿 */
+function hasPackField(pack: EvidencePack, field: string): boolean {
+  const value = (pack as unknown as Record<string, unknown>)[field]
+  return value !== undefined && value !== null
+}
+
+/* 按包里真实装了什么推 data_scope，不写死一份「全开」清单：
+   没提交的仓库不该在报告页显示「已读取」。
+   顺序和报告页「本次使用的数据」四行的顺序一致（ReportDetailView） */
+function deriveDataScope(pack: EvidencePack): DataScope[] {
+  const scope: DataScope[] = []
+
+  /* 计划：真带了任务或里程碑才算。一个只有 completion_rate 的空计划
+     说明项目还没建计划，谈不上「读了计划」 */
+  if (
+    pack.plan_snapshot.milestones.length > 0 ||
+    pack.plan_snapshot.tasks.length > 0
+  ) {
+    scope.push('plan')
+  }
+
+  /* Git 元数据：快照和差异任一存在都算。两者都是 null 只发生在
+     「从没审查过」，这时模型手里没有任何 Git 数据 */
+  if (
+    pack.git_evidence.latest_snapshot !== null ||
+    pack.git_evidence.diff !== null
+  ) {
+    scope.push('git_meta')
+  }
+
+  if (hasPackField(pack, 'code_content')) scope.push('code_content')
+  if (hasPackField(pack, 'remote_status')) scope.push('remote_status')
+
+  return scope
+}
+
 /* 组装一次评估的 Evidence Pack。
    项目不存在时抛异常，不返回一份空包：空的 project_info 会让模型
    对这个项目的计划按「什么都没有」判断，而真实情况是「项目没了」。 */
@@ -337,11 +367,12 @@ export async function buildEvidencePack(
       ? toSnapshotEvidence(diff.current)
       : null
 
-  return {
+  const pack: EvidencePack = {
     meta: {
       pack_version: PACK_VERSION,
       generated_at: now.toISOString(),
-      data_scope: [...FULL_DATA_SCOPE],
+      /* 先给空数组，组装完再按包里真实有的内容推（见 deriveDataScope） */
+      data_scope: [],
     },
     project_info: {
       project_id: project.id,
@@ -369,4 +400,8 @@ export async function buildEvidencePack(
     system_reminders: computeReminders(projectId),
     user_corrections: toCorrections(projectId),
   }
+
+  pack.meta.data_scope = deriveDataScope(pack)
+
+  return pack
 }

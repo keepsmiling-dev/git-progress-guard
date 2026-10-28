@@ -17,15 +17,13 @@ export type SourceId =
   | `correction:${number}`
   | `commit:${string}` // 7 位短 hash
 
-/** 本次实际发送的数据类别，写入 reviews.data_scope，前端原样展示 */
+/** 本次实际发送的数据类别，写入 reviews.data_scope，前端原样展示。
+    由 pack.ts 按包里真实有的实体推出来（deriveDataScope），不是固定清单 */
 export type DataScope =
-  | 'project' // 名称、分支、时区
-  | 'plan' // 里程碑、任务的标题、状态、权重、日期
-  | 'done_criteria' // 任务的完成标准
-  | 'git_meta' // 分支、HEAD、变更数量
-  | 'commit_subject' // 提交标题（不含正文）
-  | 'reminders'
-  | 'corrections'
+  | 'plan' // 计划与任务：里程碑、任务的标题、状态、权重、日期、完成标准
+  | 'git_meta' // 分支、HEAD、变更数量、提交标题（不含正文）
+  | 'code_content' // 仓库代码内容（铁律 8：当前一律不发）
+  | 'remote_status' // 远端仓库状态（M2.5：当前 pack 里还没有这个字段）
 
 export interface EvidencePack {
   meta: {
@@ -79,6 +77,7 @@ export interface PlanTask {
   due_date: string | null
   days_left: number | null
   done_criteria: string | null
+  assignee: string | null // 任务负责人，选填；模型可据此在建议里点名
   updated_at: string // UTC
 }
 

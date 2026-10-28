@@ -1,8 +1,7 @@
 <template>
   <!-- 单次审查报告详情页（/report/:id，id 即快照主键，由审查历史列表页传入）。
-       结论 / 证据 / 待处理都接
-       GET /api/projects/:projectId/snapshots/:snapshotId/review；
-       「本次使用的数据」仍是占位内容，等 data_scope 的口径定下来再接 -->
+       结论 / 证据 / 待处理 / 本次使用的数据都接
+       GET /api/projects/:projectId/snapshots/:snapshotId/review -->
 
   <div class="report">
     <!-- ---------- 标题区 ---------- -->
@@ -191,8 +190,8 @@
                     <span class="todo-action-dot"></span>
                     <div class="todo-action-body">
                       <p class="todo-action-title">{{ item.action }}</p>
-                      <p v-if="item.target !== null" class="todo-action-meta">
-                        {{ item.target }}
+                      <p v-if="item.meta !== null" class="todo-action-meta">
+                        {{ item.meta }}
                       </p>
                     </div>
                   </li>
@@ -461,8 +460,9 @@ const riskRows = computed<RiskRow[]>(() => {
 
 interface ActionRow {
   action: string
-  /* 动作对象，纯流程建议没有对象时为 null */
-  target: string | null
+  /* 第二行小字。具体任务类显示「负责人：X · 已逾期」，
+     宏观流程类显示 detail；三类字段都没有时兜底显示目标 */
+  meta: string | null
 }
 
 /* 行动项直接遍历整个数组，不做「只取第一条」的截断。
@@ -483,8 +483,22 @@ const actionRows = computed<ActionRow[]>(() => {
     const action = readString(raw.action)
     if (action === '') return []
 
+    /* 老报告只有 target，三个新字段读出来都是空串，会自动落到兜底那一条 */
+    const parts = [
+      readString(raw.assignee) === '' ? '' : `负责人：${readString(raw.assignee)}`,
+      readString(raw.time_hint),
+      readString(raw.detail),
+    ].filter((part) => part !== '')
+
     const target = readString(raw.target)
-    return [{ action, target: target === '' ? null : target }]
+    const meta =
+      parts.length > 0
+        ? parts.join(' · ')
+        : target === ''
+          ? null
+          : `目标：${target}`
+
+    return [{ action, meta }]
   })
 })
 
@@ -754,22 +768,33 @@ const evidenceEmptyText = computed(() => {
   return '本次评估没有提供可追溯的证据'
 })
 
-/* ---------- 本次使用的数据（占位） ---------- */
-/* data_scope 的七个类别和这里的四行还没对齐，先留着假数据 */
-
-/* 本次使用的数据。read = false 的一行是「未发送」：
-   仓库代码内容不外发（铁律 8），界面上必须能看出这一条没被读过 */
+/* ---------- 本次使用的数据 ---------- */
+/* 四行固定，绿点 / 灰点由后端推出的 data_scope 决定（server/src/agent/pack.ts
+   的 deriveDataScope，顺序与之保持一致）。read = false 的一行是「未发送」：
+   代码内容不外发（铁律 8）、远端状态还没接（M2.5），界面上必须能看出
+   这两条没被读过 */
 interface SourceRow {
   label: string
   read: boolean
 }
 
-const sourceRows: SourceRow[] = [
-  { label: '计划与任务', read: true },
-  { label: 'Git 提交记录', read: true },
-  { label: '工作区文件', read: true },
-  { label: '仓库代码内容', read: false },
+const SOURCE_ROWS: Array<{ label: string; scope: string }> = [
+  { label: '计划与任务', scope: 'plan' },
+  { label: 'Git 审查数据', scope: 'git_meta' },
+  { label: '完整代码内容', scope: 'code_content' },
+  { label: '远端状态', scope: 'remote_status' },
 ]
+
+/* 加载中 / 加载失败 / 还没评估过时 data_scope 拿不到，全部显示「未发送」：
+   不能拿静态的「已读取」替一次没发生的评估作证。
+   老报告的 data_scope 用的是上一版类别名，对不上新六行，同样落在「未发送」 */
+const sourceRows = computed<SourceRow[]>(() => {
+  const scope = review.value?.data_scope ?? []
+  return SOURCE_ROWS.map((row) => ({
+    label: row.label,
+    read: scope.includes(row.scope),
+  }))
+})
 </script>
 
 <style scoped lang="scss">

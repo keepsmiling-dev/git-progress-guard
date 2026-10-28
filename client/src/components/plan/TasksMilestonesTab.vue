@@ -129,8 +129,8 @@
                    （外键 ON DELETE SET NULL 把这一列置成 NULL）三种情况
                    都是破折号 -->
               <div>{{ milestoneTitle(task.milestone_id) }}</div>
-              <!-- 负责人 M1 没有这个概念：本地单人使用，任务不派给谁 -->
-              <div>—</div>
+              <!-- 负责人选填，没填时后端存 NULL，显示破折号 -->
+              <div>{{ task.assignee ?? '—' }}</div>
               <!-- due_date 是 string | null，null 表示没定截止日期。
                    空串不会出现在这里——后端把空白一律存成 NULL -->
               <div>{{ task.due_date ?? '—' }}</div>
@@ -236,6 +236,17 @@
           min="0"
         />
         <p class="field-error" role="alert">{{ errors.weight }}</p>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="task-assignee">负责人</label>
+        <input
+          id="task-assignee"
+          v-model="form.assignee"
+          class="field-control"
+          type="text"
+          placeholder="请输入任务负责人"
+        />
       </div>
 
       <div class="field">
@@ -671,13 +682,14 @@ interface TaskForm {
   title: string
   status: string
   /* 关联的里程碑 id，null 表示不关联。选填字段用 null 而不是空串，
-     和另外两个 string | null 的列（dueDate / doneCriteria）用空串
-     不一样：那一列在库里本来就是字符串（空串存成 NULL 由后端转），
+     和另外三个 string | null 的列（dueDate / doneCriteria / assignee）
+     用空串不一样：那一列在库里本来就是字符串（空串存成 NULL 由后端转），
      这一列是 number | null，中间态只能落在 null 上 */
   milestoneId: number | null
   weight: string | number
   dueDate: string
   doneCriteria: string
+  assignee: string
 }
 
 /* 表单初值。单独提出来是因为要在两个地方用：ref 的初始值和
@@ -689,6 +701,7 @@ const INITIAL_FORM: TaskForm = {
   weight: '1',
   dueDate: '',
   doneCriteria: '',
+  assignee: '',
 }
 
 /* 展开一份再交给 ref（下面 openModal 里也要展开）：不展开的话，
@@ -798,6 +811,7 @@ function openEditForm(task: Task): void {
     weight: task.weight,
     dueDate: task.due_date ?? '',
     doneCriteria: task.done_criteria ?? '',
+    assignee: task.assignee ?? '',
   })
 }
 
@@ -841,6 +855,9 @@ async function handleSubmit(): Promise<void> {
        空串走的是后端的 toNullableText，存成 NULL，清空才是真的清空 */
     dueDate: form.value.dueDate,
     doneCriteria: form.value.doneCriteria.trim(),
+    /* 空串显式传出去，后端存 NULL；编辑时省略这个字段会保留原值，
+       用户清空负责人再保存就什么都没发生（同 dueDate / doneCriteria） */
+    assignee: form.value.assignee.trim(),
   }
 
   /* 先取出来存着：下面出错时要靠它决定兜底文案，

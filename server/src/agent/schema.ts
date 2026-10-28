@@ -57,11 +57,37 @@ const RiskSchema = z.object({
     .describe('一句话写清当前具体情况，如：状态为进行中；已逾期2天'),
 })
 
+/* 建议的小字从「拼接 target」改成按建议性质生成。
+   具体任务类填 assignee / time_hint，宏观流程类填 detail，三者互斥：
+   由 prompt 的 ADVICE_RULES 约束，schema 只卡形状和取值范围。
+
+   time_hint 用正则而不是枚举：「X天内」的 X 随 days_left 变，
+   枚举不出来；正则同时把「本周内」「10月30日前」这类编造的日期挡在门外 */
 const ActionItemSchema = z.object({
   action: z.string().min(1).max(120),
   target: z.string().min(1).max(80),
   // 能落到具体对象时必须给引用；纯流程建议（如「补充完成标准」）可为 null
   target_id: SourceIdSchema.nullable(),
+  assignee: z
+    .string()
+    .min(1)
+    .max(40)
+    .nullable()
+    .describe('具体任务类建议的负责人，取自该任务的 assignee；没有则为 null'),
+  time_hint: z
+    .string()
+    .regex(
+      /^(?:已逾期|今天内|[1-9]\d*天内)$/,
+      'time_hint 只能是「已逾期」「今天内」或「X天内」'
+    )
+    .nullable()
+    .describe('具体任务类建议的时间提示，如：已逾期 / 今天内 / 2天内'),
+  detail: z
+    .string()
+    .min(1)
+    .max(20)
+    .nullable()
+    .describe('宏观/流程类建议的操作指导，20 字以内；具体任务类为 null'),
 })
 
 export type ActionItem = z.infer<typeof ActionItemSchema>
@@ -72,11 +98,7 @@ export type ActionItem = z.infer<typeof ActionItemSchema>
 export const EvaluationSchema = z
   .object({
     status: z.enum(EVALUATION_STATUS),
-    /* 报告页的大字标题。summary 的第一句通常带铺垫，直接当标题不够凝练，
-       所以单独要一句结论。这里的 40 只是形状上限，真正的口子在
-       validate.ts 的 20 字硬上限（prompt 要求 15 字内）：
-       模型偶尔会把两句拼一起，靠 maxLength 直接判整次输出无效太糙，
-       留给 validate 带一句可操作的提示去重试 */
+    /* 报告页的结论标题 */
     title: z
       .string()
       .min(1)
