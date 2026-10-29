@@ -17,6 +17,8 @@ export type ValidationResult =
   | { ok: true; value: Evaluation }
   | { ok: false; reason: string }
 
+type EvidenceItem = Evaluation['evidence'][number]
+
 /* 落库的 error_message 上限 500 字（4.3）。Zod 一次能报十几个 issue，
    拼起来可能上千字，截断在这里做，调用方不用各自再截一遍 */
 const MAX_REASON_LENGTH = 500
@@ -172,6 +174,75 @@ function checkAgainstPack(
   return { ok: true, value }
 }
 
+/* 拼接多条 content：先去掉各自首尾的标点，再用「。」连接、末尾补「。」。
+   模型常自己带句号，直接加分隔符会拼出「……。。」。句号分隔而不是逗号：
+   两条合并的 content 各是一句完整的判断，逗号连起来会读成一件事 */
+const EDGE_PUNCTUATION = /^[\s。，、；：！？,.;:!?]+|[\s。，、；：！？,.;:!?]+$/g
+
+function joinContents(contents: string[]): string {
+  const pieces = contents
+    .map((content) => content.replace(EDGE_PUNCTUATION, ''))
+    .filter((piece) => piece.length > 0)
+
+  /* 同一句话被模型写两遍时只留一份，否则合并结果里会出现重复内容 */
+  const unique = [...new Set(pieces)]
+  if (unique.length === 0) return contents[0] ?? ''
+
+  return `${unique.join('。')}。`
+}
+
+/* 合并后的 content 会超过 schema 的 200 字上限（单条 200，两条拼起来 400）。
+   这不是模型写超，放宽 schema 等于给模型开了口子，所以在合并这里截断：
+   200 字 + 「...」，和报告页一行能读的篇幅大致对齐。
+   按 code point 数，和 checkTitle 同一口径 */
+const MAX_EVIDENCE_LENGTH = 200
+
+function clampContent(content: string): string {
+  const chars = [...content]
+  return chars.length <= MAX_EVIDENCE_LENGTH
+    ? content
+    : `${chars.slice(0, MAX_EVIDENCE_LENGTH).join('')}...`
+}
+
+/* 同一 source_id + 同一 type 在 evidence 里出现多次：实测 snapshot:119 被
+   拆成「工作区新增 4 个变更」和「本周期无新增提交」两条，Prompt 里的合并
+   要求模型只遵守了一部分。去重不靠模型自觉，按「source_id + type」分组，
+   content 用句号拼成一段。
+
+   分组键必须带 type：同一条 source_id 的 fact 和 inference 说的是两件事
+   （「任务状态为进行中」和「提交可能推进了该任务」）。并成一条会把推断
+   伪装成事实，报告页也没法再把推断折叠起来单独标注。type 随后端原样返回，
+   前端按 source_id 聚合、两种类型分开展示。
+
+   调用时机在三道闸门之后（见 validateEvaluation 末尾）：合并会改变条数和
+   content 长度（可能超过 schema 的 200 字），放在闸门前，白名单和一致性
+   检查面对的就不是模型真正写过的那份数据了 */
+export function mergeDuplicateEvidence(
+  evidence: Evaluation['evidence']
+): Evaluation['evidence'] {
+  /* key 里的分隔符用 \u0000：source_id 的字符集碰不到它，type 也只有两个值 */
+  const byKey = new Map<string, EvidenceItem>()
+
+  for (const item of evidence) {
+    const key = `${item.source_id}\u0000${item.type}`
+    const existing = byKey.get(key)
+
+    if (existing === undefined) {
+      byKey.set(key, { ...item })
+      continue
+    }
+
+    byKey.set(key, {
+      source_id: item.source_id,
+      type: item.type,
+      content: clampContent(joinContents([existing.content, item.content])),
+    })
+  }
+
+  /* Map 保持首次出现的顺序：合并后的条目留在原位置，证据顺序不打乱 */
+  return [...byKey.values()]
+}
+
 export function validateEvaluation(
   raw: unknown,
   pack: EvidencePack
@@ -222,5 +293,16 @@ export function validateEvaluation(
   }
 
   // 闸门 3：上下文一致性
-  return checkAgainstPack(value, pack)
+  const consistency = checkAgainstPack(value, pack)
+  if (!consistency.ok) return consistency
+
+  /* 闸门全过之后再合并重复证据：合并只改「写成几条」，不改变任何一条
+     判断的条件，放最后就不会让校验结果变宽或变窄 */
+  return {
+    ok: true,
+    value: {
+      ...consistency.value,
+      evidence: mergeDuplicateEvidence(consistency.value.evidence),
+    },
+  }
 }

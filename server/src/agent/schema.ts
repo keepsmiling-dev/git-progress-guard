@@ -57,9 +57,9 @@ const RiskSchema = z.object({
     .describe('一句话写清当前具体情况，如：状态为进行中；已逾期2天'),
 })
 
-/* 建议的小字从「拼接 target」改成按建议性质生成。
-   具体任务类填 assignee / time_hint，宏观流程类填 detail，三者互斥：
-   由 prompt 的 ADVICE_RULES 约束，schema 只卡形状和取值范围。
+/* 建议的小字由服务端补全：assignee / time_hint 需要查 pack 里的任务和算
+   days_left，模型只管说「做什么」，这两栏固定填 null，落库前由
+   enrich.ts 按 target_id 覆盖。detail 留给宏观 / 流程类建议自己写。
 
    time_hint 用正则而不是枚举：「X天内」的 X 随 days_left 变，
    枚举不出来；正则同时把「本周内」「10月30日前」这类编造的日期挡在门外 */
@@ -73,7 +73,7 @@ const ActionItemSchema = z.object({
     .min(1)
     .max(40)
     .nullable()
-    .describe('具体任务类建议的负责人，取自该任务的 assignee；没有则为 null'),
+    .describe('固定填 null，服务端按 target_id 补全负责人'),
   time_hint: z
     .string()
     .regex(
@@ -81,7 +81,7 @@ const ActionItemSchema = z.object({
       'time_hint 只能是「已逾期」「今天内」或「X天内」'
     )
     .nullable()
-    .describe('具体任务类建议的时间提示，如：已逾期 / 今天内 / 2天内'),
+    .describe('固定填 null，服务端按 target_id 的 days_left 补全'),
   detail: z
     .string()
     .min(1)
@@ -99,12 +99,15 @@ export const EvaluationSchema = z
   .object({
     status: z.enum(EVALUATION_STATUS),
     /* 报告页的结论标题 */
+    /* 20 是硬上限，和 validate.ts 的 MAX_TITLE_LENGTH 同一口径。
+       原先写 40 是留润色余量，结果 prompt 里说 15、schema 说 40、
+       validate 卡 20，三处上限谁都不服谁；现在只留 schema 这一处 */
     title: z
       .string()
       .min(1)
-      .max(40)
+      .max(20, 'title 超过 20 字硬上限，请压缩成一句话')
       .describe(
-        '一句话说清本周期发生了什么，15 字内，必须带「本周期」，例如：本周期完成2项任务验收／本周期无更新／连续3天无任务更新'
+        '一句话说清本周期发生了什么，通常 15 字内，必须带「本周期」，例如：本周期完成2项任务验收／本周期无更新／连续3天无任务更新'
       ),
     /* 100 字和 prompt 的 SUMMARY_RULES 同一口径，不再留润色余量：
        上限放宽的结果是模型稳定写超，报告页正文变长，而 prompt 里的

@@ -1,6 +1,7 @@
 import { db } from '../db'
 import type { ReviewTrigger } from '../utils/review'
 import { callLLM, LLMTimeoutError, MODEL_ID } from './adapter'
+import { enrichActionItems } from './enrich'
 import { buildEvidencePack } from './pack'
 import { buildSystemPrompt, buildUserPrompt, PROMPT_VERSION } from './prompt'
 import type { Evaluation } from './schema'
@@ -28,6 +29,9 @@ const MAX_ATTEMPTS = 2
 export interface EvaluateOptions {
   snapshotId: number
   triggerType: ReviewTrigger
+  /* triggerType = 'feedback' 时指向被反馈的那份报告；其余情况为 null。
+     只是溯源信息，不参与 prompt，也不影响校验 */
+  parentReviewId?: number | null
 }
 
 export type EvaluateProjectResult =
@@ -67,12 +71,12 @@ function ensurePromptVersion(version: string, content: string): void {
 
 const insertReview = db.prepare(`
   INSERT INTO reviews (
-    project_id, snapshot_id, plan_snapshot, trigger_type,
+    project_id, snapshot_id, plan_snapshot, trigger_type, parent_review_id,
     ai_status, title, summary, evidence, risks,
     summary_advice, action_items, confidence,
     model_id, rule_version, data_scope, error_message
   ) VALUES (
-    @projectId, @snapshotId, @planSnapshot, @triggerType,
+    @projectId, @snapshotId, @planSnapshot, @triggerType, @parentReviewId,
     @aiStatus, @title, @summary, @evidence, @risks,
     @summaryAdvice, @actionItems, @confidence,
     @modelId, @ruleVersion, @dataScope, @errorMessage
@@ -84,6 +88,7 @@ interface ReviewInsert {
   snapshotId: number
   planSnapshot: string
   triggerType: ReviewTrigger
+  parentReviewId: number | null
   aiStatus: string
   title: string | null
   summary: string | null
@@ -117,6 +122,7 @@ function baseInsert(
   | 'snapshotId'
   | 'planSnapshot'
   | 'triggerType'
+  | 'parentReviewId'
   | 'modelId'
   | 'ruleVersion'
   | 'dataScope'
@@ -126,6 +132,7 @@ function baseInsert(
     snapshotId: options.snapshotId,
     planSnapshot: JSON.stringify(pack.plan_snapshot),
     triggerType: options.triggerType,
+    parentReviewId: options.parentReviewId ?? null,
     modelId: MODEL_ID,
     ruleVersion: PROMPT_VERSION,
     dataScope: JSON.stringify(pack.meta.data_scope),
@@ -226,11 +233,14 @@ export async function evaluateProject(
        两次组装之间任务可能被改，重新组会让白名单比模型看到的宽（规范 4.2） */
     const result = validateEvaluation(parsed, pack)
     if (result.ok) {
-      const reviewId = recordSuccess(pack, options, result.value)
+      /* 校验通过后再补负责人和剩余时间：enrich 只补数据、不改结论，
+         放在校验之后就不用为它再跑一遍白名单 */
+      const evaluation = enrichActionItems(result.value, pack)
+      const reviewId = recordSuccess(pack, options, evaluation)
       console.log(
-        `[Agent] 项目 ${projectId} 评估完成：${result.value.status}（review ${reviewId}）`
+        `[Agent] 项目 ${projectId} 评估完成：${evaluation.status}（review ${reviewId}）`
       )
-      return { ok: true, evaluation: result.value, raw, reviewId }
+      return { ok: true, evaluation, raw, reviewId }
     }
 
     reason = result.reason

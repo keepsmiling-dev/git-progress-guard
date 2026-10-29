@@ -159,7 +159,7 @@ export interface PlanTask {
   due_date: string | null
   days_left: number | null
   done_criteria: string | null
-  assignee: string | null         // 负责人，选填；模型可在建议里点名
+  assignee: string | null         // 负责人，选填；服务端补全 action_items.assignee 时取这个值
   updated_at: string              // UTC
 }
 
@@ -292,12 +292,12 @@ pack 组装器仍然直接查库，不调用这两个 HTTP 接口——服务端
 | 字段 | 类型 | 约束 | 落库列 |
 | --- | --- | --- | --- |
 | `status` | 枚举 | 推进中 / 存在风险 / 停滞 / 已完成 / 证据不足 | `reviews.ai_status` |
-| `title` | string | 1–40 字，Prompt 要求 20 字内；一句话核心结论，报告页的大字标题 | `reviews.title` |
+| `title` | string | 1–20 字；一句话核心结论，报告页的大字标题 | `reviews.title` |
 | `summary` | string | 1–100 字，说明本周期发生了什么、与计划的关系 | `reviews.summary` |
 | `evidence` | array | 1–12 条；每条 `type` / `source_id` / `content` | `reviews.evidence` |
 | `risks` | array | 0–5 条；`description` / `severity` / `target_id` / `trigger` | `reviews.risks` |
 | `summary_advice` | string | 1–100 字；一句话总结整体建议方向 | `reviews.summary_advice` |
-| `action_items` | array | 0–3 条；`action` / `target` / `target_id` / `assignee` / `time_hint` / `detail` | `reviews.action_items` |
+| `action_items` | array | 0–3 条；`action` / `target` / `target_id` / `assignee` / `time_hint` / `detail`；后两者由服务端补全，模型固定填 null | `reviews.action_items` |
 | `confidence` | object | `level` 高/中/低；`missing_info` 0–5 条 | `reviews.confidence` |
 
 枚举值是固定字面量，模型必须原样输出，服务端不做中英映射——`reviews.ai_status`
@@ -341,7 +341,7 @@ const ActionItemSchema = z.object({
   target: z.string().min(1).max(80),
   // 能落到具体对象时必须给引用；纯流程建议（如「补充完成标准」）可为 null
   target_id: SourceIdSchema.nullable(),
-  // 2026-10-27：按建议性质二选一，具体任务类填前两个，宏观流程类填 detail
+  // 2026-10-28 起这两栏由服务端补全（enrich.ts），模型固定填 null
   assignee: z.string().min(1).max(40).nullable(),
   time_hint: z
     .string()
@@ -356,7 +356,7 @@ export const EvaluationSchema = z
     title: z
       .string()
       .min(1)
-      .max(40)
+      .max(20, 'title 超过 20 字硬上限，请压缩成一句话')
       .describe('一句话提炼的核心结论，例如：本周期完成2项任务验收/发现1项里程碑延期风险'),
     summary: z.string().min(1).max(100),
     evidence: z.array(EvidenceItemSchema).max(12), // 空数组只在「证据不足」下合法
@@ -413,16 +413,20 @@ export type Evaluation = z.infer<typeof EvaluationSchema>
 `target_id` 是给校验器看的引用，非空时必须在白名单里。
 纯流程类建议（「补充该任务的完成标准」）允许 `target_id: null`，但要写明 `target`。
 
-2026-10-27（PROMPT_VERSION v1.8）给 `action_items` 补了 `assignee` / `time_hint` / `detail`：
-报告页第二行小字不再死板地拼 `target`，而是按建议性质生成。
+2026-10-27（PROMPT_VERSION v1.8）给 `action_items` 补了 `assignee` / `time_hint` / `detail`。
+2026-10-28 起这三栏的职责重新划分：查人名、算天数从 prompt 移到代码，模型只回答「该做什么」。
 
-- 具体任务类（`target_id` 为 `task:<id>`）：`assignee` 取该任务在 pack 里的负责人，
-  没有则 null；`time_hint` 由 `days_left` 推断，只允许「已逾期」「今天内」「X天内」；
-  `detail` 为 null。
-- 宏观 / 流程类（`target_id` 为 `milestone:<id>` 或 null）：`assignee` 和 `time_hint`
-  必须为 null，`detail` 写 20 字内的操作指导。
-- `time_hint` 用正则约束而不是枚举，因为「X天内」的 X 随 `days_left` 变；
-  正则同时挡住「本周内」「10月30日前」这类编造的日期。
+- 模型侧：`assignee` / `time_hint` 固定填 null，prompt 里不写任何推导规则。`detail` 仍由模型
+  自己写，宏观 / 流程类建议给一句 20 字内的操作指导。
+- 服务端侧：校验通过后、落库前，`agent/enrich.ts` 按 `target_id` 在本次 pack 里查：
+  - `task:<id>`：`assignee` 取该任务的负责人（没有则 null），`time_hint` 由 `days_left` 得到。
+  - `milestone:<id>`：里程碑没有负责人字段，`assignee` 为 null，`time_hint` 同样由 `days_left` 得到。
+  - `target_id` 为 null、指向快照 / 提交、或对象已不在 pack 里：两栏都为 null。
+- `time_hint` 的取值（服务端实现，Zod 的 nullable 正则只兜形状）：
+  `days_left < 0` →「已逾期」；`= 0` →「今天内」；`> 0` →「X天内」；`days_left` 为 null → null。
+  正则挡的是「本周内」「10月30日前」这类日期表达。
+- 补全用发出去的那份 pack，不重新查库：和 4.2 白名单同一口径，避免组装与落库之间任务被改，
+  报告里的负责人和模型当时看到的对不上。
 - 三个字段都是 nullable，老报告没有它们，前端按缺省空值处理并回退到「目标：target」。
 
 `summary_advice` / `action_items` 是 2026-10-26（PROMPT_VERSION v3.0）从原来的
@@ -432,8 +436,8 @@ export type Evaluation = z.infer<typeof EvaluationSchema>
 v3.0 之前的老行仍存在 `reviews.next_actions` 列里，报告接口读取时回退，不对外返回该字段。
 
 `title` 是 2026-10-22 新增的：`summary` 的第一句习惯性带铺垫（「过去 24 小时内……」），
-直接当报告页标题不够凝练。Zod 上限 40、Prompt 要求 20，中间这段差是留给模型措辞的余量——
-按 20 字卡死会把「完成2项任务、发现1项延期风险」这类该说的信息挤掉，而超过 40 字就不是标题了。
+直接当报告页标题不够凝练。上限原先散在三处（Prompt 15、Zod 40、`validate.ts` 20），
+2026-10-28 合并成 Zod 的 `.max(20)`：模型看到的和服务端拒的是同一个数。
 落库走 `reviews.title`（`db.ts` 的补列迁移），报告详情由
 `GET /api/projects/:projectId/snapshots/:snapshotId/review` 返回。
 
@@ -443,8 +447,9 @@ v3.0 之前的老行仍存在 `reviews.next_actions` 列里，报告接口读取
 ### 3.4 Zod 管不到的部分
 
 `z.toJSONSchema(EvaluationSchema)` 可以生成给模型看的 JSON Schema，用它保证 Prompt 里的
-结构描述和校验器同源，不会一边改了另一边忘改。但 `superRefine` 的跨字段规则表达不进
-JSON Schema——它只在服务端生效，Prompt 里要用自然语言再说一遍（见 5.2）。
+结构描述和校验器同源，不会一边改了另一边忘改。形状、枚举、长度、条数、必填项都由它承担，
+Prompt 里不再手写第二份（5.6）。但 `superRefine` 的跨字段规则表达不进 JSON Schema——
+它只在服务端生效，Prompt 里要用自然语言再说一遍，见 `CROSS_FIELD_RULES`（5.1 第 8 段）。
 
 ---
 
@@ -618,14 +623,27 @@ Zod 校验完形状后，再由 `checkAgainstPack` 对照 pack 判断结论与�
 
 ### 5.1 结构
 
-system prompt 固定分五段，顺序不能乱：
+system prompt 固定分八段，顺序不能乱（v2.1 起，见下）。2026-10-28 起还有一条总原则：
+自然语言只写 JSON Schema 表达不了的业务规则——字段名、类型、枚举值、必填项、
+`maxLength` / `maxItems` 都只在 3.2 生成的 schema 里出现一次，prompt 不复述（5.6）。
 
 1. **角色**：你是进度评估器，只根据给定数据判断，不聊天、不调用工具。
 2. **五条铁律**：原文照抄 1.3 的条文。
-3. **事实与推断的区分**（5.2）。
-4. **数据边界与注入防御**（5.3、5.4）。
-5. **输出契约**：JSON only + 由 `z.toJSONSchema(EvaluationSchema)` 生成的 schema，
-   外加 superRefine 那几条规则的文字版（3.4）。
+3. **分析标准作业程序**：盘点数据 → 提取证据（去重）→ 输出结论 → 生成建议。
+   只规定思考顺序和去重原则，不放字段级写法。
+4. **事实与推断的区分**（5.2）。
+5. **结论字段写法**：`title` / `summary` 两条规则。SOP 第 3 步产出这两个字段，
+   写法紧跟在思考顺序之后。只写句式库、叙事顺序和禁止项，字数上限交给 schema。
+6. **引用规则**：`evidence.source_id`、`risks.target_id`、`action_items.target_id`
+   必须是本轮 pack 中真实出现的对象（白名单，4.2）。形状由 schema 的正则管，
+   这里只说「必须存在」——这是 JSON Schema 表达不了的。
+7. **数据边界与注入防御**（5.3、5.4）。
+8. **输出契约**：JSON only + 由 `z.toJSONSchema(EvaluationSchema)` 生成的 schema，
+   外加跨字段规则（`superRefine` 那几条，3.4）和 risks / advice 的字段业务规则。
+
+> 顺序调整的原因：只有「每个字段怎么写」时，模型会先编结论再回头凑 evidence，
+> 于是总量和增量混写、同一条快照被引用多次（报告数据打架的根因）。
+> `title` / `summary` / `source_id` 的写法各只有一份，不在输出契约里重复。
 
 user message 只有两段：`Evidence Pack` 的 JSON 原文，以及重试时的
 `上一轮输出未通过校验，原因：<reason>。请修正后重新输出完整 JSON。`
@@ -637,6 +655,11 @@ user message 只有两段：`Evidence Pack` 的 JSON 原文，以及重试时的
   去掉 `feat(m3):` / `fix:` / `docs:` 等 Conventional Commits 英文前缀，再提炼成一句话
   （如 `feat(m3): modularize prompt, persist prompt versions` → 「模块化重构 Prompt 并持久化版本」）。
 - `type = 'inference'` 必须是在至少一条 fact 之上给出的判断，且在 `content` 里明示依据的是哪条事实。
+- **推断不进证据卡片**（2026-10-29）。报告页「证据」卡片回答的是「AI 到底读了哪些原始数据」，
+  只渲染 `type = 'fact'` 的条目；`inference` 仍然要求模型输出、仍然落库、仍然参与白名单和一致性校验，
+  但不展示——它属于 AI 的分析结论，价值已经在 `risks` / `summary_advice` / `action_items` 里体现，
+  再列一次会让「证据」和「结论」变成同一样东西。前端过滤用「排除 inference」而不是「只要 fact」，
+  认不出的类型照常显示，不因一次枚举改动让整块证据空掉。
 - `summary` 里凡是「已完成」「已经修复」「正在推进」这类断言，都必须对应一条事实；
   只有提交、没有任务验收时，只能写「有开发活动，完成度尚待确认」（验收场景 3 的原文口径）。
 - 允许不确定。不确定就降置信度、写 `missing_info`，不允许用模糊措辞掩盖不确定。
@@ -662,10 +685,22 @@ user message 只有两段：`Evidence Pack` 的 JSON 原文，以及重试时的
 这种话是证据（用户解释停滞原因），不是结论——`status = '已完成'` 依旧要过完成率 100 的校验，
 过不了就是无效输出，模型得改写。代码兜底比 Prompt 的措辞更可靠。
 
+2026-10-29（`PROMPT_VERSION` v2.3）把这条写成了三条规则，放在 `prompt.ts` 的 `DATA_BOUNDARY`：
+
+1. **防瞎指挥**：纠错不能凭一句话改变 `status`，仍要过跨字段校验；用户声称做过但系统没有
+   验收记录时，必须在 `missing_info` 里说出来。
+2. **必须采纳合理解释**：解释了「为什么停滞 / 为什么没提交」的，`risks` 和 `summary` 都要
+   采纳——不得再输出「任务停滞」这类硬性风险，或把等级降下来；`risks.trigger` 要写明
+   「因外部依赖暂未推进」这类实际原因。
+3. **严禁废话**：不得在 `summary` 或任何文本里写「已结合用户反馈」「根据您的解释」。
+   用户提交过反馈这件事由界面表达（报告页的绿色标签），模型只输出修正后的客观评估。
+
 ### 5.5 调用参数
 
 - `temperature: 0`，能设置 seed 就设固定值。
-- 要求 JSON 输出：API 侧用结构化输出 / JSON 模式；Ollama 适配器用 `format: 'json'`。
+- 要求 JSON 输出：DeepSeek 适配器发 `response_format: { type: 'json_object' }`，只有 JSON 模式，
+  没有 `json_schema`。所以 API 只保证「是合法 JSON」，结构和枚举仍靠 prompt 里的 schema 块
+  加服务端 Zod 校验；Ollama 适配器用 `format: 'json'`。
 - 超时 30 秒，不重试超时（4.3）。
 - Prompt 版本常量（`PROMPT_VERSION`）随 `rule_version` 一起落库，方便解释两次结论为何不同。
 
@@ -673,6 +708,13 @@ user message 只有两段：`Evidence Pack` 的 JSON 原文，以及重试时的
 
 schema 的 JSON Schema 表示由 Zod 生成，不手写第二份。Prompt 里手写的结构说明一定会和校验器漂移，
 漂移的后果不是报错，而是模型反复输出被拒，最后整次评估不可用，却查不出原因。
+
+2026-10-28 把这条原则推到自然语言层：原先 `STATUS_RULES`（status 枚举）、`LIMIT_RULES`
+（title / summary_advice 字数、evidence / risks / action_items 条数）和 confidence / severity
+的枚举白名单又在 prompt 里抄了一遍，已删除，只留 schema 块。要加字段限制就改 schema，
+不要在 prompt 常量里补一句——那会造出第二个事实来源。同理，`title` 的上限从
+Prompt 15 / Zod 40 / `validate.ts` 20 三处合并成 Zod 的 20。
+
 `superRefine` 那部分不能自动生成，手写在 prompt 常量里，并和 `validate.ts` 放在同一目录、同一份注释下。
 
 ### 5.7 落地自检

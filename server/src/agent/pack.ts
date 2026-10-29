@@ -1,4 +1,5 @@
 import { db } from '../db'
+import { redactSensitiveData } from '../security/redact'
 import { computeSnapshotDiff } from '../utils/diffs'
 import { computeReminders } from '../utils/reminders'
 import { getLatestSnapshot } from '../utils/snapshots'
@@ -280,8 +281,9 @@ function toPlanTasks(projectId: number, today: string): PlanTask[] {
   }))
 }
 
-/* 用户纠错，最近 3 条。content 的脱敏在 security/ 做（规范 2.1），
-   组装器不判断什么算敏感——两处各判一套，漏一处就会原样发出去 */
+/* 用户纠错，最近 3 条。content 的脱敏在 security/redact.ts 做（规范 2.1），
+   且只在 buildEvidencePack 出口统一做一次：组装器不判断什么算敏感——
+   两处各判一套，漏一处就会原样发出去 */
 function toCorrections(projectId: number): CorrectionEvidence[] {
   const rows = selectRecentCorrections.all(
     projectId,
@@ -403,5 +405,9 @@ export async function buildEvidencePack(
 
   pack.meta.data_scope = deriveDataScope(pack)
 
-  return pack
+  /* 脱敏必须放在出口，且只有这一处（铁律 8）。
+     逐个组装函数各洗一遍的话，新加字段时忘掉一处就漏出去了；
+     放在 return 前，pack 只要离开这个函数就是干净的。
+     data_scope 先推再洗：它只看结构里有没有某类数据，不看内容 */
+  return redactSensitiveData(pack)
 }

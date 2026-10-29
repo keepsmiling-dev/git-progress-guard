@@ -7,6 +7,7 @@
    用法：npm run test:prompt [projectId]（默认 1） */
 import 'dotenv/config'
 import { callLLM } from '../agent/adapter'
+import { enrichActionItems } from '../agent/enrich'
 import { buildEvidencePack } from '../agent/pack'
 import { buildSystemPrompt, buildUserPrompt } from '../agent/prompt'
 import { validateEvaluation } from '../agent/validate'
@@ -78,18 +79,23 @@ async function main(): Promise<void> {
     process.exit(1)
   }
 
-  // 原样打印模型给的结论，不做任何改写
-  console.log(JSON.stringify(parsed, null, 2))
-
   /* 闸门 1（Zod 形状）+ 闸门 2（白名单）+ 闸门 3（与 pack 的一致性）。
      这里只报告，不重试：重试策略归 evaluate.ts 管 */
   const result = validateEvaluation(parsed, pack)
   if (!result.ok) {
-    console.error(`\n${RED}✗ 校验未通过：${result.reason}${RESET}`)
+    // 校验失败时模型输出才是排查线索，原样打出来
+    console.error(`${RED}✗ 校验未通过：${result.reason}${RESET}`)
+    console.error(`原始输出：\n${JSON.stringify(parsed, null, 2)}`)
     process.exit(1)
   }
 
-  console.log(`\n${GREEN}✓ 校验通过：${result.value.status}${RESET}`)
+  /* 打印的是落库前的那一份，和 evaluate.ts 走同一个补全函数：
+     模型的原始 assignee / time_hint 不可信，看最终结果才有意义 */
+  const evaluation = enrichActionItems(result.value, pack)
+  console.log('补全后的最终结果（assignee / time_hint 由服务端填）：\n')
+  console.log(JSON.stringify(evaluation, null, 2))
+
+  console.log(`\n${GREEN}✓ 校验通过：${evaluation.status}${RESET}`)
 }
 
 main().catch((err: unknown) => {
