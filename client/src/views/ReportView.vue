@@ -1,7 +1,12 @@
 <template>
-  <!-- 审查历史列表页（/report）。数据来自 client/src/api/snapshots.ts，
-       取项目最近 50 条快照；点某一行跳到 /report/:id 看单次报告。
-       M2 还没有 reviews 表数据，这里列的是「快照」，报告详情仍是占位 -->
+  <!-- 审查历史列表页（/report）。数据来自 client/src/api/reviews.ts 的
+       GET /api/projects/:id/reviews，取项目最近 100 条**报告**（reviews 表），
+       不是快照：一份快照上可能有多条评估（重试、反馈重评都在同一张表上追加行）。
+
+       同一份报告被反馈修正过 N 次时，这些修正是一条单线（父报告的
+       parent_review_id 指向被反馈的那一份），列表按家族折叠：
+       最新一份当主行，历史版本收在它下面。点主行主体进报告详情，
+       点最右侧箭头只展开 / 收起，不跳转 -->
 
   <div class="reports">
     <!-- ---------- 标题区 ---------- -->
@@ -10,7 +15,7 @@
       <p class="page-subtitle">
         <template v-if="loading">正在加载审查记录...</template>
         <template v-else-if="error">审查记录暂时不可用。</template>
-        <template v-else>Atlas 工作台 · 本地只读采集 · 最近 {{ rows.length }} 条</template>
+        <template v-else>Atlas 工作台 · 本地只读采集 · 最近 {{ reviews.length }} 份报告</template>
       </p>
     </header>
 
@@ -20,45 +25,104 @@
            不把标题区一起换掉——「审查历史」这个标题跟接口无关 -->
       <div v-if="loading" class="list-state">加载中...</div>
       <div v-else-if="error" class="list-state list-state--error">{{ error }}</div>
-      <div v-else-if="rows.length === 0" class="list-state">还没有审查记录</div>
+      <div v-else-if="groups.length === 0" class="list-state">还没有审查记录</div>
 
       <ul v-else class="report-list">
-        <!-- 整行是一个 RouterLink，不只在末尾放个小箭头：
-             触控目标因此覆盖整行（≥ 44px），窄屏上也点得中。
-             分隔线挂在 li 上，不挂在链接上，否则 hover 底色会盖住线 -->
-        <li v-for="row in rows" :key="row.id" class="report-row">
-          <RouterLink
-            :to="{ name: 'report-detail', params: { id: row.id } }"
-            class="report-link"
-            :aria-label="`查看 ${row.time} 的审查报告 #${row.id}`"
-          >
-            <!-- 左半：时间 + 触发方式。触发方式用灰色小字，不抢时间的注意力 -->
-            <span class="report-when">
-              <span class="report-time">{{ row.time }}</span>
-              <span class="report-sep">·</span>
-              <span class="report-trigger">{{ row.trigger }}</span>
-            </span>
-
-            <!-- 右半：采集状态 + 结论占位 + 箭头。
-                 状态和结论先打包成 flags，窄屏换行时箭头才能留在最右 -->
-            <span class="report-meta">
-              <span class="report-flags">
-                <span class="report-status" :class="`report-status--${row.level}`">
-                  <span class="report-dot"></span>
-                  {{ row.statusText }}
-                </span>
-
-                <!-- 采集失败的那条不会跑评估，所以这一格只在成功时出现：
-                     给失败的行挂「结论待生成」等于承诺一件不会发生的事 -->
-                <span v-if="row.level === 'success'" class="report-verdict">
-                  结论待生成
+        <!-- 一行 = 一个家族。主行是这条反馈链的最新报告（叶子），
+             祖先收在展开区里。分隔线挂在 li 上而不是链接上，
+             否则 hover 底色会盖住线 -->
+        <li v-for="group in groups" :key="group.leaf.id" class="report-group">
+          <div class="report-row">
+            <!-- 主体是 RouterLink：触控目标覆盖整行（≥ 44px），窄屏也点得中。
+                 地址带上 ?review=，指定打开这一条评估——同一快照上的旧版本
+                 不带参数会被「取最新」覆盖掉 -->
+            <RouterLink
+              :to="linkOf(group.leaf)"
+              class="report-link"
+              :aria-label="`查看报告 #${group.leaf.id}（${group.leaf.time}）`"
+            >
+              <!-- 左半：编号 + 时间 + 触发方式。编号排最前、颜色最重：
+                   用户扫列表时先认「这是哪份报告」，再看时间。
+                   历史版本数用灰底小标签跟在后面，它是补充信息，
+                   不抢时间的注意力 -->
+              <span class="report-when">
+                <span class="report-id">#{{ group.leaf.id }}</span>
+                <span class="report-time">{{ group.leaf.time }}</span>
+                <span class="report-sep">·</span>
+                <span class="report-trigger">{{ group.leaf.trigger }}</span>
+                <span v-if="group.ancestors.length > 0" class="report-history">
+                  含 {{ group.ancestors.length }} 个历史版本
                 </span>
               </span>
 
-              <!-- Vant 的 arrow 是右向尖括号图标，颜色继承父级，这里显式给次色 -->
-              <van-icon name="arrow" class="report-chevron" />
+              <!-- 右半：结论状态 +（采集失败时）采集状态。
+                   状态打包成 flags，窄屏换行时箭头仍留在最右 -->
+              <span class="report-flags">
+                <span
+                  class="report-status"
+                  :class="`report-status--${group.leaf.tone}`"
+                >
+                  <span class="report-dot"></span>
+                  {{ group.leaf.statusText }}
+                </span>
+
+                <!-- 采集失败的那次没有可分析的 Git 数据，
+                     和「有结论但结论不好」是两回事，单独标一格 -->
+                <span
+                  v-if="group.leaf.snapshotFailed"
+                  class="report-status report-status--danger"
+                >
+                  <span class="report-dot"></span>
+                  采集失败
+                </span>
+              </span>
+            </RouterLink>
+
+            <!-- 展开 / 收起。和主行主体是两个独立的点击区：
+                 @click.stop 挡住冒泡，绝不触发跳转。
+                 没有历史版本时换成静态箭头，占同样的宽度，
+                 免得各行的时间列左右错开 -->
+            <button
+              v-if="group.ancestors.length > 0"
+              type="button"
+              class="report-toggle"
+              :aria-expanded="isExpanded(group.leaf.id)"
+              :aria-label="isExpanded(group.leaf.id) ? '收起历史版本' : '展开历史版本'"
+              @click.stop="toggle(group.leaf.id)"
+            >
+              <van-icon :name="isExpanded(group.leaf.id) ? 'arrow-up' : 'arrow-down'" />
+            </button>
+            <span v-else class="report-chevron">
+              <van-icon name="arrow" />
             </span>
-          </RouterLink>
+          </div>
+
+          <!-- 历史版本：浅灰底 + 左侧竖线标层级。每一条都还能点开，
+               祖先报告不是「被删掉的历史」，它自己就是一份完整的报告 -->
+          <ul
+            v-if="group.ancestors.length > 0 && isExpanded(group.leaf.id)"
+            class="report-versions"
+          >
+            <li v-for="version in group.ancestors" :key="version.id">
+              <RouterLink
+                :to="linkOf(version)"
+                class="report-version"
+                :aria-label="`查看历史报告 #${version.id}（${version.time}）`"
+              >
+                <span class="report-id">#{{ version.id }}</span>
+                <span class="report-time">{{ version.time }}</span>
+                <span class="report-sep">·</span>
+                <span class="report-trigger">{{ version.trigger }}</span>
+                <span
+                  class="report-status"
+                  :class="`report-status--${version.tone}`"
+                >
+                  <span class="report-dot"></span>
+                  {{ version.statusText }}
+                </span>
+              </RouterLink>
+            </li>
+          </ul>
         </li>
       </ul>
     </section>
@@ -70,7 +134,7 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Icon as VanIcon } from 'vant'
 import 'vant/es/icon/style/index'
-import { getSnapshots, type Snapshot } from '@/api/snapshots'
+import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
 
 /* ---------- 当前项目 ---------- */
 /* M1 只跑单项目：页面写死项目 1，和 Git 审查页（GitView 的 PROJECT_ID）、
@@ -78,11 +142,12 @@ import { getSnapshots, type Snapshot } from '@/api/snapshots'
    这里改成按选中项目取 */
 const PROJECT_ID = 1
 
-/* 列表条数。50 条足够覆盖这一屏的扫视需求，也不至于一次拉太多 */
-const LIST_LIMIT = 50
+/* 列表条数取后端上限 100。历史页要连整条修正链一起显示，
+   20 / 50 条在反馈密集时会把同一家族的祖先截掉 */
+const LIST_LIMIT = 100
 
 /* ---------- 状态 ---------- */
-const snapshots = ref<Snapshot[]>([])
+const reviews = ref<ReviewListItem[]>([])
 /* 初值 true：请求在 onMounted 里发，挂载后到数据回来之前会先渲染一次，
    初值给 false 的话那一次会闪一下「还没有审查记录」 */
 const loading = ref(true)
@@ -91,12 +156,13 @@ const error = ref('')
 async function load(): Promise<void> {
   loading.value = true
   try {
-    snapshots.value = await getSnapshots(PROJECT_ID, LIST_LIMIT)
+    reviews.value = await getProjectReviews(PROJECT_ID, LIST_LIMIT)
     error.value = ''
   } catch (err) {
     /* 后端返回 { error } 时 request 抛 ApiError（中文原文），
        fetch 本身失败（后端没起）抛 TypeError，统一取 message 当界面文案 */
     error.value = err instanceof Error ? err.message : String(err)
+    reviews.value = []
   } finally {
     /* 放在 finally：成功和失败都要收掉加载态 */
     loading.value = false
@@ -108,51 +174,150 @@ onMounted(() => {
 })
 
 /* ---------- 列表行 ---------- */
-/* 采集结果是英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
-   用 Record<string, string> 而不是联合类型：status 由后端声明为 string，
-   前端不替它保证只有这两个值。出现第三种时原样显示，不硬说成「失败」 */
-const STATUS_TEXT: Record<string, string> = {
-  success: '采集成功',
-  failed: '采集失败',
+
+/* 状态色三档，和报告页（ReportDetailView 的 toneOf）同一套口径：
+   绿=顺利，红=有问题，灰=没结论 / 证据不足。
+   直接按中文字面量判——ai_status 落库和接口返回都是中文（Agent设计规范 3.1）。
+   认不出的状态落到中性灰，不染成红色 */
+type Tone = 'success' | 'danger' | 'neutral'
+
+function toneOf(status: string | null): Tone {
+  if (status === '推进中' || status === '已完成') return 'success'
+  if (status === '存在风险' || status === '停滞' || status === '评估不可用') {
+    return 'danger'
+  }
+  return 'neutral'
 }
 
-/* class 后缀只认这两个值，其余落到 --unknown（中性灰），
-   避免后端加状态时前端把它染成红色 */
-function statusLevel(status: string): 'success' | 'failed' | 'unknown' {
-  if (status === 'success' || status === 'failed') return status
-  return 'unknown'
+/* 触发方式。reviews.trigger_type 是英文枚举，界面映射中文（CLAUDE.md 铁律 10）。
+   用 Record 而不是联合类型：后端说它是 string，出现第四种时原样显示，
+   不硬说成「手动审查」 */
+const TRIGGER_TEXT: Record<string, string> = {
+  manual: '手动审查',
+  scheduled: '定时审查',
+  feedback: '反馈重评',
 }
 
-/* 触发方式。snapshots 表没有这一列，trigger_type 在 reviews 表上，
-   而 M2 还不写 reviews（见 CLAUDE.md）。先统一显示「定时」占位，
-   M3 接上 reviews.trigger_type 后改成按快照 id 关联取真实值——
-   届时要同时处理「查不到」的情况，不能继续兜成「定时」：
-   Git 审查页的「立即审查」产生的就是手动记录，标成定时会和用户刚做的事矛盾 */
-const TRIGGER_TEXT = '定时'
+function triggerText(triggerType: string): string {
+  return TRIGGER_TEXT[triggerType] ?? triggerType
+}
 
 interface ReportRow {
-  /* 快照主键。时间可能重复（同一秒内连点两次审查），只能拿 id 当 key */
+  /* reviews 主键，跳详情时作为 ?review= 的值 */
   id: number
+  /* 报告挂的快照主键，跳详情时作为路径参数 */
+  snapshotId: number
   time: string
   trigger: string
-  level: 'success' | 'failed' | 'unknown'
   statusText: string
+  tone: Tone
+  /* 那次采集失败了。失败也照样跑评估（规范 4.5），
+     所以它和 ai_status 是两件独立的事，要分开显示 */
+  snapshotFailed: boolean
 }
 
-/* 后端已经按时间倒序返回（见 routes/snapshots.ts），这里不再排一次：
-   两处都排，改排序口径时只改一处不会报错，两份顺序会悄悄分叉 */
-const rows = computed<ReportRow[]>(() =>
-  snapshots.value.map((snapshot) => {
-    const at = parseUtc(snapshot.created_at)
-    return {
-      id: snapshot.id,
-      time: at === null ? '—' : formatListTime(at),
-      trigger: TRIGGER_TEXT,
-      level: statusLevel(snapshot.status),
-      statusText: STATUS_TEXT[snapshot.status] ?? snapshot.status,
-    }
-  }),
-)
+function toRow(review: ReviewListItem): ReportRow {
+  const status = review.ai_status
+  return {
+    id: review.id,
+    snapshotId: review.snapshot_id,
+    time: formatTime(review.created_at),
+    trigger: triggerText(review.trigger_type),
+    /* 还没有结论（老快照没评估过、评估没落库）时不能显示成某个状态，
+       用「结论待生成」占位，和报告页的文案一致 */
+    statusText: status ?? '结论待生成',
+    tone: toneOf(status),
+    snapshotFailed: review.snapshot_status === 'failed',
+  }
+}
+
+/* ---------- 按家族分组 ---------- */
+
+interface ReportGroup {
+  /* 这条反馈链的最新一份报告。列表里没有其他报告把它当父报告 */
+  leaf: ReportRow
+  /* 它的祖先，从新到旧。没有祖先就是首版报告，不显示展开按钮 */
+  ancestors: ReportRow[]
+}
+
+/* 反馈链是单线：一个父报告最多一个子报告（POST /corrections 的防线），
+   所以「最新叶子」只看有没有人把它当 parent 就够，不需要向下递归。
+
+   叶子按接口返回的顺序（时间倒序）排，不在这里重排：
+   两处都排，改排序口径时只改一处不会报错，两份顺序会悄悄分叉。
+
+   找祖先时顺着 parent_review_id 往上走，每步只认当前这批数据里存在的行：
+   limit 截断掉的最老那段会自然断掉，不会因为查不到就瞎接一个。
+   visited 防环——外键挡得住不存在的 id，挡不住手工改库造出来的 A→B→A */
+const groups = computed<ReportGroup[]>(() => {
+  const byId = new Map<number, ReviewListItem>()
+  for (const review of reviews.value) byId.set(review.id, review)
+
+  const parentIds = new Set<number>()
+  for (const review of reviews.value) {
+    if (review.parent_review_id !== null) parentIds.add(review.parent_review_id)
+  }
+
+  return reviews.value
+    .filter((review) => !parentIds.has(review.id))
+    .map((leaf) => {
+      const ancestors: ReviewListItem[] = []
+      const visited = new Set<number>([leaf.id])
+      let cursor = leaf.parent_review_id
+
+      while (cursor !== null && !visited.has(cursor)) {
+        const parent = byId.get(cursor)
+        if (parent === undefined) break
+
+        visited.add(cursor)
+        ancestors.push(parent)
+        cursor = parent.parent_review_id
+      }
+
+      /* 顺着父指针走出来的顺序天然是「新的在前」，不用再排一次 */
+      return { leaf: toRow(leaf), ancestors: ancestors.map(toRow) }
+    })
+})
+
+/* ---------- 展开 / 收起 ---------- */
+
+/* 记的是叶子报告的 review id（主键），不是数组下标：
+   下标会在重新拉取后错位，用户展开的那一行会莫名其妙变成另一行 */
+const expandedIds = ref<Set<number>>(new Set())
+
+function isExpanded(id: number): boolean {
+  return expandedIds.value.has(id)
+}
+
+/* 换一个新的 Set 而不是原地 add/delete：ref 里装 Set 时，
+   原地修改要靠 Vue 的深层响应式代理兜底，换新值在两边都确定会触发刷新 */
+function toggle(id: number): void {
+  const next = new Set(expandedIds.value)
+  if (next.has(id)) {
+    next.delete(id)
+  } else {
+    next.add(id)
+  }
+  expandedIds.value = next
+}
+
+/* ---------- 跳转 ---------- */
+
+/* 地址是 /report/:snapshotId?review=:reviewId。
+   两个都要：路径里的 id 是快照主键（后端按快照校验归属），
+   ?review= 指定打开哪一条评估——父子报告可能挂在同一条快照上，
+   不带参数会被「取最新一条」顶掉，点历史版本却打开了最新那份 */
+function linkOf(row: ReportRow): {
+  name: 'report-detail'
+  params: { id: number }
+  query: { review: string }
+} {
+  return {
+    name: 'report-detail',
+    params: { id: row.snapshotId },
+    query: { review: String(row.id) },
+  }
+}
 
 /* ---------- 时间显示 ---------- */
 /* 后端存 UTC，SQLite 的 datetime('now') 输出 "2026-10-12 01:23:45"：
@@ -162,6 +327,11 @@ const rows = computed<ReportRow[]>(() =>
 function parseUtc(createdAt: string): Date | null {
   const ms = Date.parse(`${createdAt.replace(' ', 'T')}Z`)
   return Number.isNaN(ms) ? null : new Date(ms)
+}
+
+function formatTime(createdAt: string): string {
+  const at = parseUtc(createdAt)
+  return at === null ? '—' : formatListTime(at)
 }
 
 /* 列表里的时刻：今天 / 昨天 / "10-20 14:30"。
@@ -245,23 +415,34 @@ function formatListTime(date: Date): string {
   list-style: none;
 }
 
-/* 行与行之间的分隔线挂在 li 上：链接铺满整行，线要是画在链接上，
-   hover 底色会把线盖住，行距看起来忽宽忽窄 */
-.report-row + .report-row {
+/* 家族之间画线，主行和历史版本之间不画：
+   那两行是同一份报告的两个版本，加了线反而像两条独立记录 */
+.report-group + .report-group {
   border-top: 1px solid $color-border;
 }
 
-/* 整行可点。两列：左边「时间 · 触发」，右边「状态 + 结论 + 箭头」。
-   左右分组而不是四五个独立列：结论占位只在成功时出现，
-   独立列会让失败行的箭头左移、和上面几行对不齐 */
+/* 主行：主体链接 + 右侧 44px 的展开按钮 / 静态箭头。
+   两段分开是这次改动的核心——按钮在链接外面，
+   点它不会触发导航，也就不用靠事件修饰符去拦默认行为 */
+.report-row {
+  display: flex;
+  align-items: stretch;
+}
+
+/* 整行可点。两列：左边「时间 · 触发」，右边「状态」。
+   左右分组而不是四五个独立列：历史版本标签只在有祖先时出现，
+   独立列会让没有祖先的行整行左移、和上面几行对不齐 */
 .report-link {
   display: grid;
+  flex: 1;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
-  /* 高度 56px 保证触控目标 ≥ 44px（CLAUDE.md 第六点五节） */
+  min-width: 0;
+  /* 高度 56px 保证触控目标 ≥ 44px（CLAUDE.md 第六点五节）。
+     右侧内边距留 8px：展开按钮自己占 44px 宽，不重复加 16 */
   min-height: 56px;
-  padding: 0 16px;
+  padding: 0 8px 0 16px;
   color: $color-text-primary;
   text-decoration: none;
 
@@ -270,7 +451,7 @@ function formatListTime(date: Date): string {
   }
 }
 
-/* 左半：时间和触发方式排一行，超出时整体省略，
+/* 左半：时间、触发方式、历史版本标签排一行，超出时整体省略，
    不许把右半的状态挤出卡片 */
 .report-when {
   display: inline-flex;
@@ -279,6 +460,22 @@ function formatListTime(date: Date): string {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+}
+
+/* 报告编号：扫列表时的第一眼锚点。字号比时间大一档、加粗、用正文主色，
+   和后面的时间隔 12px——flex 的 6px gap 之外再用 margin-right 补 6px，
+   同一行的其他内容仍保持原来的 6px 疏密 */
+.report-id {
+  flex: 0 0 auto;
+  /* 定宽 + 右对齐：#9 和 #125 位数不同，不定宽的话所有行的时间列会左右错开；
+     右对齐又让文字到时间的间距恒为 12px，不会因编号短而变宽 */
+  min-width: 44px;
+  margin-right: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: $color-text-primary;
 }
 
 /* 时刻：等宽数字，扫视时各行的小时和分钟能上下对齐 */
@@ -300,15 +497,27 @@ function formatListTime(date: Date): string {
   text-overflow: ellipsis;
 }
 
-/* 右半：状态、结论、箭头固定在一组里，行与行之间各自上下对齐 */
-.report-meta,
+/* 历史版本数：灰底小标签，和结论占位同一套观感。
+   它不是可点击的入口，可点击的是右边的展开按钮 */
+.report-history {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: $color-text-secondary;
+  white-space: nowrap;
+  background: $color-bg-sidebar;
+  border-radius: 4px;
+}
+
+/* 右半：状态固定在一组里，行与行之间各自上下对齐 */
 .report-flags {
   display: inline-flex;
   align-items: center;
   gap: 12px;
 }
 
-/* 采集状态：圆点 + 文字，和 GitView 的 .collect 同一套几何；
+/* 结论状态：圆点 + 文字，和 GitView 的 .collect 同一套几何；
    颜色只在这些规则里各写一次，文字继承 color、圆点取 currentColor */
 .report-status {
   display: inline-flex;
@@ -321,11 +530,11 @@ function formatListTime(date: Date): string {
     color: $color-success;
   }
 
-  &--failed {
+  &--danger {
     color: $color-danger;
   }
 
-  &--unknown {
+  &--neutral {
     color: $color-text-secondary;
   }
 }
@@ -338,22 +547,89 @@ function formatListTime(date: Date): string {
   background: currentColor;
 }
 
-/* M3 结论的占位标签。浅灰底 + 次色字，和证据区的灰标签同一套观感：
-   这一格现在还没有内容，不能让它看起来像一个真的结论 */
-.report-verdict {
-  padding: 2px 8px;
-  font-size: 12px;
-  line-height: 16px;
+/* 展开 / 收起按钮：只有图标，但整块 44px 见方，
+   和主行一样高，手指点得到。颜色比正文浅——它是操作入口，不是内容 */
+.report-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 14px;
   color: $color-text-secondary;
-  white-space: nowrap;
-  background: $color-bg-sidebar;
-  border-radius: 4px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+
+  &:hover {
+    color: $color-text-primary;
+  }
 }
 
-/* 右侧箭头。Vant 图标自带固定字号，这里跟着这一行的字号走 */
+/* 没有历史版本时的静态箭头，占住和按钮相同的宽度。
+   它只提示「这行可以点进去」，自己不响应点击（整行已经是链接） */
 .report-chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
   font-size: 14px;
   color: $color-text-disabled;
+}
+
+/* ---------- 历史版本 ---------- */
+/* 浅灰底把子行和主行分开，左侧竖线再标一次层级：
+   只靠缩进的话，长列表滚到一半分不清哪几行属于谁 */
+.report-versions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: $color-bg-sidebar;
+
+  li + li {
+    border-top: 1px solid $color-border;
+  }
+}
+
+.report-version {
+  /* 竖线用定位画，不占 flex 空间：内容仍然从 48px 起排 */
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px 0 48px;
+  font-size: 13px;
+  color: $color-text-regular;
+  text-decoration: none;
+
+  &::before {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 24px;
+    content: '';
+    border-left: 1px solid $color-note-line-neutral;
+  }
+
+  &:hover {
+    background: $color-hover-bg;
+  }
+}
+
+/* 版本行的时间字号跟着这一行走（13px），比主行小一档：
+   主行是「现在」，历史版本是参照 */
+.report-version .report-time {
+  font-size: 13px;
+}
+
+/* 状态推到最右，长标题被截断时它也不会跟着缩 */
+.report-version .report-status {
+  margin-left: auto;
+  font-size: 12px;
 }
 
 /* ---------- 移动端（≤ $breakpoint-md） ---------- */
@@ -362,31 +638,32 @@ function formatListTime(date: Date): string {
     gap: 16px;
   }
 
-  /* 窄屏一行放不下「时间 · 触发」+「状态 + 结论 + 箭头」：
-     拆成上下两行，第一行时间，第二行状态和结论，箭头仍钉在最右。
-     换行而不是省略——触发方式和结论占位各只有两三个字，
-     省掉任何一个都比多占一行更损失信息。
+  /* 窄屏一行放不下「时间 · 触发」+「状态」：
+     拆成上下两行，第一行时间，第二行状态，箭头仍钉在最右。
      左右内边距保持 16px，和 .content 的页面内边距对齐 */
   .report-link {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 4px;
-    padding: 10px 16px;
+    padding: 10px 8px 10px 16px;
   }
 
   .report-time {
     font-size: 13px;
   }
 
-  /* 第二行铺满整行：状态和结论在左，箭头靠右 */
-  .report-meta {
-    display: flex;
-    justify-content: space-between;
-    width: 100%;
+  .report-flags {
+    flex-wrap: wrap;
     gap: 8px;
   }
 
-  .report-flags {
-    gap: 8px;
+  /* 展开按钮在窄屏上单独成列，和两行文字整体垂直居中 */
+  .report-toggle,
+  .report-chevron {
+    align-self: center;
+  }
+
+  .report-version {
+    padding-right: 16px;
   }
 }
 </style>

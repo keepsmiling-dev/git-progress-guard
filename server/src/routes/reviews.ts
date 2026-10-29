@@ -3,7 +3,7 @@ import { db } from '../db'
 import type { Evaluation } from '../agent/schema'
 import type { DataScope } from '../agent/types'
 import { isProjectReviewing } from '../jobs/scheduler'
-import { parseId, requireProject } from '../utils/http'
+import { badRequest, parseId, requireProject } from '../utils/http'
 import { runReview } from '../utils/review'
 
 const router = Router()
@@ -306,6 +306,86 @@ router.get('/:projectId/snapshots/:snapshotId/review', (req, res) => {
       err
     )
     res.status(500).json({ error: '查询 AI 评估失败' })
+  }
+})
+
+/* ---------- 审查历史列表 ---------- */
+
+/* 列表只需要这几列。不带 evidence / risks 这些大 JSON 列：列表不显示它们，
+   100 条一起拉回来会让响应从几 KB 涨到几百 KB，而前端一个字段都用不上。
+
+   snapshot_status 是附带的一次 JOIN：主行要把「这次采集就失败了」和
+   「采到了、模型给了结论」区分开——前者根本没有可分析的数据，
+   只有 ai_status 的话两种行看起来一模一样 */
+interface ReviewListRow {
+  id: number
+  project_id: number
+  snapshot_id: number
+  parent_review_id: number | null
+  trigger_type: string
+  ai_status: string | null
+  /* 快照那侧的字段，JOIN 带出来。采集失败时 branch 也是 NULL */
+  snapshot_status: string | null
+  branch: string | null
+  created_at: string
+}
+
+const LIST_DEFAULT_LIMIT = 50
+const LIST_MAX_LIMIT = 100
+
+/* 同 snapshots.ts 的 parseLimit：非法值回 400，不静默退回默认。
+   默认 50 而不是 20：反馈重评每提交一次就多一条报告，
+   历史页要把整条修正链一起带出来，20 条盖不住几轮反馈 */
+function parseListLimit(value: unknown): number | null {
+  if (value === undefined || value === '') return LIST_DEFAULT_LIMIT
+  if (typeof value !== 'string') return null
+  const n = Number(value)
+  if (!Number.isInteger(n) || n < 1 || n > LIST_MAX_LIMIT) return null
+  return n
+}
+
+/* 按 id DESC 取最近的一批。id 是自增主键，插入顺序就是业务上的先后
+   （反馈重评必然晚于被反馈的报告），单这一列就够，不必再拿 created_at
+   排一次——它精度只到秒，同一秒落的两行还要靠 id 兜底，两列一起写
+   反而让「到底按哪个排」有两个说法 */
+const selectReviewList = db.prepare(`
+  SELECT r.id, r.project_id, r.snapshot_id, r.parent_review_id, r.trigger_type,
+         r.ai_status, s.status AS snapshot_status, s.branch, r.created_at
+  FROM reviews r
+  LEFT JOIN snapshots s ON s.id = r.snapshot_id
+  WHERE r.project_id = ?
+  ORDER BY r.id DESC
+  LIMIT ?
+`)
+
+/* GET /api/projects/:projectId/reviews
+
+   审查历史列表。和快照列表不是同一张表：一次审查落一条快照，但一份快照上
+   可能有多条评估（重试、调试接口、反馈重评都会再插一行），历史页要列的是
+   「报告」而不是「采集」。
+
+   不做「只返回最新叶子」的过滤：反馈链的父子关系由前端按 parent_review_id
+   分组，接口只保证每一行都在。在 SQL 里过滤要顺着父子指针递归走到终点，
+   SQLite 没有可读的递归写法，而前端本来就要按家族分组，多给几行不增加它的
+   工作；反过来，在这里砍掉祖先，前端就再也拿不到了 */
+router.get('/:projectId/reviews', (req, res) => {
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
+
+  const limit = parseListLimit(req.query.limit)
+  if (limit === null) {
+    badRequest(res, `limit 必须是 1 到 ${LIST_MAX_LIMIT} 之间的整数`, 'limit')
+    return
+  }
+
+  try {
+    const rows = selectReviewList.all(project.id, limit) as ReviewListRow[]
+    /* 列名在 SQL 里已经是对外的 snake_case，不再过一层 mapper：
+       中间再抄一份形状，改 SQL 时那份不会跟着报错 */
+    res.json(rows)
+  } catch (err) {
+    console.error('GET /api/projects/:projectId/reviews failed:', err)
+    res.status(500).json({ error: '查询审查历史失败' })
   }
 })
 

@@ -123,3 +123,46 @@ export function getReview(
     `${BASE_URL}/${projectId}/snapshots/${snapshotId}/review${query}`,
   )
 }
+
+/* ---------- 审查历史列表 ---------- */
+
+/* GET /api/projects/:projectId/reviews 的一行。
+
+   和上面的 Review 分开定义，不写成 Partial<Review>：列表接口只返回下面这几列，
+   不返回 evidence / risks 这些大块 JSON。用 Partial 会让调用方以为
+   「这些字段可能没有」，而不是「这个接口根本不发」——两种情况在前端
+   一视同仁，但接口契约不一样 */
+export interface ReviewListItem {
+  /* reviews 的主键，也是报告页 ?review= 参数要的值 */
+  id: number
+  project_id: number
+  /* 报告挂在哪条快照上。报告页地址 /report/:snapshotId?review=... 靠它拼 */
+  snapshot_id: number
+  /* 反馈重评时指向被反馈的那份报告；首版报告为 null */
+  parent_review_id: number | null
+  /* manual / scheduled / feedback */
+  trigger_type: string
+  /* 推进中 / 存在风险 / 停滞 / 已完成 / 证据不足 / 评估不可用。
+     老行或评估没落库时可能为 null */
+  ai_status: string | null
+  /* 那次采集的结果 success / failed。failed 表示没有可分析的 Git 数据，
+     和「有结论但结论不好」是两回事 */
+  snapshot_status: string | null
+  /* 快照记下的分支名。采集失败时为 null */
+  branch: string | null
+  created_at: string
+}
+
+/* 取某个项目的全部报告（平铺，不分组），按 id 倒序（最新插入的在前）。
+   「同一份报告被反馈修正过几次」由页面自己顺着 parent_review_id 拼——
+   接口不过滤、不聚合，保证祖先报告也在列表里。
+
+   limit 不传时后端默认 50，上限 100；越界回 400 带 field="limit"。
+   项目不存在回 404，request 会抛 ApiError */
+export function getProjectReviews(
+  projectId: number,
+  limit?: number,
+): Promise<ReviewListItem[]> {
+  const query = limit === undefined ? '' : `?limit=${limit}`
+  return request<ReviewListItem[]>(`${BASE_URL}/${projectId}/reviews${query}`)
+}
