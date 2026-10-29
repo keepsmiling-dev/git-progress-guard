@@ -86,8 +86,10 @@ GitProgressGuard/
 
 **M3 AI 评估进行中（截至 2026-10-22）**：Evidence Pack → LLM → Zod → 证据白名单的
 流水线已跑通，提示词按模块化常量拆分；手动 / 定时审查在快照落库后自动触发评估，
-`npm run test:prompt [projectId]` 可单独看模型输出。剩余项：前端报告详情页接真实结论、
-纠错、脱敏。
+`npm run test:prompt [projectId]` 可单独看模型输出。脱敏已在 2026-10-29 补齐
+（`security/redact.ts`，由 `buildEvidencePack` 出口强制调用）。纠错已在 2026-10-29
+接通：反馈重评只追加报告，`corrections.review_id` 与 `reviews.parent_review_id`
+构成双向溯源，报告页可互相跳转。
 
 ### M2 已完成项（截至 2026-10-21）
 
@@ -153,6 +155,14 @@ GitProgressGuard/
 - 删里程碑时任务 `milestone_id` 置 NULL
 - 任务状态枚举：`not_started / in_progress / blocked / done / cancelled`
 - 快照状态：`success / failed`
+- reviews 的 `trigger_type`：`manual / scheduled / feedback`；反馈重评**只 INSERT 新行**，
+  `parent_review_id` 指向被反馈的旧报告，绝不 UPDATE 旧行；重评不采新快照
+- corrections 的 `review_id`（M3 补）：这条反馈在哪份报告上提的，和 `parent_review_id`
+  是同一关系的两端（方向相反），都 `ON DELETE SET NULL`。`POST /corrections` 响应里
+  新报告的 id 叫 `new_review_id` / `new_snapshot_id`，别和纠错行的 `review_id` 混用
+- corrections 的 `status`（默认 `active`）：当前只写 `active`，`superseded` 预留给撤回功能
+- 反馈链是**单线**：一份报告最多一个子报告。`POST /corrections` 对已有子报告的报告回 400，
+  「最新版」由 `GET .../review` 的 `latest_leaf_review_id` 顺着 `parent_review_id` 走到终点得出
 - projects 的定时审查字段：`auto_review_enabled`（默认 0）/ `cron_expression`（默认 `0 9 * * 1-5`）/ `last_scheduled_at`（UTC）；老库由 `db.ts` 里的 `ALTER TABLE` 自动补齐
 - projects 的提醒阈值字段：`milestone_reminder_days`（默认 7）/ `task_stale_days`（默认 5）/ `review_failed_reminder_enabled`（默认 1）；同样由 `db.ts` 补列
 - 所有时间存 UTC
