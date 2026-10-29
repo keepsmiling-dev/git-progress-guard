@@ -4,6 +4,19 @@
        GET /api/projects/:projectId/snapshots/:snapshotId/review -->
 
   <div class="report">
+    <!-- ---------- 历史版本提示 ---------- -->
+    <!-- 被反馈修正过的报告仍可打开（历史只追加、不覆盖），但它不再是这条
+         反馈链的终点。提示放在整页最上面：用户扫一眼结论就往下翻，
+         看不到这条说明会把旧的判断当成当前判断 -->
+    <div v-if="historicalLink !== null" class="revision-banner">
+      <p class="revision-text">
+        ⚠️ 此报告已被修正。已基于用户反馈生成了最新评估。
+      </p>
+      <button type="button" class="btn btn--ghost" @click="goToLatest">
+        查看最新修正报告 #{{ historicalLink.reviewId }}
+      </button>
+    </div>
+
     <!-- ---------- 标题区 ---------- -->
     <header class="page-header">
       <div class="page-header-row">
@@ -13,7 +26,35 @@
         </div>
 
         <div class="page-header-actions">
+          <!-- 历史溯源：反馈重评出来的报告指回它取代的那一份。
+               两份报告的地址可能不在同一条快照上，所以要同时带
+               parent_snapshot_id 和 parent_review_id。
+               首屏生成的报告没有 parent_review_id，整个按钮不出现——
+               没有可返回的地方，留一个灰按钮只是噪音 -->
           <button
+            v-if="parentLink !== null"
+            type="button"
+            class="btn btn--ghost"
+            @click="goToParent"
+          >
+            返回原报告 #{{ parentLink.reviewId }}
+          </button>
+          <!-- 历史版本上置灰：反馈只能提在这条链的终点，后端
+               POST /corrections 会以此为由回 400。按钮能点却必然失败，
+               不如先把原因说清楚。
+               置灰的 button 不派发鼠标事件，浏览器也就不会显示它自己的
+               title，所以提示挂在外层 span 的伪元素上 -->
+          <span
+            v-if="historicalLink !== null"
+            class="btn-tooltip"
+            data-tooltip="为保证评估连续性，请前往最新报告进行反馈。"
+          >
+            <button type="button" class="btn btn--ghost" disabled>
+              反馈结论
+            </button>
+          </span>
+          <button
+            v-else
             type="button"
             class="btn btn--ghost"
             @click="correctionVisible = true"
@@ -43,6 +84,14 @@
               <span class="status" :class="`status--${statusTone}`">
                 <span class="status-dot"></span>
                 {{ review.ai_status ?? '结论待生成' }}
+              </span>
+              <!-- 反馈重评的标记放在状态旁边：读者要知道这份结论是在
+                   用户解释之后重下的，而不是第一次的机器判断 -->
+              <span
+                v-if="review.trigger_type === 'feedback'"
+                class="feedback-tag"
+              >
+                基于用户反馈重新评估
               </span>
               <span v-if="review.confidence" class="meta-item">
                 置信度：{{ review.confidence.level }}
@@ -81,8 +130,11 @@
           <div class="card-body">
             <div v-if="evidenceRows.length > 0" class="evidence-list">
               <!-- 每行三部分：来源标签 / 指向的记录 / 友好化的引用。
-                   中间列优先显示查到的真实任务名、里程碑名，
-                   查不到才退回模型原文（快照和提交永远用原文，见 describeSource）。
+                   只展示 type = 'fact' 的证据：这张卡片回答的是「AI 到底读了
+                   哪些原始数据」，推断属于 AI 的分析结论，已经在右栏的风险和
+                   建议里体现，混进来会让「证据」变成「结论」的同义词。
+                   中间列优先显示查到的真实任务名、里程碑名，查不到就退回模型
+                   原文（快照和提交永远用原文，见 describeSource）。
                    ref 是铁律 6 的那条线索，但原生的 source_id 不直接给人看 -->
               <div
                 v-for="row in evidenceRows"
@@ -90,8 +142,9 @@
                 class="evidence-row"
               >
                 <span class="evidence-label">{{ row.label }}</span>
+
                 <span class="evidence-title">
-                  <template v-if="row.name !== null">
+                  <span v-if="row.name !== null" class="evidence-primary">
                     <span class="evidence-name">{{ row.name }}</span>
                     <span
                       v-if="row.status"
@@ -100,9 +153,16 @@
                     >
                       {{ row.status.text }}
                     </span>
-                  </template>
-                  <template v-else>{{ row.content }}</template>
+                  </span>
+
+                  <!-- 查得到真实对象（任务 / 里程碑）时，正文和上一行的名字
+                       说的是同一件事，不再重复一遍。没有名字的行（快照 / 提交 /
+                       纠错）必须显示：那段文字是这一行仅有的信息 -->
+                  <span v-if="row.showContent" class="evidence-content">
+                    <span class="evidence-text">{{ row.content }}</span>
+                  </span>
                 </span>
+
                 <span class="evidence-ref">{{ row.refText }}</span>
               </div>
             </div>
@@ -111,9 +171,11 @@
           </div>
         </section>
 
-        <!-- 底部说明：口径固定，不随数据变化 -->
+        <!-- 底部说明：口径固定，不随数据变化。
+             证据卡片只展示事实后，这里不再提「提交与任务相关属于推断」——
+             那句是为折叠的推断副卡片写的，现在不再渲染，留着会指向不存在的东西 -->
         <NoteTip class="note-tip--loose">
-          提交与任务相关 属于模型推断；任务完成状态以人工验收记录为准。
+          任务完成状态以人工验收记录为准。
         </NoteTip>
       </div>
 
@@ -235,6 +297,7 @@
     <CorrectionDialog
       v-if="correctionVisible"
       :project-id="PROJECT_ID"
+      :review-id="review?.id"
       @cancel="correctionVisible = false"
       @submitted="handleCorrectionSubmitted"
     />
@@ -242,7 +305,7 @@
     <!-- ---------- 提交成功提示 ---------- -->
     <Transition name="toast">
       <div v-if="toastVisible" class="toast" role="status" aria-live="polite">
-        反馈已提交，将在后续 AI 评估中参考
+        {{ toastText }}
       </div>
     </Transition>
   </div>
@@ -250,9 +313,10 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import NoteTip from '@/components/common/NoteTip.vue'
 import CorrectionDialog from '@/components/report/CorrectionDialog.vue'
+import type { CorrectionResult } from '@/api/corrections'
 import { getReview, type Review } from '@/api/reviews'
 import { getTasks, type Task } from '@/api/tasks'
 import { getMilestones, type Milestone } from '@/api/milestones'
@@ -264,14 +328,7 @@ import { getMilestones, type Milestone } from '@/api/milestones'
 const PROJECT_ID = 1
 
 const route = useRoute()
-
-/* 标题里的编号直接取路由参数（/report/28 → #28），和列表页显示的 id 一致。
-   路由参数按定义是数字串，这里仍然判一次 NaN：不判会把非数字原样拼出来，
-   显示成「#abc」比显示占位符更难查 */
-const reportId = computed(() => {
-  const id = Number(route.params.id)
-  return Number.isFinite(id) ? String(id) : '—'
-})
+const router = useRouter()
 
 /* ---------- AI 结论 ---------- */
 /* 三态互斥：加载中 / 出错 / 有结果。结果还要再分两种——null 表示这条快照
@@ -279,6 +336,27 @@ const reportId = computed(() => {
 const review = ref<Review | null>(null)
 const loading = ref(true)
 const error = ref('')
+
+/* 标题里的编号是 reviews.id，不是地址里的快照 id（/report/28 的 28 是快照主键）。
+   同一条快照可能被评估多次（重试、反馈重评），快照 id 标不出一份报告。
+   还没有 review（加载中 / 接口失败 / 这条快照没评估过）时没有报告编号可显示，
+   退回占位符——把快照 id 拼上去就又回到了原来的错误。
+   number → 字符串：和原来一样交给模板拼「#」，不在 computed 里写格式 */
+const reportId = computed(() => {
+  const id = review.value?.id
+  return id === undefined ? '—' : String(id)
+})
+
+/* ?review= 指定打开哪一条评估，解析成三种结果：
+   undefined = 没带（展示这份快照最新的一条）、number = 指定版本、
+   null = 带了但不是正整数（当错误，不静默退回最新一条） */
+function parseReviewQuery(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') return null
+
+  const id = Number(value)
+  return Number.isInteger(id) && id > 0 ? id : null
+}
 
 async function loadReview(): Promise<void> {
   const snapshotId = Number(route.params.id)
@@ -292,12 +370,22 @@ async function loadReview(): Promise<void> {
     return
   }
 
+  /* 带非法 review 参数时同样不发请求：「查看上一版」跳过来却打不开，
+     退回最新一条会让用户以为看到的旧报告，实际读的是新的那份 */
+  const reviewId = parseReviewQuery(route.query.review)
+  if (reviewId === null) {
+    review.value = null
+    error.value = '报告版本无效'
+    loading.value = false
+    return
+  }
+
   loading.value = true
   error.value = ''
   try {
     /* null 是合法返回（还没评估过），不抛错；
-       项目或快照不存在、后端 500 才会 reject */
-    review.value = await getReview(PROJECT_ID, snapshotId)
+       项目或快照不存在、指定版本不存在、后端 500 才会 reject */
+    review.value = await getReview(PROJECT_ID, snapshotId, reviewId)
   } catch (err) {
     review.value = null
     error.value = err instanceof Error ? err.message : String(err)
@@ -308,14 +396,74 @@ async function loadReview(): Promise<void> {
 
 /* 监听路由参数，不只在 onMounted 里取一次：/report/1 → /report/2 复用的是
    同一个组件，onMounted 不会再跑，页面会一直显示上一份结论。
+   query.review 也要监听：反馈重评后跳转的是同一条快照的不同版本，
+   params.id 没变，只看 params 的话页面会停在旧结论上。
    immediate 同时顶替了 onMounted 的首屏加载 */
 watch(
-  () => route.params.id,
+  () => [route.params.id, route.query.review] as const,
   () => {
     void loadReview()
   },
   { immediate: true },
 )
+
+/* ---------- 历史溯源 ---------- */
+/* 父报告的地址。两个字段缺一不可：只有 review id 拼不出 URL
+   （它可能挂在另一条快照上），只有 snapshot id 又打不开指定版本 */
+const parentLink = computed<{ reviewId: number; snapshotId: number } | null>(
+  () => {
+    const current = review.value
+    if (current === null) return null
+
+    const reviewId = current.parent_review_id ?? null
+    const snapshotId = current.parent_snapshot_id ?? null
+    if (reviewId === null || snapshotId === null) return null
+
+    return { reviewId, snapshotId }
+  },
+)
+
+function goToParent(): void {
+  const link = parentLink.value
+  if (link === null) return
+
+  void router.push({
+    name: 'report-detail',
+    params: { id: String(link.snapshotId) },
+    query: { review: String(link.reviewId) },
+  })
+}
+
+/* ---------- 版本树：这份报告是不是最新版 ---------- */
+/* 后端顺着 parent_review_id 一路走到链的终点，把终点发成
+   latest_leaf_review_id。等于自己的 id 就是最新版；不等说明后面
+   还有由它派生出来的修正报告。
+
+   注意不等于「有没有子报告」：反馈可以连着提，A → B → C 时打开 A，
+   直接子报告是 B，但最新版是 C。跳转要一步到 C，不能在中间停一站 */
+const historicalLink = computed<{ reviewId: number; snapshotId: number } | null>(
+  () => {
+    const current = review.value
+    if (current === null) return null
+    if (current.latest_leaf_review_id === current.id) return null
+
+    return {
+      reviewId: current.latest_leaf_review_id,
+      snapshotId: current.latest_leaf_snapshot_id,
+    }
+  },
+)
+
+function goToLatest(): void {
+  const link = historicalLink.value
+  if (link === null) return
+
+  void router.push({
+    name: 'report-detail',
+    params: { id: String(link.snapshotId) },
+    query: { review: String(link.reviewId) },
+  })
+}
 
 /* ---------- 结论卡片 ---------- */
 type StatusTone = 'success' | 'danger' | 'neutral'
@@ -534,9 +682,12 @@ const todoPendingText = computed(() => {
 const TRIGGER_TEXT: Record<string, string> = {
   manual: '手动审查',
   scheduled: '定时审查',
+  feedback: '反馈重评',
 }
 
-/* 副标题原来是写死的「定时审查 · 2026-09-28 09:00」，现在跟着结论走。
+/* 副标题是这份报告的三段身份：哪个项目、审查怎么触发的、什么时候生成的。
+   主标题的编号是 review.id（报告），不是地址里的快照 id；快照编号不再
+   出现在副标题上——要看它是哪次采集，证据卡片的「原始快照」是入口。
    认不出的触发方式原样显示，不兜成「定时」——手动审查被标成定时，
    会和用户刚在 Git 审查页点过的事对不上 */
 const subtitle = computed(() => {
@@ -547,7 +698,7 @@ const subtitle = computed(() => {
   if (current === null) return '还没有 AI 评估'
 
   const trigger = TRIGGER_TEXT[current.trigger_type] ?? current.trigger_type
-  return `${trigger} · ${formatUtc(current.created_at)}`
+  return `${current.project_name} · ${trigger} · ${formatUtc(current.created_at)}`
 })
 
 /* reviews.created_at 是 UTC（SQLite 的 datetime('now') 输出带空格、不带时区），
@@ -565,15 +716,17 @@ function formatUtc(createdAt: string): string {
 /* ---------- 反馈结论 ---------- */
 const correctionVisible = ref(false)
 const toastVisible = ref(false)
+const toastText = ref('')
 
 /* 提示自己两秒半后收掉。存着定时器 id：连着提交两次时，
    第一次的定时器会把第二次刚弹出来的提示提前关掉 */
 let toastTimer: ReturnType<typeof setTimeout> | undefined
+/* 提交成功后先让提示站一会儿再跳转，否则页面一切换，用户根本没看见
+   「已重新评估」。两个定时器分开存：收提示和跳转是两件事 */
+let navigateTimer: ReturnType<typeof setTimeout> | undefined
 
-function handleCorrectionSubmitted(): void {
-  /* 先关弹窗再提示：弹窗遮罩 z-index 1000 盖在整页上，
-     提示层虽然更高，但关掉之后的下一次交互更干净 */
-  correctionVisible.value = false
+function showToast(text: string): void {
+  toastText.value = text
   toastVisible.value = true
 
   if (toastTimer !== undefined) clearTimeout(toastTimer)
@@ -583,10 +736,41 @@ function handleCorrectionSubmitted(): void {
   }, 2500)
 }
 
+/* 反馈提交成功：后端已经在同一份证据上重跑了一次评估，
+   并落了一条带 parent_review_id 的新报告。这里负责把用户带过去 */
+function handleCorrectionSubmitted(result: CorrectionResult): void {
+  /* 先关弹窗再提示：弹窗遮罩 z-index 1000 盖在整页上，
+     提示层虽然更高，但关掉之后的下一次交互更干净 */
+  correctionVisible.value = false
+
+  /* 纠错存下了但没有可跳的报告（项目还没有快照 / 评估落库出错）：
+     如实说「已提交、未重评」，不能提示成功然后把用户留在原地干等 */
+  if (result.new_review_id === null || result.new_snapshot_id === null) {
+    showToast('反馈已提交，本次未能重新评估')
+    return
+  }
+
+  showToast('已根据反馈重新评估，正在跳转至最新报告')
+
+  if (navigateTimer !== undefined) clearTimeout(navigateTimer)
+  navigateTimer = setTimeout(() => {
+    navigateTimer = undefined
+    void router.push({
+      name: 'report-detail',
+      /* 同一快照上的另一条评估：地址里的 id 不变，靠 ?review= 指定版本。
+         不带这个参数的话，后端取最新一条——正好也就是刚生成的那份，
+         但显式写上，跳转目标才和提示里的「最新报告」是同一个东西 */
+      params: { id: String(result.new_snapshot_id) },
+      query: { review: String(result.new_review_id) },
+    })
+  }, 700)
+}
+
 /* 离开页面时收掉定时器：否则组件卸载后回调仍然会跑，
    对一个已经不在的 ref 赋值（不报错，但没必要留着） */
 onBeforeUnmount(() => {
   if (toastTimer !== undefined) clearTimeout(toastTimer)
+  if (navigateTimer !== undefined) clearTimeout(navigateTimer)
 })
 
 /* ---------- 证据 ---------- */
@@ -608,12 +792,17 @@ interface EvidenceStatus {
 }
 
 interface EvidenceRow {
+  /* 分组键就是 source_id：同一条记录最多一条（后端按 source_id + type 合并过） */
   key: string
   label: string
-  /* 查到真实对象时为名字（任务带 #编号），查不到为 null，模板退回 content */
+  /* 查到真实对象时为名字（任务带 #编号），查不到为 null，模板只显示 content */
   name: string | null
   status: EvidenceStatus | null
+  /* 这一行的正文：模型给出的事实 */
   content: string
+  /* 要不要渲染 content：有真实对象名时为 false
+     （名字已经说清了指向哪条记录，正文是重复的辅助说明） */
+  showContent: boolean
   refText: string
 }
 
@@ -732,31 +921,64 @@ function formatEvidenceRef(sourceId: string, commitNo: Map<string, number>): str
   }
 }
 
-const evidenceRows = computed<EvidenceRow[]>(() => {
-  const list = review.value?.evidence ?? []
+/* 拼一组同源同类型的 content。后端 trim 的是同一 source_id 的重复条目，
+   但 v1.x 落库的老报告没走过 mergeDuplicateEvidence，可能带两条一模一样的
+   content；拼之前去重，边界标点也去掉，和 validate.ts 的 joinContents 同口径 */
+const TRAILING_PUNCTUATION = /[\s。，、；：！？,.;:!?]+$/
 
-  /* 序号在「只含提交」的子集里计算，不受任务 / 快照证据的插入位置影响 */
+function joinTexts(texts: string[]): string {
+  const pieces = texts
+    .map((text) => text.replace(TRAILING_PUNCTUATION, ''))
+    .filter((piece) => piece !== '')
+
+  return [...new Set(pieces)].join('。')
+}
+
+/* 证据卡片只回答一个问题：AI 到底读了哪些原始数据。所以只留 fact——
+   inference 是 AI 的分析结论，已经在右栏的风险和建议里体现，
+   混进来会让「证据」和「结论」变成同一样东西（2026-10-29）。
+
+   过滤用「排除 inference」而不是「只要 fact」：认不出的类型宁可正常显示，
+   也不能因为一次枚举改动就让整块证据空掉。 */
+const evidenceRows = computed<EvidenceRow[]>(() => {
+  const facts = (review.value?.evidence ?? []).filter(
+    (item) => item.type !== 'inference',
+  )
+
+  /* 序号在「只含提交」的子集里计算，不受任务 / 快照证据的插入位置影响。
+     按过滤后的列表算：推断被挡掉之后，编号不能出现跳号 */
   const commitNo = new Map<string, number>()
-  for (const item of list) {
+  for (const item of facts) {
     if (item.source_id.startsWith('commit:') && !commitNo.has(item.source_id)) {
       commitNo.set(item.source_id, commitNo.size + 1)
     }
   }
 
-  return list.map((item, index) => {
-    const sep = item.source_id.indexOf(':')
-    const prefix = sep === -1 ? '' : item.source_id.slice(0, sep)
-    const value = sep === -1 ? item.source_id : item.source_id.slice(sep + 1)
+  /* 后端已把「同 source_id + 同 type」合并成一条，这里仍按 source_id 收一层：
+     v1.x 落库的老报告没走过 mergeDuplicateEvidence，可能带两条重复的 fact，
+     合并在一行里读，比出现两张一模一样的卡片好 */
+  const bySource = new Map<string, string[]>()
+  for (const item of facts) {
+    const contents = bySource.get(item.source_id) ?? []
+    contents.push(item.content)
+    bySource.set(item.source_id, contents)
+  }
+
+  return [...bySource].map(([sourceId, contents]) => {
+    const sep = sourceId.indexOf(':')
+    const prefix = sep === -1 ? '' : sourceId.slice(0, sep)
+    const value = sep === -1 ? sourceId : sourceId.slice(sep + 1)
     const described = describeSource(prefix, value)
 
     return {
-      /* 同一条证据可能重复引用同一个 source_id，用下标兜底避免 key 撞车 */
-      key: `${index}-${item.source_id}`,
+      key: sourceId,
       label: EVIDENCE_LABEL[prefix] ?? '其他记录',
       name: described?.name ?? null,
       status: described?.status ?? null,
-      content: item.content,
-      refText: formatEvidenceRef(item.source_id, commitNo),
+      content: joinTexts(contents),
+      /* 没有名字可显示时必须留正文，否则这一行只剩标签和引用 */
+      showContent: described === null,
+      refText: formatEvidenceRef(sourceId, commitNo),
     }
   })
 })
@@ -833,6 +1055,29 @@ const sourceRows = computed<SourceRow[]>(() => {
   gap: 8px;
 }
 
+/* ---------- 历史版本提示条 ---------- */
+/* 浅黄底 + 橙色左边框，和结论卡片里「建议」那一块同源；整条横在最上面，
+   因为它说的是「你正在看的是旧结论」，不能比正文更轻 */
+.revision-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: $color-text-regular;
+  background: rgba($color-warning, 0.1);
+  border: 1px solid rgba($color-warning, 0.35);
+  border-left: 3px solid $color-warning;
+  border-radius: 6px;
+}
+
+.revision-text {
+  margin: 0;
+  min-width: 0;
+}
+
 /* ---------- 按钮 ---------- */
 /* 和 OverviewView / GitView 里的 .btn 是同一套外观：白底、灰边 */
 .btn {
@@ -853,6 +1098,47 @@ const sourceRows = computed<SourceRow[]>(() => {
     color: $color-text-primary;
     background: $color-bg-page;
     border: 1px solid $color-border;
+  }
+
+  /* 历史版本上的「反馈结论」：置灰但保留可读性，说明文字在提示里 */
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+}
+
+/* 置灰按钮的悬停提示。挂在 span 上而不是 button 上：disabled 的
+   button 不派发鼠标事件，它自己的 title 在多数浏览器里弹不出来。
+   只在桌面用——移动端没有 hover（CLAUDE.md 第六点五节），
+   窄屏上「此报告已被修正」的横幅已经说明了原因 */
+.btn-tooltip {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+
+  &::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 20;
+    width: max-content;
+    max-width: 240px;
+    padding: 6px 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #fff;
+    background: rgba($color-text-primary, 0.92);
+    border-radius: 4px;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-4px);
+    transition: opacity 0.15s ease, transform 0.15s ease;
+  }
+
+  &:hover::after {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -973,6 +1259,19 @@ const sourceRows = computed<SourceRow[]>(() => {
   border-left: 1px solid $color-border;
 }
 
+/* 反馈重评标签：和证据卡片的状态标签同一套观感（浅绿底 + 同色字），
+   比状态文字小一号——它标注的是这份结论的来源，不是结论本身 */
+.feedback-tag {
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: $color-success;
+  white-space: nowrap;
+  background: rgba($color-success, 0.1);
+  border-radius: 4px;
+}
+
 /* 状态圆点 + 文字。和 OverviewView 里那套几何一致。
    三档色对应脚本里的 toneOf：绿=顺利，红=有问题，灰=没结论 */
 .status {
@@ -1075,20 +1374,22 @@ const sourceRows = computed<SourceRow[]>(() => {
   }
 }
 
+/* 一条 source_id 一行，分隔线画在行与行之间 */
+.evidence-row + .evidence-row {
+  border-top: 1px solid $color-border;
+}
+
 /* 每行三列：标签 / 内容 / 引用。
    内容列允许收缩，长句在桌面端省略，不把右侧引用挤出卡片；
-   原文仍可用，只是这一行放不下 */
+   原文仍可用，只是这一行放不下。
+   align-items: start：内容可能折成两三行（名字 + 正文），
+   标签和引用贴着第一行，不跟着纵向居中 */
 .evidence-row {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr) auto;
-  align-items: center;
+  align-items: start;
   gap: 12px;
   padding: 12px 0;
-
-
-  & + & {
-    border-top: 1px solid $color-border;
-  }
 }
 
 /* 灰底标签。和 `.file-status` 那类色块同一套观感，但不是状态，
@@ -1104,26 +1405,57 @@ const sourceRows = computed<SourceRow[]>(() => {
   border-radius: 4px;
 }
 
-/* 中间列：名字 + 状态标签排一行，整体仍是加粗的主文字。
-   写 flex 而不是行内文本，是为了让状态标签贴住名字、不被长标题挤走 */
+/* 中间列最多两段：第一行是真实对象名 + 状态，第二行是正文。
+   有名字的证据行只留第一段（见 row.showContent），
+   没有对象名时只剩正文，不会再留一个空的第一行 */
 .evidence-title {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* 名字那一行：加粗主文字色。flex 是为了让状态标签贴住名字、不被长标题挤走 */
+.evidence-primary {
   display: flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   font-weight: 600;
   color: $color-text-primary;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 真实对象名（任务 #16 xxx / 提交信息）。flex 子项默认不收缩，
+/* 真实对象名（任务 #16 xxx）。flex 子项默认不收缩，
    必须显式 min-width: 0，省略号才会出现在这一层而不是把整行撑破 */
 .evidence-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 正文那一行 */
+.evidence-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* 正文：常规文字色、允许折行。原文可能 200 字，桌面端省略在
+   最外层的 .evidence-title 上，这里只负责排版 */
+.evidence-text {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.65;
+  color: $color-text-regular;
+  overflow-wrap: anywhere;
 }
 
 /* 状态标签：浅色底 + 同色字，和结论卡片的状态同源。
@@ -1158,7 +1490,11 @@ const sourceRows = computed<SourceRow[]>(() => {
   }
 }
 
+/* 引用列：引用文字。top 对齐到第一行，不随多行正文下沉 */
 .evidence-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 12px;
   color: $color-text-secondary;
   white-space: nowrap;
@@ -1466,6 +1802,14 @@ const sourceRows = computed<SourceRow[]>(() => {
     width: 100%;
   }
 
+  /* 窄屏上说明和按钮挤不进一行，上下排；按钮贴左，
+     不跟着文字一起拉满整行 */
+  .revision-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
   /* 两栏堆叠后间距收到 12px，和移动端其余页面的密度一致 */
   .two-columns,
   .left-column,
@@ -1497,7 +1841,7 @@ const sourceRows = computed<SourceRow[]>(() => {
   }
 
   /* 折行后状态标签跟在名字末尾；名字太长时单独一行，标签不跟着断 */
-  .evidence-title {
+  .evidence-primary {
     flex-wrap: wrap;
   }
 

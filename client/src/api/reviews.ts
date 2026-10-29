@@ -42,8 +42,8 @@ export interface ReviewActionItem {
   target: string
   /* 纯流程建议（如「补充完成标准」）为 null */
   target_id: string | null
-  /* 下面三个字段是（Prompt v1.8）加的，按建议性质二选一：
-     具体任务类填 assignee / time_hint，宏观流程类填 detail。
+  /* assignee / time_hint 由服务端按 target_id 从计划里补全（模型只填 null），
+     detail 是宏观流程类建议自己写的操作指导。
      老报告没有这三个字段，一律按可选、缺省当 null 处理 */
   assignee?: string | null
   /* 只能是「已逾期」「今天内」「X天内」 */
@@ -61,9 +61,25 @@ export interface ReviewConfidence {
 export interface Review {
   id: number
   project_id: number
+  project_name: string
   snapshot_id: number
-  /* manual / scheduled */
+  /* manual / scheduled / feedback。feedback 是用户提交反馈后重评出来的新报告 */
   trigger_type: string
+  /* 反馈重评时指向被反馈的那份报告；其余报告为 null。
+     旧行没有这两个字段，按可能缺失处理 */
+  parent_review_id?: number | null
+  /* 父报告所在的快照 id。「查看上一版报告」要靠它拼地址：
+     反馈重评挂在当时最新的快照上，父子两份报告可能不是同一条快照 */
+  parent_snapshot_id?: number | null
+  /* 这条反馈链上最新的那份报告（含当前这份）。等于 id 说明当前就是最新版；
+     不等说明后面还有由它派生出来的修正报告，报告页据此禁用「反馈结论」、
+     显示「此报告已被修正」提示条。
+     后端顺着 parent_review_id 一路往下走到没有子报告为止，所以这里拿到的是
+     终点而不是「直接子报告」——中途可能隔了好几轮反馈 */
+  latest_leaf_review_id: number
+  /* 上面那份报告挂的快照 id。报告页的地址是 /report/:snapshotId?review=...，
+     光有 review id 拼不出 URL（父子可能不在同一条快照上） */
+  latest_leaf_snapshot_id: number
   /* 推进中 / 存在风险 / 停滞 / 已完成 / 证据不足 / 评估不可用 */
   ai_status: string | null
   /* 报告页的大字标题，模型给的一句话结论；老库里的行没有这个值 */
@@ -91,12 +107,19 @@ export interface Review {
 
    返回 null 不是错误：快照在、但还没有评估过（M2 留下的老快照就是这样），
    报告页要显示「结论待生成」而不是错误提示。真正的错误——项目不存在、
-   快照不属于该项目、后端 500——走 reject（ApiError / TypeError），
-   调用方按 message 显示即可。
+   快照不属于该项目、指定的版本不存在、后端 500——走 reject
+   （ApiError / TypeError），调用方按 message 显示即可。
 
-   按快照 id 取而不是按 review id：/report/:id 里那个 id 就是快照主键，
-   页面手上没有 review id。一条快照可能有多条评估（重试、调试接口），
-   后端取最新一条 */
-export function getReview(projectId: number, snapshotId: number): Promise<Review | null> {
-  return request<Review | null>(`${BASE_URL}/${projectId}/snapshots/${snapshotId}/review`)
+   URL 的 id 仍然是快照主键，reviewId 是可选的历史版本：
+   一条快照可能有多条评估（重试、调试接口、反馈重评），不传 reviewId
+   时后端取最新一条；点「查看上一版报告」时带上旧报告的 review id */
+export function getReview(
+  projectId: number,
+  snapshotId: number,
+  reviewId?: number,
+): Promise<Review | null> {
+  const query = reviewId === undefined ? '' : `?reviewId=${reviewId}`
+  return request<Review | null>(
+    `${BASE_URL}/${projectId}/snapshots/${snapshotId}/review${query}`,
+  )
 }

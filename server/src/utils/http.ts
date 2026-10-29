@@ -64,16 +64,18 @@ export function parseId(value: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null
 }
 
-/* 项目的两个字段。只取 id 和 repo_path，不 SELECT *：
+/* 项目的三个字段。只取用得上的几列，不 SELECT *：
    这里只回答「项目在不在」，review 那条路径顺带要个 repo_path 去采集，
+   报告接口要个 name 放进响应（副标题显示「项目 · 审查方式 · 生成时间」），
    多取的列没人读，改表时还得跟着看 */
 export interface ProjectRef {
   id: number
+  name: string
   repo_path: string
 }
 
 export const selectProjectById = db.prepare(
-  'SELECT id, repo_path FROM projects WHERE id = ?'
+  'SELECT id, name, repo_path FROM projects WHERE id = ?'
 )
 
 /* 项目不存在就回 404 并返回 null，调用方写成：

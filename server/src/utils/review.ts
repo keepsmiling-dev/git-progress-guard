@@ -1,4 +1,4 @@
-import { evaluateProject } from '../agent/evaluate'
+import { evaluateProject, type EvaluateProjectResult } from '../agent/evaluate'
 import { db } from '../db'
 import { collectSnapshot } from '../git/collector'
 import {
@@ -6,6 +6,7 @@ import {
   type SnapshotResponse,
   type SnapshotRow,
 } from './response'
+import { getLatestSnapshot } from './snapshots'
 
 /* 审查的公共执行入口：手动审查接口和定时任务都从这里走。
 
@@ -16,10 +17,10 @@ import {
    放 utils/ 而不是 routes/：它不导出 router，也不对应某个资源
    （和 utils/http.ts 同一类东西，见 docs/决策记录.md 2026-10-16）。 */
 
-/* manual 来自手动审查接口，scheduled 来自调度器。
-   目前只用于日志和返回值；reviews.trigger_type 要等 M2 审查记录
-   真正开始写 reviews 表时才落库——那时的取值就沿用这两个 */
-export type ReviewTrigger = 'manual' | 'scheduled'
+/* manual 来自手动审查接口，scheduled 来自调度器，
+   feedback 来自用户对某份报告提交反馈后的重评。
+   三个值原样落 reviews.trigger_type，报告页据此区分副标题和标签 */
+export type ReviewTrigger = 'manual' | 'scheduled' | 'feedback'
 
 const selectProjectForReview = db.prepare(
   'SELECT id, repo_path FROM projects WHERE id = ?'
@@ -109,4 +110,36 @@ export async function runReview(
   }
 
   return toSnapshotResponse(snapshot)
+}
+
+/* 用户提交反馈后的重新评估：不采新快照，只带着刚写入的纠错重跑一次模型。
+
+   为什么不复用 runReview：runReview 会采集并落一条新快照，而反馈重评
+   评的是同一段证据（同一份计划、同一个「本周期」）加上用户解释——
+   Git 数据没有变。再采一次快照只会把「本周期」压成几秒钟，
+   模型按规则会写成「本周期无更新」，正好盖掉用户想解释的那段停滞。
+
+   永远新增一条 reviews，不改旧行（铁律之外的历史原则）：旧报告保留原样，
+   新报告用 parent_review_id 指回被反馈的那一份。
+
+   项目还没有任何快照时返回 null：reviews.snapshot_id 是非空外键，
+   没有快照就无处可挂。调用方据此告诉用户「暂无可重新评估的审查」。 */
+export async function reevaluateWithFeedback(
+  projectId: number,
+  parentReviewId: number | null
+): Promise<{ snapshotId: number; result: EvaluateProjectResult } | null> {
+  const snapshot = getLatestSnapshot(projectId)
+  if (snapshot === null) return null
+
+  const result = await evaluateProject(projectId, {
+    snapshotId: snapshot.id,
+    triggerType: 'feedback',
+    parentReviewId,
+  })
+
+  console.log(
+    `[Review] 项目 ${projectId} 反馈重评完成：review ${result.reviewId}，父报告 ${parentReviewId ?? '—'}`
+  )
+
+  return { snapshotId: snapshot.id, result }
 }

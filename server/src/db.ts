@@ -109,6 +109,9 @@ db.exec(`
     plan_snapshot TEXT NOT NULL,
     plan_version TEXT,
     trigger_type TEXT NOT NULL DEFAULT 'manual',
+    /* 反馈重新评估时指向被反馈的那份报告（自引用）。新评估永远 INSERT
+       新行、不改旧行，parent_review_id 是两条报告之间唯一的溯源线索 */
+    parent_review_id INTEGER,
     ai_status TEXT,
     title TEXT,
     summary TEXT,
@@ -126,7 +129,10 @@ db.exec(`
     error_message TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
-    FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE
+    FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE,
+    /* SET NULL 而不是 CASCADE：父报告被删时，子报告本身仍是一次真实
+       评估过的事实，不该跟着消失，只是断掉那条溯源链接 */
+    FOREIGN KEY (parent_review_id) REFERENCES reviews(id) ON DELETE SET NULL
   );
 
   /* 提示词版本表：reviews.rule_version 存的是 PROMPT_VERSION（如 v1.1），
@@ -144,22 +150,33 @@ db.exec(`
   );
 
   /* 纠错记录（FR-09）：用户指出某次评估有误时写明原因，后续评估要参考。
-     只存文本，不存「改了哪条结论」——M3 的评估还没有落 reviews，
-     现在没有稳定的评估行可挂。task_id 是「这条纠错针对哪个任务」，
-     选填：既可能是整次评估判断错了，也可能是某个任务被误标。
+     只存文本，不存「改了哪条结论」。task_id 是「这条纠错针对哪个任务」，
+     review_id 是「这条纠错是在哪份报告上提的」，两者都选填：既可能是
+     整次评估判断错了，也可能是某个任务被误标。
 
-     task_id 用 ON DELETE SET NULL 而不是 CASCADE：纠错内容是用户写的
-     历史结论，删掉一个任务不该连带把「当时为什么这么判」一起抹掉；
-     置 NULL 后会显示成项目级纠错，内容仍在。项目和 milestones 的
+     review_id 是 2026-10-29 加溯源链路时补的：reviews.parent_review_id
+     记的是「新报告指向旧报告」，这里记的是「纠错本身挂在旧报告上」，
+     从报告页可以反查它收到过哪些反馈。两者指向同一条 review，
+     但方向相反，少一个就有一端断掉。
+
+     task_id / review_id 都用 ON DELETE SET NULL 而不是 CASCADE：纠错内容是
+     用户写的历史结论，删掉一个任务或一份报告不该连带把「当时为什么这么判」
+     一起抹掉；置 NULL 后会显示成项目级纠错，内容仍在。项目和 milestones 的
      级联口径保持一致（删项目才会连带删纠错） */
   CREATE TABLE IF NOT EXISTS corrections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL,
     task_id INTEGER,
+    review_id INTEGER,
     content TEXT NOT NULL,
+    /* 纠错是否仍然生效。当前只有 POST 写入，恒为 'active'；
+       预留 'superseded' 给「撤回 / 被后续反馈取代」这类操作，
+       GET 和目标表本来就把整行发出去，前端不需要改 */
+    status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
-    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL,
+    FOREIGN KEY (review_id) REFERENCES reviews(id) ON DELETE SET NULL
   );
 `)
 
@@ -213,16 +230,54 @@ const reviewColumns = new Set(
    PROMPT_VERSION v3.0）：建议拆成「总结性建议 + 具体行动项」两层。
    老库里已有行没有这两个值，读出来是 NULL；报告接口对 action_items
    回退到旧的 next_actions 列，summary_advice 没有可回退的来源，保持 NULL */
+/* parent_review_id 是 2026-10-29 加的（反馈重新评估）：
+   ALTER 加带 REFERENCES 的列，SQLite 要求默认值为 NULL，这里正好不写默认值
+
+   trigger_type 早就在 CREATE TABLE 里，2026-10-29 补进迁移列表是为了
+   更老的库（M1 建表前就存在、后来只跑过上面那段 CREATE IF NOT EXISTS 的）：
+   那一版 reviews 没有这一列，报告页读出来全是 undefined。老行默认记成
+   'manual'——那时只有手动审查一个入口，这个默认值说的是事实，不是猜的 */
 const reviewColumnMigrations = [
   { name: 'title', definition: 'TEXT' },
   { name: 'summary_advice', definition: 'TEXT' },
   { name: 'action_items', definition: 'TEXT' },
+  {
+    name: 'parent_review_id',
+    definition: 'INTEGER REFERENCES reviews(id) ON DELETE SET NULL',
+  },
+  { name: 'trigger_type', definition: "TEXT NOT NULL DEFAULT 'manual'" },
 ] as const
 
 for (const column of reviewColumnMigrations) {
   if (reviewColumns.has(column.name)) continue
   db.exec(`ALTER TABLE reviews ADD COLUMN ${column.name} ${column.definition}`)
   console.log(`[DB] reviews 表补列：${column.name}`)
+}
+
+/* corrections 的补列：review_id 是 2026-10-29 加溯源链路时补的。
+   老库里的纠错行读出来是 NULL（那时还没有「反馈挂在哪份报告上」这个概念），
+   不回填——补只能靠猜，写一个错的关系比没有关系更糟。
+   同样受 SQLite 的限制：ALTER 加带 REFERENCES 的列必须默认 NULL，这里正好不写 */
+const correctionColumns = new Set(
+  (db.prepare('PRAGMA table_info(corrections)').all() as { name: string }[]).map(
+    (column) => column.name
+  )
+)
+
+const correctionColumnMigrations = [
+  {
+    name: 'review_id',
+    definition: 'INTEGER REFERENCES reviews(id) ON DELETE SET NULL',
+  },
+  /* status 是 2026-10-29 加版本树时补的列。老库里的纠错行一律读成
+     'active'：这些反馈当初确实生效过，也没有任何记录说明它们被撤回过 */
+  { name: 'status', definition: "TEXT NOT NULL DEFAULT 'active'" },
+] as const
+
+for (const column of correctionColumnMigrations) {
+  if (correctionColumns.has(column.name)) continue
+  db.exec(`ALTER TABLE corrections ADD COLUMN ${column.name} ${column.definition}`)
+  console.log(`[DB] corrections 表补列：${column.name}`)
 }
 
 /* tasks 的补列同理。assignee 是 2026-10-27 加的：任务负责人，选填。

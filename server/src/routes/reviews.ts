@@ -65,7 +65,14 @@ interface ReviewRow {
   id: number
   project_id: number
   snapshot_id: number
+  /* manual / scheduled / feedback */
   trigger_type: string
+  /* 反馈重评时指向被反馈的那份报告，其余为 NULL */
+  parent_review_id: number | null
+  /* 父报告挂在哪条快照上。报告页的「查看上一版」要靠它拼地址——
+     父报告和这份报告可能不在同一条快照（重评时用的是最新快照），
+     只拿到 parent_review_id 的话前端不知道该跳去哪个 URL */
+  parent_snapshot_id: number | null
   ai_status: string | null
   title: string | null
   summary: string | null
@@ -103,6 +110,19 @@ interface ReviewResponse
   action_items: Evaluation['action_items'] | null
   confidence: Evaluation['confidence'] | null
   data_scope: DataScope[] | null
+  /* 这条反馈链上最新的那份报告（含当前这份）。等于 id 说明当前就是最新版；
+     不等说明后面还有由它派生出来的修正报告，前端据此禁用「反馈结论」，
+     并提供一个跳到最新版的入口。
+
+     快照 id 也要带上：报告页的地址是 /report/:snapshotId?review=...，
+     光有 review id 拼不出最新报告的 URL——重评挂在「当时最新的快照」上，
+     父报告和新报告可能不是同一条快照 */
+  latest_leaf_review_id: number
+  latest_leaf_snapshot_id: number
+  /* 报告所属项目的名称。报告页的副标题是「项目 · 审查方式 · 生成时间」，
+     项目名要跟着报告一起回来：前端手上只有一个写死的项目 id，
+     自己再查一遍列表不但多一跳，还会把「报告属于哪个项目」变成前端说了算 */
+  project_name: string
 }
 
 /* 与 utils/response.ts 同理：不吞 JSON.parse 的异常。这些列只由
@@ -116,11 +136,16 @@ function parseJsonColumn<T>(raw: string | null): T | null {
    结构完全相同（action / target / target_id），报告页不该因为升级了一版提示词
    就看不到历史报告的待办。next_actions 不对外返回，响应体只跟当前的
    Evaluation 契约走，少一个「有时有、有时没有」的字段 */
-function toReviewResponse(row: ReviewRow): ReviewResponse {
+function toReviewResponse(
+  row: ReviewRow,
+  leaf: ReviewLeaf,
+  projectName: string
+): ReviewResponse {
   const { next_actions: legacyActions, ...rest } = row
 
   return {
     ...rest,
+    project_name: projectName,
     evidence: parseJsonColumn<Evaluation['evidence']>(row.evidence),
     risks: parseJsonColumn<Evaluation['risks']>(row.risks),
     summary_advice: row.summary_advice,
@@ -129,6 +154,8 @@ function toReviewResponse(row: ReviewRow): ReviewResponse {
       parseJsonColumn<Evaluation['action_items']>(legacyActions),
     confidence: parseJsonColumn<Evaluation['confidence']>(row.confidence),
     data_scope: parseJsonColumn<DataScope[]>(row.data_scope),
+    latest_leaf_review_id: leaf.id,
+    latest_leaf_snapshot_id: leaf.snapshot_id,
   }
 }
 
@@ -138,24 +165,89 @@ const selectSnapshotInProject = db.prepare(
   'SELECT id FROM snapshots WHERE id = ? AND project_id = ?'
 )
 
-/* 一次快照可能有多条 reviews（调试接口、失败后手动重试都会再插一行），
-   取最新一条：报告页展示的是最后一次评估。同秒落的两行靠 id DESC 兜底
-   （CLAUDE.md 第八节：created_at 精度到秒，不带 id 排序时谁在前由查询计划决定） */
+/* 一次快照可能有多条 reviews（重试、调试接口、反馈重评都会再插一行），
+   不带 reviewId 时取最新一条：报告页默认展示最后一次评估。同秒落的两行靠
+   id DESC 兜底（CLAUDE.md 第八节：created_at 精度到秒，不带 id 排序时
+   谁在前由查询计划决定）。
+
+   父报告的 snapshot_id 用自连接取，不在前端再查一次：
+   反馈重评挂在「当时最新的快照」上，可能和父报告不是同一条，
+   前端只有 review id 拼不出父报告的地址 */
+const REVIEW_COLUMNS = `
+  SELECT r.id, r.project_id, r.snapshot_id, r.trigger_type,
+         r.parent_review_id, p.snapshot_id AS parent_snapshot_id,
+         r.ai_status, r.title, r.summary, r.evidence, r.risks,
+         r.summary_advice, r.action_items, r.next_actions,
+         r.confidence, r.model_id, r.rule_version, r.data_scope,
+         r.error_message, r.created_at
+  FROM reviews r
+  LEFT JOIN reviews p ON p.id = r.parent_review_id
+`
+
 const selectLatestReview = db.prepare(`
-  SELECT id, project_id, snapshot_id, trigger_type, ai_status, title, summary,
-         evidence, risks, summary_advice, action_items, next_actions,
-         confidence, model_id, rule_version, data_scope, error_message, created_at
-  FROM reviews
-  WHERE snapshot_id = ?
-  ORDER BY created_at DESC, id DESC
+  ${REVIEW_COLUMNS}
+  WHERE r.snapshot_id = ?
+  ORDER BY r.created_at DESC, r.id DESC
   LIMIT 1
 `)
 
-/* GET /api/projects/:projectId/snapshots/:snapshotId/review
+/* 指定版本：历史报告要靠 review id 才能打开——同一快照上的多条评估里，
+   只有最新一条能被「取最新」这条路径读到，旧报告不能被覆盖掉 */
+const selectReviewById = db.prepare(`
+  ${REVIEW_COLUMNS}
+  WHERE r.id = ? AND r.snapshot_id = ? AND r.project_id = ?
+`)
 
-   按快照取而不是按 review id：前端的 /report/:id 里那个 id 就是快照主键
-   （docs/接口清单.md「审查」），页面手上没有 review id，
-   也不该为了拼 URL 先去列表里找一次 */
+/* ---------- 版本树：找到这条链的最新叶子 ---------- */
+
+interface ReviewLeaf {
+  id: number
+  snapshot_id: number
+}
+
+/* 反馈重评只往一个方向长：旧报告 → 新报告（parent_review_id 指向被反馈的那份）。
+   一个父报告只允许有一个子报告（POST /corrections 的防线 2 保证），所以整条
+   链是一条单线，不会有分支。顺着子指针一路走到没有子报告为止，终点就是
+   这份报告所在版本树的最新版。
+
+   按 id DESC 取子报告：同一父报告理论上可能有多个子报告（防线 2 上线前
+   写进库的历史数据），取最后生成的那条，和「最新」在直觉上一致。
+   project_id 条件不能省：parent_review_id 用的是全局自增 id，
+   不加项目限定，一份报告的叶子可能落到别的项目里去。
+
+   visited 防环：外键挡得住不存在的 id，挡不住手工改库造出来的 A→B→A。
+   真撞上环就停在原地返回当前节点，不在这里死循环。 */
+const selectLatestChild = db.prepare(`
+  SELECT id, snapshot_id FROM reviews
+  WHERE parent_review_id = ? AND project_id = ?
+  ORDER BY id DESC
+  LIMIT 1
+`)
+
+function findLatestLeaf(row: ReviewRow, projectId: number): ReviewLeaf {
+  const visited = new Set<number>([row.id])
+  let current: ReviewLeaf = { id: row.id, snapshot_id: row.snapshot_id }
+
+  for (;;) {
+    const child = selectLatestChild.get(current.id, projectId) as
+      | ReviewLeaf
+      | undefined
+
+    if (child === undefined || visited.has(child.id)) return current
+
+    visited.add(child.id)
+    current = child
+  }
+}
+
+/* GET /api/projects/:projectId/snapshots/:snapshotId/review[?reviewId=]
+
+   默认按快照取最新一条：前端的 /report/:id 里那个 id 就是快照主键
+   （docs/接口清单.md「审查」），页面默认展示这份快照的最后一次评估。
+
+   带上 reviewId 时取指定的那一条，仍然限定在这条快照和这个项目里：
+   反馈重评会在同一快照上追加新行，不带 reviewId 就只能看见最新的一份，
+   旧报告再没有入口。前端点击「查看上一版报告」时走的就是这条路 */
 router.get('/:projectId/snapshots/:snapshotId/review', (req, res) => {
   const project = requireProject(res, parseId(req.params.projectId))
   if (!project) return
@@ -169,13 +261,45 @@ router.get('/:projectId/snapshots/:snapshotId/review', (req, res) => {
     return
   }
 
+  /* 只认 reviewId（请求侧 camelCase，CLAUDE.md 第八节）。
+     非法值回 400：静默退回「最新一条」会让链接看着能点、打开的是另一份
+     报告，用户根本发现不了 */
+  let reviewId: number | null = null
+  if (req.query.reviewId !== undefined && req.query.reviewId !== '') {
+    reviewId = parseId(req.query.reviewId)
+    if (reviewId === null) {
+      res.status(400).json({ error: 'reviewId 必须是正整数', field: 'reviewId' })
+      return
+    }
+  }
+
   try {
-    const row = selectLatestReview.get(snapshotId) as ReviewRow | undefined
+    const row =
+      reviewId === null
+        ? (selectLatestReview.get(snapshotId) as ReviewRow | undefined)
+        : (selectReviewById.get(reviewId, snapshotId, project.id) as
+            | ReviewRow
+            | undefined)
+
+    /* 指定了 reviewId 却查不到：不是「还没评估过」，是那个版本不存在 /
+       不属于这条快照。回 404，不退回最新一条——退回等于把「打开 A」
+       变成「悄悄打开 B」 */
+    if (reviewId !== null && row === undefined) {
+      res.status(404).json({ error: '评估记录不存在' })
+      return
+    }
 
     /* 没有评估过回 200 + null，不回 404：报告页对「还没有结论」有独立的
        占位状态（结论待生成），而 404 已经被「项目 / 快照不存在」占用。
-       两者都回 404 的话，前端只能靠 error 文案区分，文案一改就静默失效 */
-    res.json(row ? toReviewResponse(row) : null)
+       两者都回 404 的话，前端只能靠 error 文案区分，文案一改就静默失效。
+
+       有评估时顺带把「这条链的最新版」算好一起发出去：前端的
+       「历史版本 / 最新版本」两套 UI 都只认 latest_leaf_review_id 一个字段 */
+    res.json(
+      row
+        ? toReviewResponse(row, findLatestLeaf(row, project.id), project.name)
+        : null
+    )
   } catch (err) {
     console.error(
       'GET /api/projects/:projectId/snapshots/:snapshotId/review failed:',

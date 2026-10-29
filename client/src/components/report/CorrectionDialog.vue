@@ -32,7 +32,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { createCorrection } from '@/api/corrections'
+import { createCorrection, type CorrectionResult } from '@/api/corrections'
 import { ApiError } from '@/api/error'
 
 const props = defineProps<{
@@ -40,12 +40,16 @@ const props = defineProps<{
   /* 从某个具体任务点进来时由父组件带上；目前报告页是全局反馈，
      传的就是 undefined（后端存 NULL） */
   taskId?: number
+  /* 用户正在看的那份报告的 id：后端用它写纠错行的 review_id 和新报告的
+     parent_review_id。报告页一定能给，给不出（比如页面还没拿到结论）就省掉 */
+  reviewId?: number
 }>()
 
 const emit = defineEmits<{
-  /* 提交成功。父组件负责关掉弹窗并弹 Toast——
+  /* 提交成功，带回后端重评的结果（新 reviewId / snapshotId）。
+     父组件负责关掉弹窗、弹 Toast、跳转——
      弹窗自己不管「关掉之后那一秒」的事，它只回答「存下了没有」 */
-  submitted: []
+  submitted: [result: CorrectionResult]
   /* 用户主动关掉（遮罩 / 关闭按钮 / 取消） */
   cancel: []
 }>()
@@ -93,14 +97,15 @@ async function handleSubmit(): Promise<void> {
   error.value = ''
   submitting.value = true
   try {
-    await createCorrection(props.projectId, {
+    const result = await createCorrection(props.projectId, {
       content: text,
       /* 没传 taskId 就整个省掉，不传 undefined：
          JSON.stringify 会把 undefined 的键丢掉，结果一样，
          但省掉之后请求体里就是「没有这个字段」，和后端「选填」的口径一致 */
       ...(props.taskId === undefined ? {} : { taskId: props.taskId }),
+      ...(props.reviewId === undefined ? {} : { reviewId: props.reviewId }),
     })
-    emit('submitted')
+    emit('submitted', result)
   } catch (err) {
     /* 后端回 { error } 时 request 抛 ApiError（中文原文），
        网络失败 / 后端没起抛 TypeError（消息是英文的 Failed to fetch），
