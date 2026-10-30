@@ -1,4 +1,9 @@
-/* Evidence Pack 的类型定义，契约见 docs/Agent设计规范.md 2.2。 */
+/* Evidence Pack 的类型定义，契约见 docs/Agent设计规范.md 2.2。
+
+   时间口径：包发给模型的每一个时间字段都是项目时区的本地时间文本
+   'YYYY-MM-DD HH:mm:ss'（库里存 UTC，出口由 pack.ts 调 utils/time.ts 的
+   toLocalIn 转换）。包内不再带 UTC 时间——模型会把包里所有时间放在同一
+   坐标里比较，混入一个 UTC 就会算出「相差 8 小时」的结论（铁律 9）。 */
 
 export type TaskStatus =
   | 'not_started'
@@ -25,12 +30,31 @@ export type DataScope =
   | 'code_content' // 仓库代码内容（铁律 8：当前一律不发）
   | 'remote_status' // 远端仓库状态（M2.5：当前 pack 里还没有这个字段）
 
+/** 本次评估的绝对时间窗口。
+
+    模型说「本周期」「最近」时只能指这一段（prompt 的 ANALYSIS_SOP 有对应规则）。
+    窗口两端取自快照的 captured_at，不取组装那一刻的 NOW()：
+    一次审查离上一次有多久，是快照说的，模型按窗口之外的时间推断会自相矛盾。
+    反馈重评继承父报告的窗口，同一段证据始终在同一个时间坐标下解读。 */
+export interface ReviewWindow {
+  /** 上一次快照的 captured_at，项目时区本地时间；首次审查为 null */
+  start_time: string | null
+  /** 窗口终点。一条快照都没有时（项目刚建 / debug-pack）为 null——
+      这种 pack 根本不会进评估，但类型不能谎称一定有值 */
+  end_time: string | null
+  /** 跨度的人类可读说法：'刚刚' / '过去 N 分钟内' / '过去 N 小时内' / '过去 N 天内'。
+      服务端算好直接发，模型不换单位、不做除法。首次审查为 null */
+  duration_text: string | null
+  trigger_type: 'manual' | 'scheduled' | 'feedback'
+}
+
 export interface EvidencePack {
   meta: {
     pack_version: '1.0'
-    generated_at: string // UTC，ISO 8601
+    generated_at: string // 项目时区 'YYYY-MM-DD HH:mm:ss'（不是 UTC，见文件头）
     // 用户可配置的发送范围（FR-10）。被关掉的类别整个不出现，且要记进 data_scope
     data_scope: DataScope[]
+    review_window: ReviewWindow
   }
 
   project_info: {
@@ -39,13 +63,23 @@ export interface EvidencePack {
     branch: string | null // projects.branch，观察分支
     timezone: string // IANA，如 'Asia/Shanghai'
     local_now: string // 项目时区 'YYYY-MM-DD HH:mm'
-    utc_now: string // 'YYYY-MM-DD HH:mm:ss'
   }
 
   plan_snapshot: {
-    completion_rate: number // 0-100 整数，utils/stats.ts 按权重算好
+    /* 大盘统计。几百个任务的项目不可能把清单全发给模型，先让它知道体量，
+       再只看下面的核心任务。取消的任务不进任何一项（铁律 4） */
+    stats: PlanStats
+    /* 完成率的前后对比。只给两个端点、不给差值：模型要写「由 X% 提升至 Y%」，
+       两端都在包里照着抄就行，用不着自己减——「不得计算 pack 没给的数」
+       那条才守得住 */
+    completion_rate: CompletionRateEvidence
+    /* 本周期完成的任务。这是**唯一**的完成清单，git_evidence 里不再有
+       一份副本：两处各放一份，模型会当两条证据重复统计。首次审查恒为空数组 */
+    recently_completed: CompletedTaskEvidence[]
     milestones: PlanMilestone[] // 只放未完成的
-    tasks: PlanTask[] // 只放非 cancelled 的
+    /* 漏斗筛出的核心任务（逾期 / 受阻 / 进行中 / 7 天内到期），**不是全集**。
+       没进这个数组不代表任务不存在，全量口径看 stats */
+    tasks: PlanTask[]
   }
 
   git_evidence: {
@@ -58,6 +92,31 @@ export interface EvidencePack {
   user_corrections: CorrectionEvidence[] // 最近 3 条，created_at DESC, id DESC
 }
 
+/** 完成率对比：current 是现在，previous 是 review_window 起点那一刻。
+    两个数都由服务端按任务权重算好，模型直接引用。
+
+    previous 只在这两种情况下是数字：窗口起点确实是一份成功快照，
+    且那次快照落库后有过一次评估（完成率记在 reviews.plan_snapshot 里）。
+    首次审查、起点没评估过、老数据都返回 null，Prompt 据此只报当前值 */
+export interface CompletionRateEvidence {
+  current: number // 0-100 整数，utils/stats.ts 按权重算
+  previous: number | null
+}
+
+/** 计划的大盘统计。给模型一个「这个项目有多大」的量级，代替把任务清单全发过去。
+
+    口径：取消的任务不进任何一项（既不算总数，也不算逾期）。
+    overdue_tasks 只数未完成的——已完成的任务谈不上逾期。
+    blocked 不单列：受阻任务数量一定少（否则项目本身就没法推进），
+    它们全部在 plan_snapshot.tasks 里，模型能自己数出来 */
+export interface PlanStats {
+  total_tasks: number // 有效任务数（不含 cancelled）
+  completed_tasks: number // status = 'done'
+  overdue_tasks: number // 未完成且 days_left < 0
+  in_progress_tasks: number
+  not_started_tasks: number
+}
+
 export interface PlanMilestone {
   source_id: SourceId // milestone:<id>
   title: string
@@ -65,7 +124,7 @@ export interface PlanMilestone {
   due_date: string | null // 'YYYY-MM-DD'
   days_left: number | null // 相对 local_now，负数为已逾期
   done_criteria: string | null
-  updated_at: string // UTC
+  updated_at: string // 项目时区本地时间
 }
 
 export interface PlanTask {
@@ -78,7 +137,7 @@ export interface PlanTask {
   days_left: number | null
   done_criteria: string | null
   assignee: string | null // 任务负责人，选填；模型可据此在建议里点名
-  updated_at: string // UTC
+  updated_at: string // 项目时区本地时间
 }
 
 export interface CommitEvidence {
@@ -90,7 +149,7 @@ export interface CommitEvidence {
 export interface SnapshotEvidence {
   source_id: SourceId // snapshot:<id>
   status: 'success' | 'failed'
-  captured_at: string // UTC
+  captured_at: string // 项目时区本地时间
   branch: string | null
   head: string | null // 完整 40 位
   commits: CommitEvidence[] // 恒为空数组：历史提交不发，提交证据只走 diff.commits_added
@@ -110,8 +169,19 @@ export interface SnapshotDiffEvidence {
   branch_changed: boolean
   old_branch: string | null
   new_branch: string | null
-  tasks_completed: Array<{ source_id: SourceId; title: string }>
+  /* 这里只放纯 Git 增量。本周期完成的任务只出现在
+     plan_snapshot.recently_completed 一处——同一份数据放两个位置，
+     模型会当成两条证据各数一遍（「本周期完成 2 项」写成 4 项） */
   tasks_added_count: number
+}
+
+/** 本周期完成的任务。口径是 tasks.completed_at 落在 review_window 内，
+    不是 updated_at 近似（见 utils/diffs.ts 的注释）。
+    completed_at 已转成项目时区本地时间，和包里其余时间同一坐标 */
+export interface CompletedTaskEvidence {
+  source_id: SourceId // task:<id>
+  title: string
+  completed_at: string
 }
 
 export interface ReminderEvidence {
@@ -132,5 +202,5 @@ export interface CorrectionEvidence {
   source_id: SourceId // correction:<id>
   task_id: SourceId | null
   content: string // 用户写的说明，已脱敏
-  created_at: string // UTC
+  created_at: string // 项目时区本地时间
 }

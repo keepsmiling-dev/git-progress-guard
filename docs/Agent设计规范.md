@@ -62,7 +62,7 @@ projects / milestones / tasks / snapshots / corrections   (SQLite，只读)
 | --- | --- | --- | --- |
 | 1 | **Git 活动不等于业务进度。不得用提交数、代码行数推算完成率。** | 提交频繁可能只是重构或返工 | 完成率只取 `plan_snapshot.completion_rate`（服务端按权重算好），输出 schema 里没有任何能改写它的字段 |
 | 2 | **无提交不等于停滞。任务有手动更新、或处于等待外部条件的状态，仍算推进。** | 评审、查资料、等依赖都不产生提交；需求 4.2 明确要求 | 只有 `diff.status === 'diff'` 时才允许判「停滞」，见 4.4 |
-| 3 | **完成任务只能由用户确认，AI 只能建议。** | 需求 4.1；铁律 3 | 输出 schema 无写入任务状态的字段；`status = '已完成'` 要求 `completion_rate === 100`，见 4.4 |
+| 3 | **完成任务只能由用户确认，AI 只能建议。** | 需求 4.1；铁律 3 | 输出 schema 无写入任务状态的字段；`status = '已完成'` 要求 `completion_rate.current === 100`，见 4.4 |
 | 4 | **不得自行改变系统的提醒阈值或触发规则。** | 需求 4.3 明文；阈值是用户设置的 | 阈值只在服务端生效：`system_reminders` 是已算好的结果，schema 里没有阈值字段 |
 | 5 | **证据不足时明确输出「证据不足」，严禁编造事实。** | 弃判优于错判 | `status` 枚举含「证据不足」，且该状态强制 `confidence.level = '低'` 且 `missing_info` 非空 |
 
@@ -81,6 +81,10 @@ projects / milestones / tasks / snapshots / corrections   (SQLite，只读)
 - **体积有上限**：见 2.5。超限不是截断自由发挥，而是按固定优先级取。
 - **引用稳定**：`source_id` 在一轮评估里是主键，校验器靠它做白名单。
 - **缺失用 `null`**：「没有数据」和「数据是 0」必须能分开，否则模型会把 `0 提交` 读成「没活动」。
+- **时间只有一个坐标**：包里每个时间字段都是项目时区的本地时间文本（`YYYY-MM-DD HH:mm:ss`），
+  出口统一由 `utils/time.ts` 的 `toLocalIn` 从库里的 UTC 转换，包内不带任何 UTC 时间。
+  模型会把包里所有时间放在同一坐标里比较：`local_now` 是本地 10:06、窗口起点却是 UTC 02:06，
+  它会得出「相差 8 小时」的结论，把同一段窗口读成两段（铁律 9）。
 - **进包前已脱敏**：pack 里不得出现密钥、令牌、敏感路径原值（FR-10）。脱敏在 `security/` 做，pack 不负责判断什么算敏感。
 
 ### 2.2 TypeScript 接口
@@ -107,12 +111,22 @@ export type DataScope =
   | 'code_content'  // 仓库代码内容（铁律 8：当前一律不发）
   | 'remote_status' // 远端仓库状态（M2.5：当前 pack 里还没有这个字段）
 
+/** 本次评估的绝对时间窗口，模型说「本周期」「最近」只能指这一段。
+    反馈重评继承父报告的窗口，不重新取 NOW() */
+export interface ReviewWindow {
+  start_time: string | null       // 上一次快照的 captured_at（项目时区）；首次审查为 null
+  end_time: string | null         // diff.to 或 latest_snapshot（项目时区）；一条快照都没有时为 null
+  duration_text: string | null    // '刚刚' / '过去 N 分钟内' / '过去 N 小时内' / '过去 N 天内'；首次审查为 null
+  trigger_type: 'manual' | 'scheduled' | 'feedback'
+}
+
 export interface EvidencePack {
   meta: {
     pack_version: '1.0'
-    generated_at: string          // UTC，ISO 8601
+    generated_at: string          // 项目时区 'YYYY-MM-DD HH:mm:ss'，不是 UTC
     // 用户可配置的发送范围（FR-10）。被关掉的类别整个不出现，且要记进 data_scope
     data_scope: DataScope[]
+    review_window: ReviewWindow
   }
 
   project_info: {
@@ -121,13 +135,17 @@ export interface EvidencePack {
     branch: string | null         // projects.branch，观察分支
     timezone: string              // IANA，如 'Asia/Shanghai'
     local_now: string             // 项目时区 'YYYY-MM-DD HH:mm'
-    utc_now: string               // 'YYYY-MM-DD HH:mm:ss'
   }
 
   plan_snapshot: {
-    completion_rate: number       // 0-100 整数，utils/stats.ts 按权重算好
+    stats: PlanStats              // 全项目量级（不含 cancelled），给模型一个「这盘有多大」的参照
+    completion_rate: {            // 前后对比，两个端点都由服务端算好
+      current: number             // 0-100 整数，utils/stats.ts 按权重算
+      previous: number | null     // review_window 起点那一刻的完成率；首次审查 / 查不到为 null
+    }
+    recently_completed: CompletedTaskEvidence[]  // 本周期完成的任务，首次审查为 []
     milestones: PlanMilestone[]   // 只放未完成的
-    tasks: PlanTask[]             // 只放未结束的（in_progress / not_started / blocked）
+    tasks: PlanTask[]             // 漏斗筛出的核心任务，**不是全集**（见 2.5），全量口径看 stats
   }
 
   git_evidence: {
@@ -140,6 +158,14 @@ export interface EvidencePack {
   user_corrections: CorrectionEvidence[] // 最近 3 条，created_at DESC, id DESC
 }
 
+export interface PlanStats {
+  total_tasks: number           // 有效任务数（不含 cancelled）
+  completed_tasks: number       // status = 'done'
+  overdue_tasks: number         // 未完成且 days_left < 0
+  in_progress_tasks: number
+  not_started_tasks: number
+}
+
 export interface PlanMilestone {
   source_id: SourceId             // milestone:<id>
   title: string
@@ -147,7 +173,7 @@ export interface PlanMilestone {
   due_date: string | null         // 'YYYY-MM-DD'
   days_left: number | null        // 相对 local_now，负数为已逾期
   done_criteria: string | null
-  updated_at: string              // UTC
+  updated_at: string              // 项目时区本地时间
 }
 
 export interface PlanTask {
@@ -160,7 +186,7 @@ export interface PlanTask {
   days_left: number | null
   done_criteria: string | null
   assignee: string | null         // 负责人，选填；服务端补全 action_items.assignee 时取这个值
-  updated_at: string              // UTC
+  updated_at: string              // 项目时区本地时间
 }
 
 export interface CommitEvidence {
@@ -172,7 +198,7 @@ export interface CommitEvidence {
 export interface SnapshotEvidence {
   source_id: SourceId             // snapshot:<id>
   status: 'success' | 'failed'
-  captured_at: string             // UTC
+  captured_at: string             // 项目时区本地时间
   branch: string | null
   head: string | null             // 完整 40 位
   commits: CommitEvidence[]       // 恒为空数组：历史提交不发，提交证据只走 diff.commits_added
@@ -192,8 +218,15 @@ export interface SnapshotDiffEvidence {
   branch_changed: boolean
   old_branch: string | null
   new_branch: string | null
-  tasks_completed: Array<{ source_id: SourceId; title: string }>
   tasks_added_count: number
+  // 这里只有纯 Git 增量。本周期完成的任务只在 plan_snapshot.recently_completed
+  // 出现一次（2026-10-30 起）：同一份数据放两处，模型会当两条证据重复统计
+}
+
+export interface CompletedTaskEvidence {
+  source_id: SourceId             // task:<id>
+  title: string
+  completed_at: string            // 项目时区本地时间
 }
 
 export interface ReminderEvidence {
@@ -209,29 +242,42 @@ export interface CorrectionEvidence {
   source_id: SourceId             // correction:<id>
   task_id: SourceId | null
   content: string                 // 用户写的说明，已脱敏
-  created_at: string              // UTC
+  created_at: string              // 项目时区本地时间
 }
 ```
+
+包内**没有任何 UTC 时间字段**（`utc_now` 已于 2026-10-30 移除，见 `docs/决策记录.md`）：
+模型拿到两个坐标，就必然会去换算，而它换算出来的「相差 8 小时」看起来完全合理，
+事后极难发现。`duration_text` 仍用库里的 UTC 原文相减（绝对时刻，与时区无关），
+转换只发生在出口的两个字符串上，所以窗口起止和跨度说法不会对不上。
 
 ### 2.3 字段来源
 
 | Pack 字段 | 来源 | 口径 |
 | --- | --- | --- |
 | `project_info` | `projects` | `local_now` 按项目时区算，和提醒、界面同一套规则（铁律 9） |
-| `plan_snapshot.completion_rate` | `utils/stats.ts` | 已完成权重 ÷ 非取消权重；分母为 0 时 0 |
+| `plan_snapshot.completion_rate.current` | `utils/stats.ts` | 已完成权重 ÷ 非取消权重；分母为 0 时 0 |
+| `plan_snapshot.completion_rate.previous` | `reviews.plan_snapshot` | 取 `review_window` 起点那条快照上**最早**的一份报告里记的完成率（反馈重评挂同一快照，后写的那份已不是快照时刻的数）。首次审查、起点快照没有报告、老数据解析不了时为 `null`；不从 `tasks` 反推（`completed_at` 撤回即清空，反推出来的数会悄悄偏开） |
+| `plan_snapshot.recently_completed` | `tasks` | `status = 'done'` 且 `completed_at` 落在 `review_window` 内（左开右闭）。区间和 `review_window` 用同一对 UTC 原文查库，`completed_at` 再经 `toLocalIn` 转本地时间。首次审查（起点为 null）恒为 `[]`。**包内唯一的完成清单**，`diff` 里不再有一份副本 |
 | `plan_snapshot.milestones` | `milestones` | 只取 `status != 'done'`；`days_left` 与提醒路由的 `daysUntil` 同一算法 |
-| `plan_snapshot.tasks` | `tasks` | 只发未结束的（`in_progress` / `not_started` / `blocked`）。`done` 是历史事实，完成率里已算过、`diff.tasks_completed` 负责交代；`cancelled` 不参与完成率，放进去只会诱导模型重算 |
+| `plan_snapshot.stats` | `tasks` | 全项目有效任务（`cancelled` 不进任何一项）。逾期按 `days_left < 0` 判，不在 SQL 里比日期字符串——`due_date` 被手改成 `2026/10/01` 这类格式时字符串比大小会给出一个看似正常的错答案 |
+| `plan_snapshot.tasks` | `tasks` | 漏斗筛出的核心任务（规则见 2.5），**不是全集**。`done` 是历史事实，完成率里已算过、`recently_completed` 负责交代本周期新完成的那部分；`cancelled` 不参与完成率，放进去只会诱导模型重算 |
 | `git_evidence.latest_snapshot` | `snapshots` | 最新一条，成功失败都算；`commits` 恒为空，不传历史提交 |
 | `git_evidence.last_success_snapshot` | `snapshots` | 最新一条 `success`，仅当 latest 为 failed 时出现 |
 | `git_evidence.diff` | `snapshots` ×2 | 与 `GET /api/projects/:id/diffs` 同口径；pack 组装器直接查库，不复用 HTTP 路由的响应 |
+| `meta.review_window` | `snapshots` ×2 / `reviews` | 正常审查取 `diff` 的两端（首次审查只给终点）；`duration_text` 由服务端按量级换成分钟 / 小时 / 天。反馈重评按 `parent_review_id` 找到父报告挂的快照，复原它当时的两端 |
 | `system_reminders` | `GET /reminders` 的同一套计算 | 直接复用 `routes/reminders.ts` 的计算函数，不重新实现 |
 | `user_corrections` | `corrections` | `ORDER BY created_at DESC, id DESC LIMIT 3`（同秒兜底） |
+
+表里的时间字段（`generated_at`、`review_window` 两端、`updated_at`、`captured_at`、
+`created_at`）在库里都是 UTC，组装时**一律**经 `toLocalIn` 转成项目时区的本地时间再进包，
+没有例外。漏掉一个，模型就会拿它和 `local_now` 相减。
 
 ### 2.4 `source_id` 命名空间
 
 | 前缀 | 形态 | 生成规则 | 出现在白名单的来源 |
 | --- | --- | --- | --- |
-| `task:` | `task:12` | 主键 | `plan_snapshot.tasks`、`diff.tasks_completed`、提醒 |
+| `task:` | `task:12` | 主键 | `plan_snapshot.tasks`、`plan_snapshot.recently_completed`、提醒 |
 | `milestone:` | `milestone:3` | 主键 | `plan_snapshot.milestones`、提醒 |
 | `snapshot:` | `snapshot:57` | 主键 | `latest` / `last_success` / `diff.from` / `diff.to` |
 | `commit:` | `commit:a1b2c3d` | 提交行的前 7 位（与 M2 `commitKey` 一致，缩写长度不固定） | `diff.commits_added` |
@@ -243,7 +289,7 @@ export interface CorrectionEvidence {
 
 | 字段 | 上限 | 超限策略 |
 | --- | --- | --- |
-| `plan_snapshot.tasks` | 50 | 只发未结束的任务（`in_progress` / `not_started` / `blocked`），`done` 和 `cancelled` 不发给模型；按 `in_progress` → `blocked` → `not_started` 排序，同类按 `updated_at DESC` |
+| `plan_snapshot.tasks` | 15（兜底时 3~5） | 只发漏斗筛出的核心任务，不是把未结束的清单全发：逾期、受阻**必发**；`in_progress` 按 `due_date` 升序取前 10（无日期排最后）；`not_started` 只取 7 天内到期的。进行中 + 近期预警合计不超过 15。第一层不足 3 条时（健康 / 刚起步的项目），按 `due_date` 升序补 `not_started` 到 5 条防空虚，跳过没有 `due_date` 的 |
 | `plan_snapshot.milestones` | 20 | 按 `due_date` 升序，无日期的排最后 |
 | `latest_snapshot.commits` | 0 | 恒为空数组：快照里的提交是跨周期的历史，发出去会被模型当成本周期证据。提交只走 `diff.commits_added` |
 | `diff.commits_added` | 5 | 同上，另给 `commits_added_count` 记完整数量 |
@@ -260,15 +306,23 @@ export interface CorrectionEvidence {
 | 只有一次成功快照 | `diff: { status: 'baseline', from: { source_id: null, captured_at: null }, to: ... }` |
 | 最近一次采集失败 | `latest_snapshot.status = 'failed'`、`last_success_snapshot` 给出上一次成功（数据已过期）、`diff` 仍按两条成功快照算 |
 | 没有提醒 / 没有纠错 | `[]`，不是 `null` |
+| 首次审查（没有上一次成功快照） | `review_window.start_time: null`、`duration_text: null`，`end_time` 取最近一次快照 |
+| 项目从没审查过 | `review_window.end_time: null`（这种 pack 只出现在 debug-pack，不会进评估） |
 
 失败快照不能把上一次成功的数据伪装成当前状态：这两个字段分开，就是为了让 Prompt 能明确说出「本次无有效 Git 数据」。
 
-### 2.7 已知近似
+### 2.7 任务完成口径
 
-`diff.tasks_completed` 用的是 `updated_at` 落在两次快照区间内、当前状态为 done，
-不是真正的状态迁移记录（M2 没有 `task_history`，见 `routes/diffs.ts` 注释）。
-因此 Prompt 必须禁止据此断言「任务在某时刻完成」，只能说「本周期内有 N 个任务更新为已完成」。
-这是数据口径的限制，不该让模型自己圆。
+`plan_snapshot.recently_completed` 取 `tasks.completed_at` 落在本周期内的记录
+（左开右闭）。这一列由 `PUT /api/tasks/:id` 在 `not done → done` 那一次迁移里写入，
+撤回完成时清回 NULL，是真正的完成时刻。
+
+2026-10-30 之前用的是「`updated_at` 落在区间内 + 当前状态为 done」的近似：
+早就完成的任务只要在区间内改了标题，就会被重复算成完成；完成又撤回也分辨不出来。
+口径改掉之后这类误判没有了，但老库里已经 done 的任务没有 `completed_at`，
+不会出现在任何周期的完成清单里——这是不回填的代价，不是漏数（见 `docs/数据模型.md`）。
+
+Prompt 仍然禁止据此宣布业务验收：「完成」只指用户把状态改成了 done。
 
 ### 2.8 引用 ID 已补齐（2026-10-21）
 
@@ -599,7 +653,7 @@ Zod 校验完形状后，再由 `checkAgainstPack` 对照 pack 判断结论与�
 
 | # | 规则 | 不过时的处理 |
 | --- | --- | --- |
-| 1 | `status = '已完成'` 要求 `plan_snapshot.completion_rate === 100` | 无效。完成只能由用户确认，AI 不能凭「看起来做完了」宣布完成（铁律 3） |
+| 1 | `status = '已完成'` 要求 `plan_snapshot.completion_rate.current === 100` | 无效。完成只能由用户确认，AI 不能凭「看起来做完了」宣布完成（铁律 3） |
 | 2 | `status = '停滞'` 要求 `diff.status === 'diff'` | 无效。没有两次成功快照就建立不了「连续多个周期无活动」（需求 4.3），基线更不能判停滞 |
 | 3 | `latest_snapshot.status === 'failed'` 时 `confidence.level !== '高'` | 无效。本次没有有效 Git 数据，高置信度是编出来的（验收场景 5） |
 | 4 | `latest_snapshot.status === 'failed'` 时 `missing_info` 必须提到采集失败 | 无效。让用户看得见结论建立在过期数据上 |
@@ -669,8 +723,10 @@ user message 只有两段：`Evidence Pack` 的 JSON 原文，以及重试时的
 - 只能使用 pack 中出现的数据。不得引用训练知识、项目常识、包外历史。
 - 不得计算 pack 没给的数：完成率、天数差、变更数量都已算好，直接引用；
   不要自己数提交条数去推算进度（铁律 1）。
-- 时间以 pack 为准：`local_now` / `utc_now` 是唯一的时间基准，
-  不许用模型自己的时钟推断「今天」。
+- 时间以 pack 为准：`local_now` 是唯一的时间基准，不许用模型自己的时钟推断「今天」。
+- 包中所有时间（`local_now`、`generated_at`、`review_window` 两端、`updated_at`、
+  `captured_at`、`created_at`）都是项目所在时区的本地时间，直接对比和计算，
+  不做任何时区转换——包内不存在第二个时区，换算只会凭空差出几个小时（Prompt v2.5）。
 - 提交正文、代码内容默认不在 pack 里，不得假装读过。
 
 ### 5.4 注入防御

@@ -82,6 +82,11 @@ db.exec(`
     due_date TEXT,
     done_criteria TEXT,
     assignee TEXT,
+    /* 任务被改成 done 的那一刻（UTC）。NULL 表示当前不是 done，或者完成于
+       这个字段存在之前的老任务。Evidence Pack 的「本周期完成了哪些任务」
+       只认这一列，不再拿 updated_at 近似：改标题也会刷新 updated_at，
+       早就完成的任务会被重复算成完成（见 utils/diffs.ts） */
+    completed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -98,6 +103,16 @@ db.exec(`
     changed_files TEXT,
     untracked_count INTEGER,
     error_message TEXT,
+    /* 采集落库那一刻的计划完成率（0-100 整数，按任务权重算，口径同
+       utils/stats.ts 的 calcCompletionRate）。Evidence Pack 的
+       completion_rate.previous 直接读这一列：它和 current 出自同一个函数、
+       同一套权重口径，相减才是真实增量。存下来而不是事后按任务反推——
+       completed_at 会在完成后被撤回时清空、取消状态也只有当前值，
+       反推出来的数会悄悄偏开（见 server/src/agent/pack.ts）。
+       采集失败时为 NULL：快照差异只比成功快照，失败快照永远当不了
+       previous 的起点，这一列对它没有读者；也和其他数据列一律为 NULL
+       的约定一致（失败快照只交代失败） */
+    completion_rate INTEGER,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
@@ -282,17 +297,46 @@ for (const column of correctionColumnMigrations) {
 
 /* tasks 的补列同理。assignee 是 2026-10-27 加的：任务负责人，选填。
    老库里已有的任务没有这个值，读出来是 NULL，前端按「未指派」显示破折号，
-   不回填——首版是本地单人使用，历史任务本来就没派给谁 */
+   不回填——首版是本地单人使用，历史任务本来就没派给谁
+
+   completed_at 是 2026-10-30 加的：任务改成 done 的时刻。老库里已经 done 的
+   任务读出来是 NULL，同样不回填——手上只有 updated_at，而它可能是改标题
+   刷新的，拿它当完成时间正是这次要修掉的误差。这些历史任务不会出现在
+   「本周期完成」里，要从它们下一次 done → 其他 → done 之后才开始有记录 */
 const taskColumns = new Set(
   (db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map(
     (column) => column.name
   )
 )
 
-const taskColumnMigrations = [{ name: 'assignee', definition: 'TEXT' }] as const
+const taskColumnMigrations = [
+  { name: 'assignee', definition: 'TEXT' },
+  { name: 'completed_at', definition: 'TEXT' },
+] as const
 
 for (const column of taskColumnMigrations) {
   if (taskColumns.has(column.name)) continue
   db.exec(`ALTER TABLE tasks ADD COLUMN ${column.name} ${column.definition}`)
   console.log(`[DB] tasks 表补列：${column.name}`)
+}
+
+/* snapshots 的补列：completion_rate 是 2026-10-30 加的。
+   老库里已有的快照读出来是 NULL，不回填——当时根本没记这个数，
+   按现在的任务状态反推出来的是「今天」的完成率，挂到一条上周的快照上，
+   会让模型把它当成上周的真实值去算增量，比没有对比更糟。
+   这些老快照只能作为 previous 缺位处理，Prompt 会退化成「只报当前完成率」 */
+const snapshotColumns = new Set(
+  (db.prepare('PRAGMA table_info(snapshots)').all() as { name: string }[]).map(
+    (column) => column.name
+  )
+)
+
+const snapshotColumnMigrations = [
+  { name: 'completion_rate', definition: 'INTEGER' },
+] as const
+
+for (const column of snapshotColumnMigrations) {
+  if (snapshotColumns.has(column.name)) continue
+  db.exec(`ALTER TABLE snapshots ADD COLUMN ${column.name} ${column.definition}`)
+  console.log(`[DB] snapshots 表补列：${column.name}`)
 }

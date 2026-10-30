@@ -7,6 +7,7 @@ import {
   type SnapshotRow,
 } from './response'
 import { getLatestSnapshot } from './snapshots'
+import { calcCompletionRate } from './stats'
 
 /* 审查的公共执行入口：手动审查接口和定时任务都从这里走。
 
@@ -29,15 +30,21 @@ const selectProjectForReview = db.prepare(
 /* 一条 INSERT 新增一条，不做任何「先删旧的」或 UPSERT：
    每次审查都要留下独立快照，改写成 upsert 就等于把历史抹了。
    采集失败时除 error_message 外全是 null——失败快照只交代失败，
-   不夹带上一次的残留数据，否则界面上分不清哪份是这次的结果 */
+   不夹带上一次的残留数据，否则界面上分不清哪份是这次的结果。
+
+   completion_rate 在写入时就地算好（见下面 runReview）。存进快照而不是让
+   Evidence Pack 事后按任务反推：反推要还原「那一刻」的权重与完成状态，
+   而 completed_at 在完成后被撤回时会清空、取消与否也只有当前值，
+   反推出来的数会悄悄偏开。落库这一刻算，和快照里的 branch / head
+   是同一时刻的同一份事实 */
 const insertSnapshot = db.prepare(`
   INSERT INTO snapshots (
     project_id, status, branch, head, recent_commits,
-    changed_files, untracked_count, error_message
+    changed_files, untracked_count, error_message, completion_rate
   )
   VALUES (
     @projectId, @status, @branch, @head, @recentCommits,
-    @changedFiles, @untrackedCount, @errorMessage
+    @changedFiles, @untrackedCount, @errorMessage, @completionRate
   )
 `)
 
@@ -70,6 +77,11 @@ export async function runReview(
 
   const result = await collectSnapshot(project.repo_path)
 
+  /* 失败快照不写完成率：快照差异只比成功快照，失败快照永远当不了
+     下一轮 previous 的起点，写一个没人读的数只是给这张表添噪声 */
+  const completionRate =
+    result.status === 'success' ? calcCompletionRate(project.id) : null
+
   const info = insertSnapshot.run({
     projectId: project.id,
     status: result.status,
@@ -79,6 +91,7 @@ export async function runReview(
     changedFiles: toJsonColumn(result.changedFiles),
     untrackedCount: result.untrackedCount,
     errorMessage: result.errorMessage,
+    completionRate,
   })
 
   const snapshot = selectSnapshotById.get(

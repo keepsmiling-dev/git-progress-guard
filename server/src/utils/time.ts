@@ -8,15 +8,19 @@
    为什么不直接用 Date 的本地时区方法：服务器本机时区与项目时区无关，
    项目时区存在 projects.timezone 里，必须显式按它格式化（铁律 9）。 */
 
-interface ZonedNow {
+interface ZonedParts {
   date: string // 'YYYY-MM-DD'
-  time: string // 'HH:mm'
+  time: string // 'HH:mm' 或 'HH:mm:ss'
 }
 
-/* 按项目时区取当前年月日时分。en-CA 的日期形态就是 'YYYY-MM-DD'。
+/* 按项目时区取年月日时分秒。en-CA 的日期形态就是 'YYYY-MM-DD'。
    hourCycle 用 'h23'：默认的 h24 会把午夜输出成 '24:00'，
    local_now 会多出一天 */
-function zonedNow(timezone: string | null, now: Date): ZonedNow {
+function zonedParts(
+  timezone: string | null,
+  now: Date,
+  withSeconds = false
+): ZonedParts {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: timezone ?? 'UTC',
@@ -25,13 +29,15 @@ function zonedNow(timezone: string | null, now: Date): ZonedNow {
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
+      ...(withSeconds ? { second: '2-digit' as const } : {}),
       hourCycle: 'h23',
     }).formatToParts(now)
     const part = (type: Intl.DateTimeFormatPartTypes) =>
       parts.find((item) => item.type === type)?.value ?? ''
+    const time = `${part('hour')}:${part('minute')}`
     return {
       date: `${part('year')}-${part('month')}-${part('day')}`,
-      time: `${part('hour')}:${part('minute')}`,
+      time: withSeconds ? `${time}:${part('second')}` : time,
     }
   } catch {
     /* 时区字段理论上都被 projects.ts 的 PUT 用 Intl 校验过，但老数据
@@ -39,8 +45,15 @@ function zonedNow(timezone: string | null, now: Date): ZonedNow {
        这里兜成 UTC，而不是让整次提醒计算 / pack 组装 500——一条算不出来，
        不该连另外那些能算的也一起没了 */
     const iso = now.toISOString()
-    return { date: iso.slice(0, 10), time: iso.slice(11, 16) }
+    return {
+      date: iso.slice(0, 10),
+      time: withSeconds ? iso.slice(11, 19) : iso.slice(11, 16),
+    }
   }
+}
+
+function zonedNow(timezone: string | null, now: Date): ZonedParts {
+  return zonedParts(timezone, now)
 }
 
 /* 项目时区里的「今天」，'YYYY-MM-DD'。
@@ -62,10 +75,33 @@ export function localNowIn(
   return `${zoned.date} ${zoned.time}`
 }
 
-/* UTC 当前时刻，和库里 created_at 同一种格式：
-   'YYYY-MM-DD HH:mm:ss'。Evidence Pack 的 utc_now 用 */
+/* UTC 当前时刻，和库里 created_at 同一种格式：'YYYY-MM-DD HH:mm:ss' */
 export function utcNowText(now: Date = new Date()): string {
   return now.toISOString().slice(0, 19).replace('T', ' ')
+}
+
+/* 库里 created_at / updated_at 的文本格式是 'YYYY-MM-DD HH:MM:SS'，UTC。
+   拼上 Z 再解析；空格分隔的旧格式 V8 也认，换成 T 只是不依赖那个兼容分支。
+   格式不对（老数据被手改过）返回 null，调用方自己决定怎么兜 */
+export function parseUtcText(utcText: string): Date | null {
+  const parsed = new Date(`${utcText.replace(' ', 'T')}Z`)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/* 把库里的 UTC 时间文本转成项目时区的本地时间文本（'YYYY-MM-DD HH:mm:ss'）。
+
+   发给模型的 Evidence Pack 里所有时间字段都走这里（铁律 9）。原因很实在：
+   模型会把包里所有时间放在同一个坐标里比较。local_now 是本地 10:06、
+   窗口起点却是 UTC 02:06 的话，它会得出「相差 8 小时」的结论，
+   把一段连续的时间读成两段——这个错误从输出上看完全合理，事后极难发现。
+
+   解析不了就原样返回：宁可让模型看到一条可疑的时间，
+   也不让整次评估因为一个字段变成「评估不可用」 */
+export function toLocalIn(timezone: string | null, utcText: string): string {
+  const parsed = parseUtcText(utcText)
+  if (parsed === null) return utcText
+  const zoned = zonedParts(timezone, parsed, true)
+  return `${zoned.date} ${zoned.time}`
 }
 
 /* 到期日距「今天」还有几天：正数是还没到，0 是今天到期，负数是已逾期。

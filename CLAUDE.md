@@ -154,7 +154,13 @@ GitProgressGuard/
 - 删项目级联删除关联数据
 - 删里程碑时任务 `milestone_id` 置 NULL
 - 任务状态枚举：`not_started / in_progress / blocked / done / cancelled`
+- tasks 的 `completed_at`：`not done → done` 时写 `datetime('now')`，撤回完成清 NULL；
+  判断「本周期完成了哪些任务」只认这一列（左开右闭），不用 `updated_at`——
+  改标题也会刷新它，会把早就完成的任务重复算成完成
 - 快照状态：`success / failed`
+- snapshots 的 `completion_rate`：成功快照落库时写 `calcCompletionRate` 的结果（0-100 整数），
+  失败快照与老库历史行是 NULL。Evidence Pack 的 `completion_rate.previous` 只读这一列，
+  不得反查历史任务推算——`completed_at` 撤回后会清空、取消状态只有当前值，反推会偏
 - reviews 的 `trigger_type`：`manual / scheduled / feedback`；反馈重评**只 INSERT 新行**，
   `parent_review_id` 指向被反馈的旧报告，绝不 UPDATE 旧行；重评不采新快照
 - corrections 的 `review_id`（M3 补）：这条反馈在哪份报告上提的，和 `parent_review_id`
@@ -165,7 +171,8 @@ GitProgressGuard/
   「最新版」由 `GET .../review` 的 `latest_leaf_review_id` 顺着 `parent_review_id` 走到终点得出
 - projects 的定时审查字段：`auto_review_enabled`（默认 0）/ `cron_expression`（默认 `0 9 * * 1-5`）/ `last_scheduled_at`（UTC）；老库由 `db.ts` 里的 `ALTER TABLE` 自动补齐
 - projects 的提醒阈值字段：`milestone_reminder_days`（默认 7）/ `task_stale_days`（默认 5）/ `review_failed_reminder_enabled`（默认 1）；同样由 `db.ts` 补列
-- 所有时间存 UTC
+- 所有时间存 UTC；但发给 AI 的 Evidence Pack 里所有时间必须是项目时区的本地时间
+  （`utils/time.ts` 的 `toLocalIn`），包里不放任何 UTC 时间；窗口跨度用 UTC 绝对时刻相减
 - JSON 字段写入前 `JSON.stringify`，读取后 `JSON.parse`
 
 ### 写数据库代码前

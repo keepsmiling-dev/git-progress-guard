@@ -1,19 +1,33 @@
 import { db } from '../db'
 import { redactSensitiveData } from '../security/redact'
-import { computeSnapshotDiff } from '../utils/diffs'
+import {
+  computeSnapshotDiff,
+  selectTasksCompletedBetween,
+} from '../utils/diffs'
 import { computeReminders } from '../utils/reminders'
 import { getLatestSnapshot } from '../utils/snapshots'
 import { calcCompletionRate } from '../utils/stats'
-import { daysUntil, localNowIn, todayIn, utcNowText } from '../utils/time'
+import {
+  daysUntil,
+  localNowIn,
+  parseUtcText,
+  todayIn,
+  toLocalIn,
+  utcNowText,
+} from '../utils/time'
 import type { SnapshotRow } from '../utils/response'
+import type { ReviewTrigger } from '../utils/review'
 import type {
   CommitEvidence,
+  CompletedTaskEvidence,
   CorrectionEvidence,
   DataScope,
   EvidencePack,
   MilestoneStatus,
   PlanMilestone,
+  PlanStats,
   PlanTask,
+  ReviewWindow,
   SnapshotDiffEvidence,
   SnapshotEvidence,
   TaskStatus,
@@ -28,9 +42,29 @@ const PACK_VERSION = '1.0' as const
 
 /* 数量上限（规范 2.5）。超限按固定优先级取，不随机截断 */
 const MILESTONE_LIMIT = 20
-const TASK_LIMIT = 50
 const DIFF_COMMIT_LIMIT = 5
 const CORRECTION_LIMIT = 3
+
+/* 核心任务的漏斗（规范 2.5）。几百个任务的项目不能把未结束的清单全发给模型：
+   包里每多一条远期 not_started，模型就多一分把它当成本期重点的机会，
+   而它离「现在会不会出事」还差着几周。
+
+   三个数分工不同：
+   - FOCUS_IN_PROGRESS_LIMIT：进行中的最多带 10 条（按到期日从早到晚）
+   - FOCUS_UPCOMING_DAYS：未开始的只带 7 天内到期的——再远就不是本周期的事
+   - FOCUS_TOTAL_LIMIT：上面两类合计的硬上限。逾期和受阻是「必发」，
+     不受这个数约束（见 selectFocusTasks） */
+const FOCUS_IN_PROGRESS_LIMIT = 10
+const FOCUS_UPCOMING_DAYS = 7
+const FOCUS_TOTAL_LIMIT = 15
+
+/* 漏斗第二层：防空虚兜底。健康或刚起步的项目第一层可能只筛出 0~2 条
+   （没有逾期、没有受阻、还没开始动手），包里任务为空时模型只能对着
+   stats 编，或者干脆判「证据不足」。
+   第一层不足 3 条时，用最近到期的未开始任务补到 5 条——下限保证有素材，
+   上限保证不把一屏的远期任务当成重点 */
+const FOCUS_FALLBACK_MIN = 3
+const FOCUS_FALLBACK_TARGET = 5
 
 /* 项目本身那几项。branch / timezone 在库里都允许 NULL（建表时只给了
    DEFAULT，没有 NOT NULL），所以类型写成可空，出口再兜住 */
@@ -89,27 +123,22 @@ const countPendingMilestones = db.prepare(`
   WHERE project_id = ? AND status <> 'done'
 `)
 
-/* 只带还没结束的任务。
-   超限时的取舍顺序（规范 2.5）：in_progress → blocked → not_started  */
-const selectPlanTasks = db.prepare(`
+/* 一次取齐全部有效任务：大盘统计和核心任务的漏斗都从这一份数据算出来。
+
+   不拆成两条 SQL（一条 COUNT 做统计、一条筛选做漏斗）：两条之间用户可能刚
+   改了一个任务的状态，统计里的「完成 12 个」和任务列表里数出来的完成项
+   就对不上了，而这种不一致从输出上看完全合理，事后查不出来。
+
+   cancelled 在这里就排掉（铁律 4：不进分母），done 留着——它要进
+   completed_tasks 计数，只是不会进核心任务列表。
+   几百条任务全取出来在本地过滤，比在 SQL 里拼四个 UNION 容易看懂；
+   真正要控制的是发给模型的体积，不是这次查询 */
+const selectValidTasks = db.prepare(`
   SELECT id, milestone_id, title, status, weight, due_date, done_criteria,
          assignee, updated_at
   FROM tasks
-  WHERE project_id = ? AND status IN ('in_progress', 'not_started', 'blocked')
-  ORDER BY
-    CASE status
-      WHEN 'in_progress' THEN 0
-      WHEN 'blocked' THEN 1
-      ELSE 2
-    END,
-    updated_at DESC,
-    id DESC
-  LIMIT ?
-`)
-
-const countPlanTasks = db.prepare(`
-  SELECT COUNT(*) AS count FROM tasks
-  WHERE project_id = ? AND status IN ('in_progress', 'not_started', 'blocked')
+  WHERE project_id = ? AND status <> 'cancelled'
+  ORDER BY id ASC
 `)
 
 /* created_at 只到秒，同一秒内的两条靠 id DESC 兜底（CLAUDE.md 第八节） */
@@ -167,14 +196,19 @@ function parseJsonLines(raw: string | null): string[] | null {
    快照里的 recent_commits 是最近 20 条历史，跨多个周期，不是「本周期新增」。
    发出去会让模型把旧账当成本周期证据（出现过「本周期无新增提交」和
    三条 commit 事实并列的自相矛盾），所以 commits 一律给空数组：
-   提交证据只能来自 diff.commits_added，口径唯一。 */
-function toSnapshotEvidence(row: SnapshotRow): SnapshotEvidence {
+   提交证据只能来自 diff.commits_added，口径唯一。
+
+   captured_at 转成项目时区再发：包里的时间只有一个坐标（见 toLocalIn） */
+function toSnapshotEvidence(
+  row: SnapshotRow,
+  timezone: string | null
+): SnapshotEvidence {
   const changedFiles = parseJsonLines(row.changed_files)
 
   return {
     source_id: `snapshot:${row.id}`,
     status: row.status,
-    captured_at: row.created_at,
+    captured_at: toLocalIn(timezone, row.created_at),
     branch: row.branch,
     head: row.head,
     commits: [],
@@ -187,19 +221,24 @@ function toSnapshotEvidence(row: SnapshotRow): SnapshotEvidence {
 /* 差异的外形和 GET /api/projects/:id/diffs 同口径，但由 utils/diffs.ts
    直接查库算出来，不经过 HTTP（规范 2.3 / 2.8）。
    baseline 时 from 明确是 null 而不是复制 current：模型要靠这个区分
-   「没有上一次」和「上一次和这次一样」 */
-function toDiffEvidence(diff: ReturnType<typeof computeSnapshotDiff>): SnapshotDiffEvidence {
+   「没有上一次」和「上一次和这次一样」。
+
+   和 review_window 一样，两端的 captured_at 都换成项目时区的本地时间 */
+function toDiffEvidence(
+  diff: ReturnType<typeof computeSnapshotDiff>,
+  timezone: string | null
+): SnapshotDiffEvidence {
   const from: SnapshotDiffEvidence['from'] = diff.previous
     ? {
         source_id: `snapshot:${diff.previous.id}`,
-        captured_at: diff.previous.created_at,
+        captured_at: toLocalIn(timezone, diff.previous.created_at),
       }
     : { source_id: null, captured_at: null }
 
   const to: SnapshotDiffEvidence['to'] = diff.current
     ? {
         source_id: `snapshot:${diff.current.id}`,
-        captured_at: diff.current.created_at,
+        captured_at: toLocalIn(timezone, diff.current.created_at),
       }
     : null
 
@@ -216,15 +255,15 @@ function toDiffEvidence(diff: ReturnType<typeof computeSnapshotDiff>): SnapshotD
     branch_changed: diff.branch_changed,
     old_branch: diff.previous?.branch ?? null,
     new_branch: diff.current?.branch ?? null,
-    tasks_completed: diff.tasks_completed.map((task) => ({
-      source_id: `task:${task.id}`,
-      title: task.title,
-    })),
     tasks_added_count: diff.tasks_added_count,
   }
 }
 
-function toPlanMilestones(projectId: number, today: string): PlanMilestone[] {
+function toPlanMilestones(
+  projectId: number,
+  today: string,
+  timezone: string | null
+): PlanMilestone[] {
   const rows = selectPendingMilestones.all(
     projectId,
     MILESTONE_LIMIT
@@ -248,22 +287,146 @@ function toPlanMilestones(projectId: number, today: string): PlanMilestone[] {
     days_left:
       row.due_date === null ? null : daysUntil(today, row.due_date),
     done_criteria: row.done_criteria,
-    updated_at: row.updated_at,
+    updated_at: toLocalIn(timezone, row.updated_at),
   }))
 }
 
-function toPlanTasks(projectId: number, today: string): PlanTask[] {
-  const rows = selectPlanTasks.all(projectId, TASK_LIMIT) as TaskRow[]
+/* 任务行 + 算好的剩余天数。days_left 在漏斗和统计里要用好几次，
+   算一遍带着走，避免各分支各算一遍、口径还不一致 */
+interface TaskWithDays extends TaskRow {
+  days_left: number | null
+}
 
-  warnIfTruncated(
-    '未结束任务',
-    rows.length,
-    TASK_LIMIT,
-    () => (countPlanTasks.get(projectId) as { count: number }).count,
-    projectId
-  )
+/* 到期日升序，没填日期的排最后：没有期限谈不上紧迫，不能盖过有日期的。
+   id ASC 兜底同一天的多条（CLAUDE.md 第八节） */
+function compareByDueDate(a: TaskWithDays, b: TaskWithDays): number {
+  if (a.due_date === null && b.due_date === null) return a.id - b.id
+  if (a.due_date === null) return 1
+  if (b.due_date === null) return -1
+  if (a.due_date === b.due_date) return a.id - b.id
+  return a.due_date < b.due_date ? -1 : 1
+}
 
-  return rows.map((row) => ({
+/* 大盘统计（规范 2.5）。全部从同一份 rows 算，和下面的漏斗天然一致。
+
+   逾期的判据是 days_left < 0，不是 SQL 里比字符串：due_date 被手改成
+   '2026/10/01' 这类格式时，daysUntil 返回 null（跳过），而字符串比大小
+   会给出一个看似正常的错答案（和 utils/reminders.ts 同一套理由） */
+function computePlanStats(rows: TaskWithDays[]): PlanStats {
+  let completed = 0
+  let overdue = 0
+  let inProgress = 0
+  let notStarted = 0
+
+  for (const row of rows) {
+    if (row.status === 'done') {
+      completed += 1
+      continue // 已完成的任务谈不上逾期，也不进下面两个「在办」计数
+    }
+    if (row.days_left !== null && row.days_left < 0) overdue += 1
+    if (row.status === 'in_progress') inProgress += 1
+    else if (row.status === 'not_started') notStarted += 1
+  }
+
+  return {
+    total_tasks: rows.length,
+    completed_tasks: completed,
+    overdue_tasks: overdue,
+    in_progress_tasks: inProgress,
+    not_started_tasks: notStarted,
+  }
+}
+
+/* 核心任务的漏斗（规范 2.5）。四组候选按优先级合并、按 id 去重：
+
+   A 逾期   —— 必发，不受上限约束
+   B 受阻   —— 必发，不受上限约束
+   C 进行中 —— 按到期日从早到晚，最多 10 条
+   D 未开始且 7 天内到期 —— 按到期日从早到晚，填满剩余名额
+
+   A 和 B 为什么「必发」：它们正是「现在就会出事」的那部分，
+   省掉一个比多发二十条远期任务危险得多。所以总数只能保证在常见的
+   项目形状下落在 15 条以内——逾期 + 受阻本身超过 15 条时，多出来的照样发
+   （这种项目的问题不是上下文，是计划本身）。
+
+   C、D 共享 FOCUS_TOTAL_LIMIT 的剩余名额：进行中先占（最近在做的事
+   最需要交代），近期预警再填空
+
+   第二层「防空虚」兜底：第一层不足 FOCUS_FALLBACK_MIN 条时，项目多半
+   是健康的或刚起步，没有急事可挑。这时按 due_date 从早到晚补未开始的任务，
+   补到 FOCUS_FALLBACK_TARGET 条，让模型有素材可盘，而不是对着 stats 编。
+   没有 due_date 的不补：没有期限谈不上「最近到期」，补进来只是随机的几条，
+   反而给了模型一个假重点 */
+function selectFocusTasks(
+  rows: TaskWithDays[],
+  projectId: number
+): TaskWithDays[] {
+  const overdue = rows
+    .filter(
+      (row) => row.status !== 'done' && row.days_left !== null && row.days_left < 0
+    )
+    .sort(compareByDueDate)
+  const blocked = rows
+    .filter((row) => row.status === 'blocked')
+    .sort(compareByDueDate)
+  const inProgress = rows
+    .filter((row) => row.status === 'in_progress')
+    .sort(compareByDueDate)
+  const upcoming = rows
+    .filter(
+      (row) =>
+        row.status === 'not_started' &&
+        row.days_left !== null &&
+        row.days_left >= 0 &&
+        row.days_left <= FOCUS_UPCOMING_DAYS
+    )
+    .sort(compareByDueDate)
+
+  const picked: TaskWithDays[] = []
+  const seen = new Set<number>()
+
+  /* 同一个任务可能同时是「逾期」和「受阻」，去重只留第一次出现的那个位置——
+     它在 A 里出现，就排在高优先级那一段 */
+  const push = (list: TaskWithDays[], cap: number): void => {
+    for (const row of list) {
+      if (picked.length >= cap) return
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      picked.push(row)
+    }
+  }
+
+  const noCap = Number.POSITIVE_INFINITY
+  push(overdue, noCap)
+  push(blocked, noCap)
+  push(inProgress, Math.min(FOCUS_IN_PROGRESS_LIMIT, FOCUS_TOTAL_LIMIT))
+  push(upcoming, FOCUS_TOTAL_LIMIT)
+
+  /* 第二层兜底。只在第一层不足 3 条时触发，补到 5 条为止：
+     此时项目没有逾期 / 受阻 / 进行中的任务，推 0 条会让模型无从下笔，
+     推太多又会把远期任务包装成本期重点 */
+  if (picked.length < FOCUS_FALLBACK_MIN) {
+    const soonestNotStarted = rows
+      .filter((row) => row.status === 'not_started' && row.due_date !== null)
+      .sort(compareByDueDate)
+
+    push(soonestNotStarted, FOCUS_FALLBACK_TARGET)
+  }
+
+  /* 漏斗砍掉的条数打进日志，不进 pack（规范 2.5）：模型不需要知道
+     自己少看了多少，知道了反而可能把「没给我」写进结论 */
+  const open = rows.filter((row) => row.status !== 'done').length
+  if (open > picked.length) {
+    console.log(
+      `[Agent] 项目 ${projectId} 的未结束任务共 ${open} 条，核心任务只带 ${picked.length} 条`
+    )
+  }
+
+  return picked
+}
+
+function toPlanTask(row: TaskWithDays, timezone: string | null): PlanTask {
+  return {
     source_id: `task:${row.id}`,
     /* 里程碑被删后任务的 milestone_id 会置 NULL（db.ts），这里跟着是 null */
     milestone_id:
@@ -272,19 +435,42 @@ function toPlanTasks(projectId: number, today: string): PlanTask[] {
     status: row.status as TaskStatus,
     weight: row.weight,
     due_date: row.due_date,
-    days_left:
-      row.due_date === null ? null : daysUntil(today, row.due_date),
+    days_left: row.days_left,
     done_criteria: row.done_criteria,
     /* 选填，没填就是 null。模型靠它决定建议里要不要点名到人 */
     assignee: row.assignee,
-    updated_at: row.updated_at,
+    updated_at: toLocalIn(timezone, row.updated_at),
+  }
+}
+
+/* 计划的全部内容：大盘统计 + 核心任务。一次查库、一次算 days_left，
+   统计和漏斗不会因为两次查询之间数据变了而对不上 */
+function buildPlan(
+  projectId: number,
+  today: string,
+  timezone: string | null
+): { stats: PlanStats; tasks: PlanTask[] } {
+  const rows = (selectValidTasks.all(projectId) as TaskRow[]).map((row) => ({
+    ...row,
+    days_left:
+      row.due_date === null ? null : daysUntil(today, row.due_date),
   }))
+
+  return {
+    stats: computePlanStats(rows),
+    tasks: selectFocusTasks(rows, projectId).map((row) =>
+      toPlanTask(row, timezone)
+    ),
+  }
 }
 
 /* 用户纠错，最近 3 条。content 的脱敏在 security/redact.ts 做（规范 2.1），
    且只在 buildEvidencePack 出口统一做一次：组装器不判断什么算敏感——
    两处各判一套，漏一处就会原样发出去 */
-function toCorrections(projectId: number): CorrectionEvidence[] {
+function toCorrections(
+  projectId: number,
+  timezone: string | null
+): CorrectionEvidence[] {
   const rows = selectRecentCorrections.all(
     projectId,
     CORRECTION_LIMIT
@@ -302,7 +488,7 @@ function toCorrections(projectId: number): CorrectionEvidence[] {
     source_id: `correction:${row.id}`,
     task_id: row.task_id === null ? null : `task:${row.task_id}`,
     content: row.content,
-    created_at: row.created_at,
+    created_at: toLocalIn(timezone, row.created_at),
   }))
 }
 
@@ -325,7 +511,10 @@ function deriveDataScope(pack: EvidencePack): DataScope[] {
      说明项目还没建计划，谈不上「读了计划」 */
   if (
     pack.plan_snapshot.milestones.length > 0 ||
-    pack.plan_snapshot.tasks.length > 0
+    pack.plan_snapshot.tasks.length > 0 ||
+    /* 任务全部完成的项目 pending 两个数组都是空的，但 recently_completed
+       里带着任务标题——那也是计划数据，漏掉它报告页会显示「未读取计划」 */
+    pack.plan_snapshot.recently_completed.length > 0
   ) {
     scope.push('plan')
   }
@@ -345,11 +534,235 @@ function deriveDataScope(pack: EvidencePack): DataScope[] {
   return scope
 }
 
+/* 时间窗口。两端都取自快照的 captured_at，不取组装这一刻的 NOW()：
+   一次审查离上一次隔了多久，是快照说的；用 NOW() 算会得出「过去 0.01 天」，
+   模型据此写「本周期无更新」，而实际上段窗口里完成的任务还没被这次快照采进来。
+
+   反馈重评不采新快照，窗口继承父报告那一份（见 inheritWindow）：
+   用户在同一段证据上补充解释，模型解读的时间坐标不能跟着变。 */
+
+const selectReviewSnapshotId = db.prepare(
+  'SELECT snapshot_id FROM reviews WHERE id = ?'
+)
+
+const selectSnapshotById = db.prepare('SELECT * FROM snapshots WHERE id = ?')
+
+/* 某条快照之前最近的一条成功快照。排序和 computeSnapshotDiff 的 previous
+   同一口径（created_at DESC, id DESC）——created_at 只到秒，
+   同一秒落的两条快照只按时间排，返回哪条由查询计划决定 */
+const selectSuccessBefore = db.prepare(`
+  SELECT * FROM snapshots
+  WHERE project_id = @projectId
+    AND status = 'success'
+    AND (created_at < @at OR (created_at = @at AND id < @id))
+  ORDER BY created_at DESC, id DESC
+  LIMIT 1
+`)
+
+function latestSuccessBefore(
+  projectId: number,
+  snapshot: SnapshotRow
+): SnapshotRow | null {
+  const row = selectSuccessBefore.get({
+    projectId,
+    at: snapshot.created_at,
+    id: snapshot.id,
+  }) as SnapshotRow | undefined
+
+  return row ?? null
+}
+
+const selectSnapshotCompletionRate = db.prepare(
+  'SELECT completion_rate FROM snapshots WHERE id = ?'
+)
+
+/* 窗口起点那一刻的完成率，直接读快照表里采集时存下的那一列（见
+   utils/review.ts 的 insertSnapshot）。
+
+   为什么是这一列而不是反查历史任务：存量数据无法还原「那一刻」的权重和
+   完成状态——completed_at 在完成被撤回时会清空，取消与否也只有当前值，
+   反推出来的数会悄悄偏开，而模型会把偏差当成本周期的真实增量写进结论
+   （铁律 7：证据不足宁可不给，不给错的起点）。这一列和 current 出自同一个
+   calcCompletionRate、同一套权重口径，相减才是真实增量。
+
+   取不到就 null：首次审查没有起点快照、老库里 2026-10-30 之前落的快照没记
+   这一列、起点是失败快照（失败快照本来就不写这一列）。Prompt 据此只报当前值 */
+function previousCompletionRate(startSnapshotId: number | null): number | null {
+  if (startSnapshotId === null) return null
+
+  const row = selectSnapshotCompletionRate.get(startSnapshotId) as
+    | { completion_rate: number | null }
+    | undefined
+
+  return row?.completion_rate ?? null
+}
+
+/* 跨度的可读说法。库里的 created_at 是 'YYYY-MM-DD HH:MM:SS' 的 UTC 文本。
+   按分钟取整：几分钟的窗口常常出现（连点两次手动审查、定时和手动撞在一起），
+   写成「0 天」会让模型以为没有窗口。
+
+   两个参数必须是库里的 UTC 原文，不是 toLocalIn 之后的本地文本：
+   两个绝对时刻相减与时区无关，而两个本地文本各自差一个可能不同的偏移
+   （夏令时那天偏移会变），当 UTC 减就会多算或少算一小时。
+   makeWindow 因此先算跨度、再转显示格式。
+
+   按量级换单位后，模型直接引用这段文字，不做除法也不换单位：
+   包里的数是服务端算好的，「不得计算 pack 没给的数」那条才守得住 */
+function getDurationText(startTime: string, endTime: string): string | null {
+  const start = parseUtcText(startTime)
+  const end = parseUtcText(endTime)
+  if (start === null || end === null) return null
+
+  const diffMs = end.getTime() - start.getTime()
+  const diffMins = Math.floor(diffMs / (1000 * 60))
+  const diffHours = Math.floor(diffMins / 60)
+  const diffDays = Math.floor(diffHours / 24)
+
+  if (diffMins < 5) return '刚刚'
+  if (diffMins < 60) return `过去 ${diffMins} 分钟内`
+  if (diffHours < 24) return `过去 ${diffHours} 小时内`
+  return `过去 ${diffDays} 天内`
+}
+
+/* 窗口的两种形态：给模型看的那份，以及查库用的 UTC 原文。
+   查「本周期完成了哪些任务」要拿区间和 completed_at 比，而库里存的是 UTC；
+   拿 toLocalIn 之后的本地文本去比，会在非 UTC 项目上整整错开一个时区偏移，
+   且错得静默——照样返回一些任务，只是不是这一段里的 */
+interface ReviewWindowResult {
+  window: ReviewWindow
+  startUtc: string | null
+  endUtc: string | null
+  /* 窗口起点对应的快照 id（首次审查为 null）。查「起点那一刻的完成率」
+     按它去 snapshots 取 completion_rate；光有时间不够——
+     同一秒可能落两条快照，时间文本分不开 */
+  startSnapshotId: number | null
+}
+
+/* endTime 是库里的 UTC 原文；出口的两个时间都转成项目时区的本地时间。
+   跨度用原文算（见 getDurationText），所以窗口起止和 duration_text
+   不会因为时区或夏令时对不上 */
+function makeWindow(
+  from: SnapshotRow | null,
+  endTime: string | null,
+  triggerType: ReviewTrigger,
+  timezone: string | null
+): ReviewWindowResult {
+  return {
+    startUtc: from === null ? null : from.created_at,
+    endUtc: endTime,
+    startSnapshotId: from === null ? null : from.id,
+    window: {
+      start_time: from === null ? null : toLocalIn(timezone, from.created_at),
+      end_time: endTime === null ? null : toLocalIn(timezone, endTime),
+      duration_text:
+        from === null || endTime === null
+          ? null
+          : getDurationText(from.created_at, endTime),
+      trigger_type: triggerType,
+    },
+  }
+}
+
+/* 本周期完成的任务。sql 侧按左开右闭的 completed_at 区间取，
+   这里只把完成时刻转成本地时间——包里的时间只有一个坐标（铁律 9）。
+
+   首次审查（startUtc 为 null）返回空数组：没有上一个周期，
+   「本周期完成了什么」无从谈起；也不是「这轮什么都没完成」，
+   是这句话本身不成立。Prompt 的 SOP 里有对应规则，两层一起挡 */
+function toCompletedTasks(
+  projectId: number,
+  startUtc: string | null,
+  endUtc: string | null,
+  timezone: string | null
+): CompletedTaskEvidence[] {
+  return selectTasksCompletedBetween(projectId, startUtc, endUtc).map(
+    (task) => ({
+      source_id: `task:${task.id}`,
+      title: task.title,
+      completed_at: toLocalIn(timezone, task.completed_at),
+    })
+  )
+}
+
+/* 正常审查的窗口：有两次成功快照时和 git_evidence.diff 覆盖同一段，
+   只有一次（或一次都没有）时按首次审查处理，终点取最近一次快照（成功失败都算） */
+function deriveWindow(
+  diff: ReturnType<typeof computeSnapshotDiff>,
+  latestRow: SnapshotRow | null,
+  triggerType: ReviewTrigger,
+  timezone: string | null
+): ReviewWindowResult {
+  if (diff.previous !== null) {
+    return makeWindow(diff.previous, diff.current.created_at, triggerType, timezone)
+  }
+
+  return makeWindow(null, latestRow?.created_at ?? null, triggerType, timezone)
+}
+
+/* 反馈重评继承父报告的窗口：拿父报告挂的那条快照，复原它当时的两端。
+
+   为什么不直接复用当前 diff：父报告可能不是最新一份报告（比如之后又跑过
+   一次定时审查），那时当前 diff 覆盖的已经是另一段，模型看到的「本周期」
+   会和用户正在看的那份报告对不上。父报告在库里只留了 snapshot_id，
+   按它倒推「当时的上一次成功快照」才是同一段。
+
+   取不到父报告时返回 null，调用方回落到 deriveWindow——宁可窗口按当前值算，
+   也不让整次重评失败 */
+function inheritWindow(
+  projectId: number,
+  parentReviewId: number,
+  triggerType: ReviewTrigger,
+  timezone: string | null
+): ReviewWindowResult | null {
+  const review = selectReviewSnapshotId.get(parentReviewId) as
+    | { snapshot_id: number }
+    | undefined
+  if (review === undefined) return null
+
+  const parent = selectSnapshotById.get(review.snapshot_id) as
+    | SnapshotRow
+    | undefined
+  if (parent === undefined) return null
+
+  if (parent.status === 'success') {
+    return makeWindow(
+      latestSuccessBefore(projectId, parent),
+      parent.created_at,
+      triggerType,
+      timezone
+    )
+  }
+
+  /* 父报告评的是失败快照：当时 diff 指向它之前最近的一条成功快照，
+     窗口终点跟 diff 走；连成功快照都没有时，当天按「首次审查」处理，
+     终点取 latest_snapshot，也就是这条失败快照本身 */
+  const lastSuccess = latestSuccessBefore(projectId, parent)
+  if (lastSuccess === null) {
+    return makeWindow(null, parent.created_at, triggerType, timezone)
+  }
+
+  const previous = latestSuccessBefore(projectId, lastSuccess)
+  if (previous === null) {
+    return makeWindow(null, parent.created_at, triggerType, timezone)
+  }
+
+  return makeWindow(previous, lastSuccess.created_at, triggerType, timezone)
+}
+
+export interface BuildPackOptions {
+  /* 这次 pack 为哪种审查组装。默认 manual：debug-pack、脚本这类
+     没有触发来源的调用方，不做成必填 */
+  triggerType?: ReviewTrigger
+  /* triggerType = 'feedback' 时指向被反馈的那份报告，用来继承时间窗口 */
+  parentReviewId?: number | null
+}
+
 /* 组装一次评估的 Evidence Pack。
    项目不存在时抛异常，不返回一份空包：空的 project_info 会让模型
    对这个项目的计划按「什么都没有」判断，而真实情况是「项目没了」。 */
 export async function buildEvidencePack(
-  projectId: number
+  projectId: number,
+  options: BuildPackOptions = {}
 ): Promise<EvidencePack> {
   /* 一次取定「现在」，后面所有时间字段都以它为准 */
   const now = new Date()
@@ -358,6 +771,7 @@ export async function buildEvidencePack(
   if (!project) throw new Error(`项目不存在：${projectId}`)
 
   const today = todayIn(project.timezone, now)
+  const timezone = project.timezone
 
   /* 最近一条快照，成功失败都算；上一次成功快照只在 latest 失败时给出。
      两者分开是规范 2.6 的要求：失败快照不能把上一次成功的数据
@@ -366,15 +780,40 @@ export async function buildEvidencePack(
   const diff = computeSnapshotDiff(projectId)
   const latestSuccess =
     latestRow !== null && latestRow.status === 'failed' && diff.current !== null
-      ? toSnapshotEvidence(diff.current)
+      ? toSnapshotEvidence(diff.current, timezone)
       : null
+
+  const triggerType = options.triggerType ?? 'manual'
+  const windowResult =
+    (triggerType === 'feedback' && options.parentReviewId != null
+      ? inheritWindow(projectId, options.parentReviewId, triggerType, timezone)
+      : null) ?? deriveWindow(diff, latestRow, triggerType, timezone)
+
+  /* 完成的任务和 review_window 用同一段区间（同一份 UTC 原文），
+     不是另算一个窗口：模型在结论里引用「本周期完成」时，
+     那份清单必须正好落在它看到的 review_window 里 */
+  const completedTasks = toCompletedTasks(
+    projectId,
+    windowResult.startUtc,
+    windowResult.endUtc,
+    timezone
+  )
+
+  /* 计划只查一次库：大盘统计和核心任务漏斗从同一份任务行算出来。
+     拆成两次查，统计里的「进行中 12 个」和列表里数出来的 11 个会对不上，
+     而这种不一致从输出上看完全合理，事后查不出来（见 selectValidTasks） */
+  const plan = buildPlan(projectId, today, timezone)
 
   const pack: EvidencePack = {
     meta: {
       pack_version: PACK_VERSION,
-      generated_at: now.toISOString(),
+      /* 和包里其余时间同一口径：项目时区的本地时间（见 utils/time.ts 的
+         toLocalIn）。留下一个 UTC 的 generated_at，模型就可能拿它和
+         local_now 相减，得出「系统时间不一致」这类和项目无关的结论 */
+      generated_at: toLocalIn(timezone, utcNowText(now)),
       /* 先给空数组，组装完再按包里真实有的内容推（见 deriveDataScope） */
       data_scope: [],
+      review_window: windowResult.window,
     },
     project_info: {
       project_id: project.id,
@@ -382,25 +821,39 @@ export async function buildEvidencePack(
       branch: project.branch,
       timezone: project.timezone ?? 'UTC',
       local_now: localNowIn(project.timezone, now),
-      utc_now: utcNowText(now),
     },
     plan_snapshot: {
-      completion_rate: calcCompletionRate(projectId),
-      milestones: toPlanMilestones(projectId, today),
-      tasks: toPlanTasks(projectId, today),
+      /* 大盘统计在前、核心任务在后：模型先知道项目体量，再看漏斗筛出的
+         那 10~15 条。几百个任务的项目靠这两个字段分工，不把清单全发出去 */
+      stats: plan.stats,
+      /* previous 的起点取 windowResult.startSnapshotId，不用
+         diff.from.source_id：正常审查两者是同一条成功快照，但反馈重评
+         继承的是父报告的窗口（inheritWindow），此时 diff.from 已经是另一段
+         区间——拿它算 previous，模型会写出「完成率由 X% 提升至 Y%」，
+         而这句话覆盖的时间并不是它正在描述的 review_window。
+         previous 和 review_window 必须同一个起点 */
+      completion_rate: {
+        current: calcCompletionRate(projectId),
+        previous: previousCompletionRate(windowResult.startSnapshotId),
+      },
+      recently_completed: completedTasks,
+      milestones: toPlanMilestones(projectId, today, timezone),
+      /* 漏斗筛出的核心任务，不是全集；全量口径看上面的 stats */
+      tasks: plan.tasks,
     },
     git_evidence: {
-      latest_snapshot: latestRow === null ? null : toSnapshotEvidence(latestRow),
+      latest_snapshot:
+        latestRow === null ? null : toSnapshotEvidence(latestRow, timezone),
       last_success_snapshot: latestSuccess,
       /* null 只留给「一条快照都没有」。有过失败快照但没有成功快照时，
          返回 status: 'no_records' 的对象——「采过但没成功」和「从没采过」
          是两种不同的情况，模型要靠这个区分该说「无有效 Git 数据」
          还是「从未审查」（规范 2.6） */
-      diff: latestRow === null ? null : toDiffEvidence(diff),
+      diff: latestRow === null ? null : toDiffEvidence(diff, timezone),
     },
     /* 提醒直接复用路由那一套计算（规范 2.3），source_id 已经在那边生成好 */
     system_reminders: computeReminders(projectId),
-    user_corrections: toCorrections(projectId),
+    user_corrections: toCorrections(projectId, timezone),
   }
 
   pack.meta.data_scope = deriveDataScope(pack)

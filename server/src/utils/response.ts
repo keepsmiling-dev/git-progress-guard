@@ -17,6 +17,8 @@ export interface SnapshotRow {
   changed_files: string | null
   untracked_count: number | null
   error_message: string | null
+  /* 采集那一刻的计划完成率（0-100）。失败快照和老库里的历史快照为 NULL */
+  completion_rate: number | null
   created_at: string
 }
 

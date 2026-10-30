@@ -75,6 +75,9 @@ export function buildWhitelist(pack: EvidencePack): Set<string> {
 
   for (const milestone of pack.plan_snapshot.milestones) ids.add(milestone.source_id)
   for (const task of pack.plan_snapshot.tasks) ids.add(task.source_id)
+  /* 本周期完成的任务已经从 plan_snapshot.tasks 里移出，只在 recent_completed
+     里出现；不加这一行，模型引用刚完成的任务会被白名单判成编造 */
+  for (const task of pack.plan_snapshot.recently_completed) ids.add(task.source_id)
 
   for (const snapshot of [
     pack.git_evidence.latest_snapshot,
@@ -90,7 +93,6 @@ export function buildWhitelist(pack: EvidencePack): Set<string> {
     if (diff.from.source_id) ids.add(diff.from.source_id)
     if (diff.to) ids.add(diff.to.source_id)
     for (const commit of diff.commits_added) ids.add(commit.source_id)
-    for (const task of diff.tasks_completed) ids.add(task.source_id)
   }
 
   for (const reminder of pack.system_reminders) ids.add(reminder.source_id)
@@ -125,15 +127,16 @@ function checkAgainstPack(
   value: Evaluation,
   pack: EvidencePack
 ): ValidationResult {
-  const { completion_rate } = pack.plan_snapshot
+  /* 只看 current：previous 是历史对比，「已完成」判的是现在有没有做完 */
+  const completionRate = pack.plan_snapshot.completion_rate.current
   const latest = pack.git_evidence.latest_snapshot
   const diff = pack.git_evidence.diff
 
-  if (value.status === '已完成' && completion_rate !== 100) {
+  if (value.status === '已完成' && completionRate !== 100) {
     return {
       ok: false,
       reason:
-        `status 为「已完成」，但 plan_snapshot.completion_rate 是 ${completion_rate}，不是 100。` +
+        `status 为「已完成」，但 plan_snapshot.completion_rate.current 是 ${completionRate}，不是 100。` +
         '完成只能由用户确认，不能凭「看起来做完了」宣布完成。' +
         '请改用「推进中」或「存在风险」来描述实际进展。',
     }

@@ -46,6 +46,10 @@ interface Task {
   /* 选填的负责人名字。存文本而不是用户表：首版单人使用，
      名字只是个标签，不需要外键、也不参与任何计算 */
   assignee: string | null
+  /* 改成 done 的时刻（UTC）。只有「not done → done」这一次状态迁移会写它，
+     撤回完成时清回 NULL；其余字段的修改都不碰这一列。
+     M3 的 Evidence Pack 靠它精确取「本周期完成了哪些任务」 */
+  completed_at: string | null
   created_at: string
   updated_at: string
 }
@@ -88,9 +92,14 @@ const selectTaskById = db.prepare('SELECT * FROM tasks WHERE id = ?')
 const selectMilestoneById = db.prepare(
   'SELECT project_id FROM milestones WHERE id = ?',
 )
+/* 一建出来就是 done 的任务，完成时刻就是这一刻：不写 completed_at 的话，
+   它永远不会出现在 Evidence Pack 的「本周期完成」里，而它明明刚被标成 done。
+   在 SQL 里写 CASE 而不是在 JS 里算，是为了和 PUT 用同一个时间源
+   （datetime('now')，库里其余时间列的同一口径） */
 const insertTask = db.prepare(`
-  INSERT INTO tasks (project_id, milestone_id, title, status, weight, due_date, done_criteria, assignee)
-  VALUES (@projectId, @milestoneId, @title, @status, @weight, @dueDate, @doneCriteria, @assignee)
+  INSERT INTO tasks (project_id, milestone_id, title, status, weight, due_date, done_criteria, assignee, completed_at)
+  VALUES (@projectId, @milestoneId, @title, @status, @weight, @dueDate, @doneCriteria, @assignee,
+          CASE WHEN @status = 'done' THEN datetime('now') ELSE NULL END)
 `)
 const deleteTask = db.prepare('DELETE FROM tasks WHERE id = ?')
 
@@ -311,6 +320,19 @@ router.put('/tasks/:id', (req, res) => {
     (column) => patch[column] !== existing[column],
   )
 
+  /* completed_at 跟着 status 的迁移走，两件事必须在同一条 UPDATE 里：
+     分两次写的话，中间崩了就会留下「done 但没有完成时刻」（那次完成
+     永远查不到）或者「不是 done 却还留着完成时刻」（下次改回 done 时
+     被当成旧值）两种自相矛盾的行。
+
+     只认「没变过」这一种判定：done → done 是 no-op（被上面那层过滤掉，
+     根本走不到这里），所以不会每保存一次就刷新完成时间 */
+  const becameDone = patch.status === 'done' && existing.status !== 'done'
+  const leftDone =
+    patch.status !== undefined &&
+    patch.status !== 'done' &&
+    existing.status === 'done'
+
   /* 没改动直接回当前行，不白跑一次 UPDATE。
      也不能不返回——调用方拿不到东西，就分不清是「没改动」
      还是「请求失败了」 */
@@ -326,6 +348,10 @@ router.put('/tasks/:id', (req, res) => {
      只在 INSERT 时生效，UPDATE 不碰它——不赋值的话它会一直停在创建时间 */
   const assignments = [
     ...changedColumns.map((column) => `${column} = @${column}`),
+    /* 完成时刻不经过 patch（它不是用户能直接填的字段），所以单独拼进来。
+       这两句都不含外部输入，拼进 SQL 是安全的 */
+    ...(becameDone ? ["completed_at = datetime('now')"] : []),
+    ...(leftDone ? ['completed_at = NULL'] : []),
     "updated_at = datetime('now')",
   ].join(', ')
 

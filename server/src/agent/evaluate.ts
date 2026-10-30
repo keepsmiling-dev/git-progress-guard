@@ -186,7 +186,12 @@ export async function evaluateProject(
   projectId: number,
   options: EvaluateOptions
 ): Promise<EvaluateProjectResult> {
-  const pack = await buildEvidencePack(projectId)
+  /* 触发方式和父报告要带进 pack：meta.review_window 靠它们决定窗口
+     跟哪两条快照对齐（反馈重评继承父报告，不重新取 NOW()） */
+  const pack = await buildEvidencePack(projectId, {
+    triggerType: options.triggerType,
+    parentReviewId: options.parentReviewId ?? null,
+  })
   const systemPrompt = buildSystemPrompt()
 
   /* 先记原文再落 reviews：本次无论成功还是失败都会写一条 reviews，

@@ -16,20 +16,38 @@ const selectRecentSuccess = db.prepare(`
   LIMIT 2
 `)
 
-/* 两次快照之间完成的任务。判据是 updated_at 落在区间内且当前状态为 done：
-   没有 task_history，拿不到「当时」的状态，只能用更新时刻近似。
-   已知的偏差：一条早就完成的任务如果在区间内又改了标题，会被再算一次完成；
-   完成之后又被改回别的状态，则不会出现在这里。要精确处理得等 task_history。
-   区间取左开右闭：上一次快照那一刻的状态已经在上一轮里，
-   这一轮只数那之后到这次快照为止发生的事 */
+/* 区间内完成的任务。判据是 completed_at 落在区间内且当前状态为 done。
+
+   2026-10-30 之前用的是 updated_at：那是当时没有完成时刻可用的近似，
+   偏差很实在——早就完成的任务只要在区间内改了标题（或任何字段），
+   updated_at 就会落到区间里，被重复算成「本周期又完成了一次」；
+   反过来，完成又撤回、再完成，也分辨不出来。现在 tasks.completed_at
+   由 PUT /api/tasks/:id 在 not done → done 那一次迁移里写入，
+   是真正的完成时刻，这类误判从根上没有了。
+
+   区间取左开右闭：上一次快照那一刻完成的任务已经算在上一轮，
+   这一轮只数那之后到这次快照为止完成的 */
 const selectCompletedTasks = db.prepare(`
-  SELECT id, title FROM tasks
+  SELECT id, title, completed_at FROM tasks
   WHERE project_id = ?
     AND status = 'done'
-    AND updated_at > ?
-    AND updated_at <= ?
-  ORDER BY updated_at ASC, id ASC
+    AND completed_at > ?
+    AND completed_at <= ?
+  ORDER BY completed_at ASC, id ASC
 `)
+
+/* 按 UTC 区间取完成的任务，给 Evidence Pack 复用同一份 SQL。
+   两端任一为 null（首次审查没有起点）就返回空数组，不拼一条
+   `completed_at > NULL` 的查询——那在 SQL 里恒为 NULL，静默返回空，
+   看起来对、理由却是错的 */
+export function selectTasksCompletedBetween(
+  projectId: number,
+  startUtc: string | null,
+  endUtc: string | null
+): DiffTask[] {
+  if (startUtc === null || endUtc === null) return []
+  return selectCompletedTasks.all(projectId, startUtc, endUtc) as DiffTask[]
+}
 
 /* 两次快照之间新建的任务。同样左开右闭 */
 const countAddedTasks = db.prepare(`
@@ -66,6 +84,10 @@ function addedIn(
 export interface DiffTask {
   id: number
   title: string
+  /* 完成时刻的 UTC 原文（'YYYY-MM-DD HH:mm:ss'）。HTTP 接口不往外发
+     （routes/diffs.ts 只取 id / title），Evidence Pack 要拿它转成本地时间，
+     让模型知道「什么时候完成的」，而不是只知道「这个周期里完成了」 */
+  completed_at: string
 }
 
 /* 两种快照的公共部分。status 是判别式，两种消费者靠它决定怎么渲染：
@@ -128,11 +150,11 @@ export function computeSnapshotDiff(projectId: number): SnapshotDiff {
      "YYYY-MM-DD HH:MM:SS" 的 UTC 文本，同一格式下字典序即时间序 */
   /* 带上 id：M3 的 Evidence Pack 要拿 `task:<id>` 做证据引用，
      只有标题的话重名任务分不清，也没法进白名单（docs/Agent设计规范.md 2.4） */
-  const completedTasks = selectCompletedTasks.all(
+  const completedTasks = selectTasksCompletedBetween(
     projectId,
     previous.created_at,
     current.created_at
-  ) as DiffTask[]
+  )
   const addedTasks = countAddedTasks.get(
     projectId,
     previous.created_at,
