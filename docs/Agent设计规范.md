@@ -174,6 +174,10 @@ export interface PlanMilestone {
   days_left: number | null        // 相对 local_now，负数为已逾期
   done_criteria: string | null
   updated_at: string              // 项目时区本地时间
+  total_tasks: number             // 该里程碑下全部有效任务（不含 cancelled）
+  completed_tasks: number         // status = 'done'
+  not_started_tasks: number
+  in_progress_tasks: number       // blocked 只进 total，相减即得
 }
 
 export interface PlanTask {
@@ -259,7 +263,7 @@ export interface CorrectionEvidence {
 | `plan_snapshot.completion_rate.current` | `utils/stats.ts` | 已完成权重 ÷ 非取消权重；分母为 0 时 0 |
 | `plan_snapshot.completion_rate.previous` | `reviews.plan_snapshot` | 取 `review_window` 起点那条快照上**最早**的一份报告里记的完成率（反馈重评挂同一快照，后写的那份已不是快照时刻的数）。首次审查、起点快照没有报告、老数据解析不了时为 `null`；不从 `tasks` 反推（`completed_at` 撤回即清空，反推出来的数会悄悄偏开） |
 | `plan_snapshot.recently_completed` | `tasks` | `status = 'done'` 且 `completed_at` 落在 `review_window` 内（左开右闭）。区间和 `review_window` 用同一对 UTC 原文查库，`completed_at` 再经 `toLocalIn` 转本地时间。首次审查（起点为 null）恒为 `[]`。**包内唯一的完成清单**，`diff` 里不再有一份副本 |
-| `plan_snapshot.milestones` | `milestones` | 只取 `status != 'done'`；`days_left` 与提醒路由的 `daysUntil` 同一算法 |
+| `plan_snapshot.milestones` | `milestones` + `tasks` | 只取 `status != 'done'`；`days_left` 与提醒路由的 `daysUntil` 同一算法。`total_tasks` / `completed_tasks` / `not_started_tasks` / `in_progress_tasks` 按该里程碑下**全部**有效任务（不含 `cancelled`）在内存里聚合，与 `buildPlan` 同一次查询、同一份行；**不是** `plan_snapshot.tasks` 那个漏斗子集的计数——漏斗不收集 `done`，按子集数会把「已完成 1 个」数成「均未开始」 |
 | `plan_snapshot.stats` | `tasks` | 全项目有效任务（`cancelled` 不进任何一项）。逾期按 `days_left < 0` 判，不在 SQL 里比日期字符串——`due_date` 被手改成 `2026/10/01` 这类格式时字符串比大小会给出一个看似正常的错答案 |
 | `plan_snapshot.tasks` | `tasks` | 漏斗筛出的核心任务（规则见 2.5），**不是全集**。`done` 是历史事实，完成率里已算过、`recently_completed` 负责交代本周期新完成的那部分；`cancelled` 不参与完成率，放进去只会诱导模型重算 |
 | `git_evidence.latest_snapshot` | `snapshots` | 最新一条，成功失败都算；`commits` 恒为空，不传历史提交 |

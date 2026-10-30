@@ -125,6 +125,15 @@ export interface PlanMilestone {
   days_left: number | null // 相对 local_now，负数为已逾期
   done_criteria: string | null
   updated_at: string // 项目时区本地时间
+
+  /* 该里程碑下**全部有效任务**的计数（不含 cancelled，口径同 PlanStats），
+     和 plan_snapshot.tasks 那个漏斗子集无关。堵的是「其下任务均未开始」：
+     漏斗不收集 done，里程碑下的已完成任务在 tasks 里根本不存在，模型数
+     tasks 只会得出「一个都没开始」。受阻的没单列，numbers 相减即得 */
+  total_tasks: number
+  completed_tasks: number
+  not_started_tasks: number
+  in_progress_tasks: number
 }
 
 export interface PlanTask {

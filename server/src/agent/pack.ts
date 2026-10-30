@@ -259,10 +259,26 @@ function toDiffEvidence(
   }
 }
 
+/* 里程碑下的任务计数。和 PlanStats 同一口径：cancelled 不进来，
+   done 进来（它正是要堵住「其下任务均未开始」的那一项），blocked 只算进
+   total、不单列——数量一定少，相减就得到 */
+type MilestoneTaskCounts = Pick<
+  PlanMilestone,
+  'total_tasks' | 'completed_tasks' | 'not_started_tasks' | 'in_progress_tasks'
+>
+
+const EMPTY_MILESTONE_COUNTS: MilestoneTaskCounts = {
+  total_tasks: 0,
+  completed_tasks: 0,
+  not_started_tasks: 0,
+  in_progress_tasks: 0,
+}
+
 function toPlanMilestones(
   projectId: number,
   today: string,
-  timezone: string | null
+  timezone: string | null,
+  taskCounts: Map<number, MilestoneTaskCounts>
 ): PlanMilestone[] {
   const rows = selectPendingMilestones.all(
     projectId,
@@ -278,17 +294,24 @@ function toPlanMilestones(
     projectId
   )
 
-  return rows.map((row) => ({
-    source_id: `milestone:${row.id}`,
-    title: row.title,
-    /* 状态白名单在写入端（routes/milestones.ts），这里只做类型收窄 */
-    status: row.status as MilestoneStatus,
-    due_date: row.due_date,
-    days_left:
-      row.due_date === null ? null : daysUntil(today, row.due_date),
-    done_criteria: row.done_criteria,
-    updated_at: toLocalIn(timezone, row.updated_at),
-  }))
+  return rows.map((row) => {
+    /* 里程碑下一条有效任务都没有时给 0 / 0 / 0 / 0，不留 undefined：
+       模型看到缺失字段只会跳过，看到 0 才会写「其下暂无任务」 */
+    const counts = taskCounts.get(row.id) ?? EMPTY_MILESTONE_COUNTS
+
+    return {
+      source_id: `milestone:${row.id}`,
+      title: row.title,
+      /* 状态白名单在写入端（routes/milestones.ts），这里只做类型收窄 */
+      status: row.status as MilestoneStatus,
+      due_date: row.due_date,
+      days_left:
+        row.due_date === null ? null : daysUntil(today, row.due_date),
+      done_criteria: row.done_criteria,
+      updated_at: toLocalIn(timezone, row.updated_at),
+      ...counts,
+    }
+  })
 }
 
 /* 任务行 + 算好的剩余天数。days_left 在漏斗和统计里要用好几次，
@@ -443,13 +466,45 @@ function toPlanTask(row: TaskWithDays, timezone: string | null): PlanTask {
   }
 }
 
-/* 计划的全部内容：大盘统计 + 核心任务。一次查库、一次算 days_left，
-   统计和漏斗不会因为两次查询之间数据变了而对不上 */
+/* 每个里程碑下的任务计数（口径见 MilestoneTaskCounts）。
+   必须按全量 rows 算，不能按漏斗筛出的 picked 算：done 的任务一条都进不了
+   漏斗，按子集数出来的「未开始 = 全部」正是要修的 bug。
+   milestone_id 为 NULL 的任务（里程碑被删后置空）只进大盘 stats，不归属任何里程碑 */
+function computeMilestoneCounts(
+  rows: TaskWithDays[]
+): Map<number, MilestoneTaskCounts> {
+  const counts = new Map<number, MilestoneTaskCounts>()
+
+  for (const row of rows) {
+    if (row.milestone_id === null) continue
+
+    let entry = counts.get(row.milestone_id)
+    if (entry === undefined) {
+      entry = { ...EMPTY_MILESTONE_COUNTS }
+      counts.set(row.milestone_id, entry)
+    }
+
+    entry.total_tasks += 1
+    if (row.status === 'done') entry.completed_tasks += 1
+    else if (row.status === 'not_started') entry.not_started_tasks += 1
+    else if (row.status === 'in_progress') entry.in_progress_tasks += 1
+  }
+
+  return counts
+}
+
+/* 计划的全部内容：大盘统计 + 核心任务 + 每个里程碑的任务计数。
+   一次查库、一次算 days_left，统计、漏斗和里程碑计数不会因为两次查询
+   之间数据变了而对不上 */
 function buildPlan(
   projectId: number,
   today: string,
   timezone: string | null
-): { stats: PlanStats; tasks: PlanTask[] } {
+): {
+  stats: PlanStats
+  tasks: PlanTask[]
+  milestoneCounts: Map<number, MilestoneTaskCounts>
+} {
   const rows = (selectValidTasks.all(projectId) as TaskRow[]).map((row) => ({
     ...row,
     days_left:
@@ -461,6 +516,7 @@ function buildPlan(
     tasks: selectFocusTasks(rows, projectId).map((row) =>
       toPlanTask(row, timezone)
     ),
+    milestoneCounts: computeMilestoneCounts(rows),
   }
 }
 
@@ -837,7 +893,12 @@ export async function buildEvidencePack(
         previous: previousCompletionRate(windowResult.startSnapshotId),
       },
       recently_completed: completedTasks,
-      milestones: toPlanMilestones(projectId, today, timezone),
+      milestones: toPlanMilestones(
+        projectId,
+        today,
+        timezone,
+        plan.milestoneCounts
+      ),
       /* 漏斗筛出的核心任务，不是全集；全量口径看上面的 stats */
       tasks: plan.tasks,
     },
