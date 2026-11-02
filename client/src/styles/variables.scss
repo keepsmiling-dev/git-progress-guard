@@ -47,6 +47,15 @@ $color-warning: #d97706;
 $color-danger: #d92d20;
 $color-info: #86909c;
 
+// 近 14 天活动热力图四档底色。
+// none 那档和 $color-hover-bg 同值，但语义不同（那边是 hover 底色，
+// 这里是「这天没动」），所以不借用那个名字：以后 $color-hover-bg 调色，
+// 热力图不该被牵连改掉。high 直接用成功色，和状态语义保持一致
+$color-heat-none: #f2f3f5;
+$color-heat-low: #d9f0e2;
+$color-heat-mid: #8ed4a8;
+$color-heat-high: $color-success;
+
 // 仓库小方块
 $color-repo-dot: #1a7f4b;
 

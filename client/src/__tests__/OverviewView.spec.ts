@@ -4,6 +4,8 @@ import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Router } from 'vue-router'
+import { getHeatmap } from '@/api/heatmap'
+import type { Heatmap } from '@/api/heatmap'
 import { getProjectsOverview } from '@/api/projects'
 import type { OverviewItem } from '@/api/projects'
 import OverviewView from '@/views/OverviewView.vue'
@@ -12,7 +14,11 @@ import OverviewView from '@/views/OverviewView.vue'
    不 mock 的话测试会去打 localhost:3000，结果取决于后端有没有起 */
 vi.mock('@/api/projects', () => ({ getProjectsOverview: vi.fn() }))
 
+/* 热力图同理：onMounted 里会调一次 getHeatmap */
+vi.mock('@/api/heatmap', () => ({ getHeatmap: vi.fn() }))
+
 const mockGetProjects = vi.mocked(getProjectsOverview)
+const mockGetHeatmap = vi.mocked(getHeatmap)
 
 /* 路由匹配到就要渲染，给个什么都不画的空组件占位。
    用 render 而不是 template 字符串：测试里跑的是不含模板编译器的
@@ -87,6 +93,23 @@ function makeProject(overrides: Partial<OverviewItem> = {}): OverviewItem {
   }
 }
 
+/* 热力图的默认返回：不跨月的一组 14 天，加上覆盖四档的分档值。
+   要测加载 / 失败 / 空态的用例自己覆盖 mockGetHeatmap */
+const HEATMAP_DAYS = [
+  '2026-10-15', '2026-10-16', '2026-10-17', '2026-10-18', '2026-10-19',
+  '2026-10-20', '2026-10-21', '2026-10-22', '2026-10-23', '2026-10-24',
+  '2026-10-25', '2026-10-26', '2026-10-27', '2026-10-28',
+]
+const HEATMAP_ACTIVITIES = [0, 1, 3, 0, 5, 7, 2, 1, 3, 0, 2, 6, 4, 3]
+
+function makeHeatmap(overrides: Partial<Heatmap> = {}): Heatmap {
+  return {
+    days: [...HEATMAP_DAYS],
+    activities: [...HEATMAP_ACTIVITIES],
+    ...overrides,
+  }
+}
+
 /* noUncheckedIndexedAccess 打开时，children[i] 的类型是 Element | undefined，
    取不到就直接炸，免得断言在 undefined 上静默通过 */
 function childAt(children: HTMLCollection, index: number): Element {
@@ -97,6 +120,9 @@ function childAt(children: HTMLCollection, index: number): Element {
 
 beforeEach(() => {
   mockGetProjects.mockReset()
+  /* 先 reset 再给默认值：用例里覆盖过之后不会漏到下一条 */
+  mockGetHeatmap.mockReset()
+  mockGetHeatmap.mockResolvedValue(makeHeatmap())
 })
 
 describe('标题区按钮', () => {
@@ -476,39 +502,54 @@ describe('heatmap 结构', () => {
   let wrapper: VueWrapper
 
   beforeEach(async () => {
-    /* 解构赋值要包一层括号，不然行首的 { 会被当成块语句 */
-    ;({ wrapper } = await mountLoaded([]))
+    /* 解构赋值要包一层括号，不然行首的 { 会被当成块语句。
+       要项目名做行首格，所以给一个项目，而不是空列表 */
+    ;({ wrapper } = await mountLoaded([makeProject()]))
   })
 
-  it('网格子元素数量 = 表头 15 + 数据 3×15', () => {
+  it('只渲染当前项目一行：表头 15 格 + 数据 15 格', () => {
     const grid = wrapper.get('.heatmap-grid')
-    expect(grid.element.children.length).toBe(15 + 45)
+    expect(grid.element.children.length).toBe(15 + 15)
+    /* 不是三行假数据的形态了 */
+    expect(wrapper.findAll('.heatmap-repo').length).toBe(1)
   })
 
   it('表头是 1 个月份 + 14 个日期', () => {
     expect(wrapper.findAll('.heatmap-month').length).toBe(1)
+    expect(wrapper.get('.heatmap-month').text()).toBe('10月')
     const days = wrapper.findAll('.heatmap-day').map((d) => d.text())
     expect(days).toEqual(['15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28'])
   })
 
-  it('每行首格是仓库名，之后每 15 格是下一个仓库（自动落格顺序）', () => {
+  it('跨月时月份写成「9–10月」，不冒充成第一个月', async () => {
+    mockGetHeatmap.mockResolvedValue(
+      makeHeatmap({
+        days: [
+          '2026-09-25', '2026-09-26', '2026-09-27', '2026-09-28', '2026-09-29',
+          '2026-09-30', '2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04',
+          '2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08',
+        ],
+        activities: new Array<number>(14).fill(0),
+      }),
+    )
+    const mounted = await mountLoaded([makeProject()])
+
+    expect(mounted.wrapper.get('.heatmap-month').text()).toBe('9–10月')
+  })
+
+  it('数据行首格是当前项目名，之后是 14 个方块', () => {
     const kids = wrapper.get('.heatmap-grid').element.children
 
     expect(childAt(kids, 15).className).toContain('heatmap-repo')
     expect(childAt(kids, 15).textContent).toBe('Atlas 工作台')
     expect(childAt(kids, 16).className).toContain('heatmap-cell')
-    expect(childAt(kids, 30).textContent).toBe('Moonlight API')
-    expect(childAt(kids, 45).textContent).toBe('UI 组件库')
-    expect(kids.length).toBe(60)
+    expect(kids.length).toBe(30)
   })
 
   it('分档落色正确：0→none, 1-2→low, 3-5→mid, 6+→high', () => {
     const kids = wrapper.get('.heatmap-grid').element.children
-    // Atlas 工作台：[0,1,3,0,5,7,2,1,3,0,2,6,4,3]
-    const atlas = [0, 1, 3, 0, 5, 7, 2, 1, 3, 0, 2, 6, 4, 3].map((_, i) =>
-      childAt(kids, 16 + i).className,
-    )
-    expect(atlas).toEqual([
+    const cells = HEATMAP_ACTIVITIES.map((_, i) => childAt(kids, 16 + i).className)
+    expect(cells).toEqual([
       'heatmap-cell heat-level--none', 'heatmap-cell heat-level--low',
       'heatmap-cell heat-level--mid', 'heatmap-cell heat-level--none',
       'heatmap-cell heat-level--mid', 'heatmap-cell heat-level--high',
@@ -517,6 +558,13 @@ describe('heatmap 结构', () => {
       'heatmap-cell heat-level--low', 'heatmap-cell heat-level--high',
       'heatmap-cell heat-level--mid', 'heatmap-cell heat-level--mid',
     ])
+  })
+
+  it('方块带完整日期和次数的悬停提示', () => {
+    const kids = wrapper.get('.heatmap-grid').element.children
+
+    expect(childAt(kids, 16).getAttribute('title')).toBe('2026-10-15 · 0 次活动')
+    expect(childAt(kids, 21).getAttribute('title')).toBe('2026-10-20 · 7 次活动')
   })
 
   it('图例 4 个小色块，顺序 none/low/mid/high', () => {
@@ -530,5 +578,35 @@ describe('heatmap 结构', () => {
 
   it('底部说明文字', () => {
     expect(wrapper.get('.heatmap-note').text()).toBe('颜色表示提交或任务更新次数，不参与完成率计算。')
+  })
+})
+
+describe('heatmap 状态', () => {
+  it('请求未回来时显示「加载中...」，不渲染网格', async () => {
+    mockGetProjects.mockResolvedValue([makeProject()])
+    mockGetHeatmap.mockReturnValue(new Promise(() => {}))
+    const { wrapper } = await mountOverview()
+
+    expect(wrapper.get('.block--heatmap .project-state').text()).toBe('加载中...')
+    expect(wrapper.find('.heatmap-grid').exists()).toBe(false)
+  })
+
+  it('失败时显示后端返回的中文错误', async () => {
+    mockGetProjects.mockResolvedValue([makeProject()])
+    mockGetHeatmap.mockRejectedValue(new Error('项目不存在'))
+    const { wrapper } = await mountOverview()
+    await flushPromises()
+
+    const state = wrapper.get('.block--heatmap .project-state--error')
+    expect(state.text()).toBe('项目不存在')
+    expect(wrapper.find('.heatmap-grid').exists()).toBe(false)
+  })
+
+  it('后端返回空 days 时显示「暂无活动数据」', async () => {
+    mockGetHeatmap.mockResolvedValue({ days: [], activities: [] })
+    const { wrapper } = await mountLoaded([makeProject()])
+
+    expect(wrapper.get('.block--heatmap .project-state').text()).toBe('暂无活动数据')
+    expect(wrapper.find('.heatmap-grid').exists()).toBe(false)
   })
 })

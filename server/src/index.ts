@@ -6,6 +6,7 @@ import projectsRouter from './routes/projects'
 import tasksRouter from './routes/tasks'
 import milestonesRouter from './routes/milestones'
 import statsRouter from './routes/stats'
+import heatmapRouter from './routes/heatmap'
 import reviewsRouter from './routes/reviews'
 import snapshotsRouter from './routes/snapshots'
 import diffsRouter from './routes/diffs'
@@ -26,6 +27,7 @@ app.use('/api/projects', projectsRouter)
 app.use('/api', tasksRouter)
 app.use('/api', milestonesRouter)
 app.use('/api/projects', statsRouter)
+app.use('/api/projects', heatmapRouter)
 app.use('/api/projects', reviewsRouter)
 app.use('/api/projects', snapshotsRouter)
 app.use('/api/projects', diffsRouter)

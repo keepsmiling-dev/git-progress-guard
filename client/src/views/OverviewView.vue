@@ -293,27 +293,36 @@
         <button type="button" class="card-action">查看审查记录</button>
       </header>
       <div class="card-body">
-        <!-- M1 未接后端：先用 script 里的 mockActivity 假数据。
-             表头行和三条数据行套用同一套列宽（$heatmap-columns），
-             15 列才会上下对齐 -->
-        <div class="heatmap">
-          <div class="heatmap-grid">
-            <!-- 表头：左上角是月份，后面 14 列是日期。
-                 月份和日期都是写死的展示文案，不做时间计算 -->
-            <div class="heatmap-month">{{ activityMonth }}</div>
-            <div v-for="day in activityDays" :key="day" class="heatmap-day">{{ day }}</div>
+        <!-- 四种状态互斥，按「加载 → 失败 → 空 → 网格」排优先级，同其他卡片。
+             数据来自 GET /api/projects/:id/heatmap，days 和 activities 一一对应 -->
+        <div v-if="heatmapLoading" class="project-state">加载中...</div>
+        <div v-else-if="heatmapError" class="project-state project-state--error">
+          {{ heatmapError }}
+        </div>
+        <div v-else-if="heatmapDays.length === 0" class="project-state">
+          暂无活动数据
+        </div>
 
-            <!-- 每个仓库一行：仓库名 + 14 个活动方块。
-                 15 个子元素按顺序落格，正好铺满一行 -->
-            <template v-for="repo in mockActivity" :key="repo.name">
-              <div class="heatmap-repo">{{ repo.name }}</div>
-              <div
-                v-for="(count, index) in repo.counts"
-                :key="index"
-                class="heatmap-cell"
-                :class="`heat-level--${activityLevel(count)}`"
-              ></div>
-            </template>
+        <div v-else class="heatmap">
+          <div class="heatmap-grid">
+            <!-- 表头：左上角是月份，后面 14 列是日期 -->
+            <div class="heatmap-month">{{ heatmapMonth }}</div>
+            <div v-for="day in heatmapDays" :key="day" class="heatmap-day">
+              {{ dayLabel(day) }}
+            </div>
+
+            <!-- 只渲染当前项目这一行：仓库名 + 14 个活动方块。
+                 15 个子元素按顺序落格，正好铺满一行（$heatmap-columns）。
+                 v-for 走 days 而不是 activities：两份数组一一对应，
+                 activities 少一项时也不会少渲染一个方块、把后面的列整体挪偏 -->
+            <div class="heatmap-repo">{{ project?.name ?? '—' }}</div>
+            <div
+              v-for="(day, index) in heatmapDays"
+              :key="day"
+              class="heatmap-cell"
+              :class="`heat-level--${activityLevel(heatmapActivities[index] ?? 0)}`"
+              :title="cellTitle(day, heatmapActivities[index] ?? 0)"
+            ></div>
           </div>
 
           <div class="heatmap-foot">
@@ -338,6 +347,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { getHeatmap } from '@/api/heatmap'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { getProjectsOverview, type OverviewItem } from '@/api/projects'
 import { getReminders, type Reminder } from '@/api/reminders'
@@ -815,28 +825,64 @@ async function loadWeekNodes(): Promise<void> {
 
 onMounted(loadWeekNodes)
 
-/* M1 未接后端：总览页「近 14 天活动」热力图的假数据。
-   counts 是这 14 天里每一天的「提交或任务更新次数」，只用来定方块深浅，
-   不参与完成率计算（CLAUDE.md 铁律 1：Git 活动不等于业务进度），
-   卡片底部那行说明也是写这件事 */
-interface MockActivity {
-  name: string
-  counts: number[]
+/* ---------- 近 14 天活动卡片：接 GET /api/projects/:id/heatmap ---------- */
+/* days 和 activities 下标一一对应，后端已经按项目时区把日期切好、
+   把当天的「提交数 + 任务更新数」算好（铁律 9），前端不再自己推日期 */
+const heatmapDays = ref<string[]>([])
+const heatmapActivities = ref<number[]>([])
+
+/* 和其他卡片各用一套状态，不共用：热力图取不到不该把项目表、
+   审查记录一起变成错误文字。loading 初值给 true、不给 false，
+   理由同上面那个 loading——组件挂载后会先渲染一次 */
+const heatmapLoading = ref(true)
+const heatmapError = ref('')
+
+async function loadHeatmap(): Promise<void> {
+  try {
+    const data = await getHeatmap(PROJECT_ID)
+    heatmapDays.value = data.days
+    heatmapActivities.value = data.activities
+  } catch (err) {
+    /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
+       fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
+    heatmapError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    /* 放在 finally：成功和失败都要收掉加载态 */
+    heatmapLoading.value = false
+  }
 }
 
-const mockActivity: MockActivity[] = [
-  { name: 'Atlas 工作台', counts: [0, 1, 3, 0, 5, 7, 2, 1, 3, 0, 2, 6, 4, 3] },
-  { name: 'Moonlight API', counts: [2, 0, 1, 3, 0, 0, 4, 2, 1, 0, 3, 1, 2, 0] },
-  { name: 'UI 组件库', counts: [1, 2, 0, 4, 3, 0, 1, 5, 2, 0, 1, 3, 0, 2] },
-]
+onMounted(loadHeatmap)
 
-/* 表头的月份和 14 个日期，M1 写死，不做时间计算。
-   接后端后应改成按「今天往前推 14 天」算，并且时间存 UTC、
-   界面再按项目时区展示（CLAUDE.md 铁律 9） */
-const activityMonth = '9月'
-const activityDays = [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+/* 表头左上角的月份。14 天可能跨两个月，这时写成「10–11月」，
+   不挑第一个月冒充整段——跨月后日号会从头再来，
+   只写一个月会让人以为那些「1、2、3」是上个月的 */
+const heatmapMonth = computed(() => {
+  const first = heatmapDays.value[0]
+  const last = heatmapDays.value[heatmapDays.value.length - 1]
+  if (first === undefined || last === undefined) return ''
+  const firstMonth = Number(first.slice(5, 7))
+  const lastMonth = Number(last.slice(5, 7))
+  return firstMonth === lastMonth ? `${firstMonth}月` : `${firstMonth}–${lastMonth}月`
+})
 
-/* 活动量分档，四档对应四个底色。只影响观感，不参与任何计算 */
+/* 日期列只显示日号：完整日期太长，14 列里放不下；
+   年月由左上角那格交代。格式不对时原样显示，不猜 */
+function dayLabel(day: string): string {
+  const match = /^\d{4}-\d{2}-(\d{2})$/.exec(day)
+  const dayPart = match?.[1]
+  return dayPart === undefined ? day : String(Number(dayPart))
+}
+
+/* 方块悬停提示：完整日期 + 当天的活跃次数。
+   颜色分档只有四档，这个提示是核对某一天深浅是否准确的入口 */
+function cellTitle(day: string, count: number): string {
+  return `${day} · ${count} 次活动`
+}
+
+/* 活动量分档，四档对应四个底色。只影响观感，不参与任何计算。
+   用固定阈值而不是按窗口内最大值缩放：同一份数据每次打开看到的深浅一致，
+   换了项目也不会因为「这几天都比较闲」而把低值也染成深色 */
 type ActivityLevel = 'none' | 'low' | 'mid' | 'high'
 
 function activityLevel(count: number): ActivityLevel {
@@ -1606,18 +1652,8 @@ $timeline-cap-height: 280px;
 
 /* ---------- 近 14 天活动卡片（热力图） ---------- */
 /* 15 列：仓库名固定 120px + 14 个日期各 1fr。
-   表头行和三条数据行共用这一套，列对齐只取决于这一处 */
+   表头行和下面的数据行共用这一套，列对齐只取决于这一处 */
 $heatmap-columns: 120px repeat(14, 1fr);
-
-/* 四档活动量底色。四档是一组，写在一起才不会改一档漏一档。
-   零活动那档 #f2f3f5 和全局的 $color-hover-bg 同值，但语义不同
-   （那边是 hover 底色，这边是「这天没动」），所以不借用那个名字：
-   以后 $color-hover-bg 调色，热力图不该被牵连改掉 */
-$heat-level-none: #f2f3f5;
-$heat-level-low: #d9f0e2;
-$heat-level-mid: #8ed4a8;
-/* 最深一档直接用全局的成功色 */
-$heat-level-high: $color-success;
 
 /* 内边距挂在这里而不是 .card-body：热力图不是通栏表格，四周要留白，
    但卡片底部那行说明也该落在这圈留白里 */
@@ -1658,21 +1694,22 @@ $heat-level-high: $color-success;
   border-radius: 2px;
 }
 
-/* 四档底色。方块和图例小色块共用这四个类，颜色只写一遍 */
+/* 四档底色。方块和图例小色块共用这四个类，颜色只写一遍；
+   色值统一在 variables.scss 里定义 */
 .heat-level--none {
-  background: $heat-level-none;
+  background: $color-heat-none;
 }
 
 .heat-level--low {
-  background: $heat-level-low;
+  background: $color-heat-low;
 }
 
 .heat-level--mid {
-  background: $heat-level-mid;
+  background: $color-heat-mid;
 }
 
 .heat-level--high {
-  background: $heat-level-high;
+  background: $color-heat-high;
 }
 
 /* 底部一行：左边说明、右边图例，两端对齐 */
