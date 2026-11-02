@@ -25,14 +25,20 @@
 
         <div class="repo-list">
           <div
-            v-for="repo in repos"
-            :key="repo"
+            v-for="project in projects"
+            :key="project.id"
             class="repo-item"
-            :class="{ 'repo-item--active': repo === selectedRepo }"
-            @click="selectedRepo = repo"
+            :class="{ 'repo-item--active': project.id === activeProjectId }"
+            @click="openProject(project.id)"
           >
             <span class="repo-dot"></span>
-            <span class="repo-name">{{ repo }}</span>
+            <span class="repo-name">{{ project.name }}</span>
+          </div>
+
+          <!-- 空态：等加载完再判断，否则挂载瞬间会先闪一下「暂无仓库」。
+               加载失败时不给「暂无仓库」——那会让人以为库里真没项目 -->
+          <div v-if="!repoLoading && projects.length === 0" class="repo-empty">
+            {{ repoError ? '仓库加载失败' : '暂无仓库' }}
           </div>
         </div>
       </div>
@@ -85,12 +91,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { Icon as VanIcon, Tabbar as VanTabbar, TabbarItem as VanTabbarItem } from 'vant'
 import 'vant/es/icon/style/index'
 import 'vant/es/tabbar/style/index'
 import 'vant/es/tabbar-item/style/index'
+
+import { getProjects, type Project } from '@/api/projects'
 
 /* 菜单项：路由名 + 图标。显示的文字不写在这里，统一从路由的 meta.title 取
    （router/index.ts）——侧栏和面包屑说的是同一件事，两边各存一份中文，
@@ -98,9 +106,10 @@ import 'vant/es/tabbar-item/style/index'
 interface MenuItem {
   name: string
   icon: string
-  /* 带参数的路由（/projects/:id）。M1 先写死占位 id——
-     左侧栏的仓库列表还是占位的（repos），选中项没有真的跟项目 id 对上。
-     TODO(M2): 仓库列表接 GET /api/projects，这个 id 改成跟着选中仓库走。
+  /* 带参数的路由（/projects/:id）。注意「项目详情」这一项仍写死 id 1：
+     仓库列表已经接了真实项目（下方 projects），从仓库点进去能到对应项目，
+     但点菜单里的「项目详情」永远回项目 1。
+     TODO: 这个 id 改成跟当前项目走（activeProjectId 或列表第一个项目）。
      审查报告菜单落到列表页（/report），不带 id；单条报告由列表项跳转 */
   params?: { id: number }
 }
@@ -133,13 +142,44 @@ const tabs: TabItem[] = [
   { name: 'settings', icon: 'setting-o', label: '设置' },
 ]
 
-const repos = ['Atlas 工作台', 'Moonlight API', 'UI 组件库']
-
-// 占位选中态：M1 未接后端，先本地维护，默认选中第一个
-const selectedRepo = ref(repos[0])
-
 const route = useRoute()
 const router = useRouter()
+
+/* ---------- 仓库列表（GET /api/projects） ---------- */
+
+const projects = ref<Project[]>([])
+const repoLoading = ref(true)
+const repoError = ref('')
+
+async function loadProjects(): Promise<void> {
+  repoLoading.value = true
+  try {
+    projects.value = await getProjects()
+    repoError.value = ''
+  } catch (err) {
+    /* 侧栏是每个页面都在的常驻布局：请求失败只让这一段空着，
+       不能让异常冒出去影响菜单、面包屑和内容区的渲染。
+       具体原因留在控制台，界面只给一句「加载失败」 */
+    repoError.value = err instanceof Error ? err.message : String(err)
+    console.error('加载仓库列表失败：', repoError.value)
+  } finally {
+    repoLoading.value = false
+  }
+}
+
+onMounted(loadProjects)
+
+/* 当前是否停在某个项目的详情页。只有 /projects/:id 这条路由带 id，
+   其余页面 route.params.id 是 undefined，Number(undefined) 得 NaN，
+   不会误命中任何 project.id */
+const activeProjectId = computed(() => {
+  const id = route.params.id
+  return typeof id === 'string' ? Number(id) : Number.NaN
+})
+
+function openProject(id: number): void {
+  router.push({ name: 'detail', params: { id } })
+}
 
 /* 补上显示文字。这里按名字查路由表，不能用 route.meta——菜单要的是「别的
    路由」的标题，不是当前路由的。名字写错时 resolve 直接抛错（消息是
@@ -289,6 +329,14 @@ const today = new Date().toLocaleDateString('zh-CN')
   height: 8px;
   background: $color-repo-dot;
   border-radius: 2px;
+}
+
+/* 空态 / 加载失败。它不是可点项，不占 44px 触控行高 */
+.repo-empty {
+  padding: 4px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: $color-text-secondary;
 }
 
 /* 侧栏底部用户信息 */
