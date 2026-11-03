@@ -294,35 +294,45 @@
       </header>
       <div class="card-body">
         <!-- 四种状态互斥，按「加载 → 失败 → 空 → 网格」排优先级，同其他卡片。
-             数据来自 GET /api/projects/:id/heatmap，days 和 activities 一一对应 -->
+             数据来自 GET /api/heatmap：days 是所有项目共用的日期轴，
+             projects 一行一个启用中的项目，row.activities 和 days 下标一一对应 -->
         <div v-if="heatmapLoading" class="project-state">加载中...</div>
         <div v-else-if="heatmapError" class="project-state project-state--error">
           {{ heatmapError }}
         </div>
-        <div v-else-if="heatmapDays.length === 0" class="project-state">
+        <div v-else-if="heatmapProjects.length === 0" class="project-state">
           暂无活动数据
         </div>
 
         <div v-else class="heatmap">
-          <div class="heatmap-grid">
-            <!-- 表头：左上角是月份，后面 14 列是日期 -->
-            <div class="heatmap-month">{{ heatmapMonth }}</div>
-            <div v-for="day in heatmapDays" :key="day" class="heatmap-day">
-              {{ dayLabel(day) }}
-            </div>
+          <!-- 项目多时在这里面纵向滚动（只露出 3 行 + 表头），
+               底部说明和图例不跟着滚走 -->
+          <div class="heatmap-scroll">
+            <div class="heatmap-grid">
+              <!-- 表头：左上角是月份，后面 14 列是日期 -->
+              <div class="heatmap-month">{{ heatmapMonth }}</div>
+              <div v-for="day in heatmapDays" :key="day" class="heatmap-day">
+                {{ dayLabel(day) }}
+              </div>
 
-            <!-- 只渲染当前项目这一行：仓库名 + 14 个活动方块。
-                 15 个子元素按顺序落格，正好铺满一行（$heatmap-columns）。
-                 v-for 走 days 而不是 activities：两份数组一一对应，
-                 activities 少一项时也不会少渲染一个方块、把后面的列整体挪偏 -->
-            <div class="heatmap-repo">{{ project?.name ?? '—' }}</div>
-            <div
-              v-for="(day, index) in heatmapDays"
-              :key="day"
-              class="heatmap-cell"
-              :class="`heat-level--${activityLevel(heatmapActivities[index] ?? 0)}`"
-              :title="cellTitle(day, heatmapActivities[index] ?? 0)"
-            ></div>
+              <!-- 一行一个项目：仓库名 + 14 个活动方块。
+                   15 个子元素按顺序落格，正好铺满一行（$heatmap-columns）；
+                   每一行都走同一份 days，所以第一列和后面 14 列天然对齐。
+                   v-for 走 days 而不是 activities：两份数组一一对应，
+                   activities 少一项时也不会少渲染一个方块、把后面的列整体挪偏 -->
+              <template v-for="row in heatmapProjects" :key="row.project_id">
+                <div class="heatmap-repo" :title="row.project_name">
+                  {{ row.project_name }}
+                </div>
+                <div
+                  v-for="(day, index) in heatmapDays"
+                  :key="`${row.project_id}-${day}`"
+                  class="heatmap-cell"
+                  :class="`heat-level--${activityLevel(row.activities[index] ?? 0)}`"
+                  :title="cellTitle(day, row.activities[index] ?? 0)"
+                ></div>
+              </template>
+            </div>
           </div>
 
           <div class="heatmap-foot">
@@ -347,7 +357,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { getHeatmap } from '@/api/heatmap'
+import { getHeatmap, type HeatmapProject } from '@/api/heatmap'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { getProjectsOverview, type OverviewItem } from '@/api/projects'
 import { getReminders, type Reminder } from '@/api/reminders'
@@ -805,7 +815,7 @@ const hasMore = computed(() => hiddenCount.value > 0)
 /* 出口行整行跳计划页。写成具名函数而不是内联 @click="router.push(...)"，
    理由同 goAddProject */
 function goPlan(): void {
-  router.push('/plan')
+  router.push({ name: 'plan', params: { id: projectId.value } })
 }
 
 /* 两个接口并发取，各自回来各自赋值——谁先到都不影响结果 */
@@ -830,11 +840,12 @@ async function loadWeekNodes(): Promise<void> {
 }
 
 
-/* ---------- 近 14 天活动卡片：接 GET /api/projects/:id/heatmap ---------- */
-/* days 和 activities 下标一一对应，后端已经按项目时区把日期切好、
-   把当天的「提交数 + 任务更新数」算好（铁律 9），前端不再自己推日期 */
+/* ---------- 近 14 天活动卡片：接 GET /api/heatmap ---------- */
+/* days 是所有启用项目共用的一套日期轴，projects 一行一个项目；
+   row.activities 和 days 下标一一对应。日期怎么切、「提交数 + 任务更新数」
+   怎么算都在后端（铁律 9），前端不再自己推日期 */
 const heatmapDays = ref<string[]>([])
-const heatmapActivities = ref<number[]>([])
+const heatmapProjects = ref<HeatmapProject[]>([])
 
 /* 和其他卡片各用一套状态，不共用：热力图取不到不该把项目表、
    审查记录一起变成错误文字。loading 初值给 true、不给 false，
@@ -844,10 +855,11 @@ const heatmapError = ref('')
 
 async function loadHeatmap(): Promise<void> {
   heatmapLoading.value = true
+  heatmapError.value = ''
   try {
-    const data = await getHeatmap(projectId.value)
+    const data = await getHeatmap()
     heatmapDays.value = data.days
-    heatmapActivities.value = data.activities
+    heatmapProjects.value = data.projects
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
        fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
@@ -858,17 +870,23 @@ async function loadHeatmap(): Promise<void> {
   }
 }
 
-/* 当前项目变了，四张跟着项目走的卡片一起重取。
-   immediate 同时顶替原来四处 onMounted。
+/* 热力图列的是全部启用项目，和当前选中哪个无关——切换项目时重新拉一次
+   只会拿到同一份数据，所以不放进下面那个 projectId 的 watch。
+   挂载时取一次；从添加项目页回来会重新挂载，也会跟着刷新 */
+onMounted(() => {
+  void loadHeatmap()
+})
+
+/* 当前项目变了，三张跟着项目走的卡片一起重取。
+   immediate 同时顶替原来三处 onMounted。
    项目表格本身（getProjectsOverview）不在这里：它列的是所有项目，
-   和「当前选中哪个」无关 */
+   和「当前选中哪个」无关；热力图同理，见上面的 onMounted */
 watch(
   projectId,
   () => {
     void loadReviews()
     void loadReminders()
     void loadWeekNodes()
-    void loadHeatmap()
   },
   { immediate: true },
 )
@@ -1671,8 +1689,18 @@ $timeline-cap-height: 280px;
 
 /* ---------- 近 14 天活动卡片（热力图） ---------- */
 /* 15 列：仓库名固定 120px + 14 个日期各 1fr。
-   表头行和下面的数据行共用这一套，列对齐只取决于这一处 */
+   表头行和下面的每一行共用这一套，列对齐只取决于这一处 */
 $heatmap-columns: 120px repeat(14, 1fr);
+
+/* 行高和间距都固定：项目名过长时只省略，不换行撑高某一行，
+   否则后面的行会跟着错位 */
+$heatmap-cell-height: 20px;
+$heatmap-gap: 4px;
+$heatmap-head-height: 16px;
+
+/* 卡片内最多露出表头 + 3 行项目，第 4 行起在 .heatmap-scroll 里滚动。
+   项目数由用户决定，铺开多少行会把总览页撑长，所以给一个固定上限 */
+$heatmap-visible-rows: 3;
 
 /* 内边距挂在这里而不是 .card-body：热力图不是通栏表格，四周要留白，
    但卡片底部那行说明也该落在这圈留白里 */
@@ -1680,19 +1708,49 @@ $heatmap-columns: 120px repeat(14, 1fr);
   padding: 12px 16px;
 }
 
+/* 表头 + 3 行的高度。滚动发生在这里，底部说明和图例不跟着滚走 */
+.heatmap-scroll {
+  max-height: calc(
+    #{$heatmap-head-height} + #{$heatmap-visible-rows} *
+      (#{$heatmap-cell-height} + #{$heatmap-gap})
+  );
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: $color-text-disabled transparent;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: $color-text-disabled;
+    border-radius: 3px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
 .heatmap-grid {
   display: grid;
   grid-template-columns: $heatmap-columns;
   /* 方块之间 4px，行间同样 4px，三行方块才是一组而不是三片 */
-  gap: 4px;
+  gap: $heatmap-gap;
 }
 
-/* 左上角格：只有月份文字，没有方块 */
+/* 左上角格：只有月份文字，没有方块。
+   表头吸顶：项目多到要滚动时，14 列的日期仍然看得见，
+   否则滚到下面几行就分不清哪一列是哪天了 */
 .heatmap-month,
 .heatmap-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   font-size: 12px;
-  line-height: 16px;
+  line-height: $heatmap-head-height;
   color: $color-text-secondary;
+  background: $color-bg-page;
 }
 
 /* 日期水平居中；月份是仓库名那一列的标签，跟着仓库名左对齐 */
@@ -1700,16 +1758,22 @@ $heatmap-columns: 120px repeat(14, 1fr);
   text-align: center;
 }
 
-/* 仓库名。右边留 8px，别和第一个方块贴在一起 */
+/* 仓库名。定高 + 单行省略：名字再长也不改行高，14 列才能逐行对齐。
+   完整名字挂在 title 上（模板里绑定的 row.project_name） */
 .heatmap-repo {
+  height: $heatmap-cell-height;
   padding-right: 8px;
+  overflow: hidden;
   font-size: 13px;
+  line-height: $heatmap-cell-height;
   color: $color-text-primary;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 活动方块。宽度由列宽给（1fr），这里只定高度和圆角 */
 .heatmap-cell {
-  height: 20px;
+  height: $heatmap-cell-height;
   border-radius: 2px;
 }
 

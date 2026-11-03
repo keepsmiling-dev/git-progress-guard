@@ -27,7 +27,8 @@ app.use('/api/projects', projectsRouter)
 app.use('/api', tasksRouter)
 app.use('/api', milestonesRouter)
 app.use('/api/projects', statsRouter)
-app.use('/api/projects', heatmapRouter)
+/* 热力图是全局的：一行一个启用中的项目，不再挂在 /api/projects/:id 下 */
+app.use('/api', heatmapRouter)
 app.use('/api/projects', reviewsRouter)
 /* 报告详情也能只凭快照 id 打开：/api/snapshots/:snapshotId/review。
    报告页地址里没有项目 id，直接粘链接时前端不知道报告属于哪个项目 */

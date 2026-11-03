@@ -115,7 +115,13 @@ const HEATMAP_ACTIVITIES = [0, 1, 3, 0, 5, 7, 2, 1, 3, 0, 2, 6, 4, 3]
 function makeHeatmap(overrides: Partial<Heatmap> = {}): Heatmap {
   return {
     days: [...HEATMAP_DAYS],
-    activities: [...HEATMAP_ACTIVITIES],
+    projects: [
+      {
+        project_id: 1,
+        project_name: 'Atlas 工作台',
+        activities: [...HEATMAP_ACTIVITIES],
+      },
+    ],
     ...overrides,
   }
 }
@@ -517,11 +523,44 @@ describe('heatmap 结构', () => {
     ;({ wrapper } = await mountLoaded([makeProject()]))
   })
 
-  it('只渲染当前项目一行：表头 15 格 + 数据 15 格', () => {
+  it('一个项目一行：表头 15 格 + 每行 15 格', () => {
     const grid = wrapper.get('.heatmap-grid')
     expect(grid.element.children.length).toBe(15 + 15)
-    /* 不是三行假数据的形态了 */
     expect(wrapper.findAll('.heatmap-repo').length).toBe(1)
+  })
+
+  it('多个项目各占一行，行数跟着接口返回走', async () => {
+    mockGetHeatmap.mockResolvedValue(
+      makeHeatmap({
+        projects: [
+          {
+            project_id: 1,
+            project_name: 'Atlas 工作台',
+            activities: [...HEATMAP_ACTIVITIES],
+          },
+          {
+            project_id: 2,
+            project_name: 'Nebula 引擎',
+            activities: new Array<number>(14).fill(0),
+          },
+        ],
+      }),
+    )
+    const { wrapper } = await mountLoaded([makeProject()])
+
+    expect(wrapper.findAll('.heatmap-repo').map((cell) => cell.text())).toEqual([
+      'Atlas 工作台',
+      'Nebula 引擎',
+    ])
+    expect(wrapper.findAll('.heatmap-cell').length).toBe(28)
+
+    /* 第二个项目从第 30 个子元素开始（表头 15 + 第一行 15），
+       它的方块和第一行共用同一套日期列 */
+    const kids = wrapper.get('.heatmap-grid').element.children
+    expect(kids.length).toBe(15 + 15 * 2)
+    expect(childAt(kids, 30).className).toContain('heatmap-repo')
+    expect(childAt(kids, 31).className).toContain('heatmap-cell')
+    expect(childAt(kids, 31).getAttribute('title')).toBe('2026-10-15 · 0 次活动')
   })
 
   it('表头是 1 个月份 + 14 个日期', () => {
@@ -539,7 +578,13 @@ describe('heatmap 结构', () => {
           '2026-09-30', '2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04',
           '2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08',
         ],
-        activities: new Array<number>(14).fill(0),
+        projects: [
+          {
+            project_id: 1,
+            project_name: 'Atlas 工作台',
+            activities: new Array<number>(14).fill(0),
+          },
+        ],
       }),
     )
     const mounted = await mountLoaded([makeProject()])
@@ -547,7 +592,7 @@ describe('heatmap 结构', () => {
     expect(mounted.wrapper.get('.heatmap-month').text()).toBe('9–10月')
   })
 
-  it('数据行首格是当前项目名，之后是 14 个方块', () => {
+  it('数据行首格是项目名，之后是 14 个方块', () => {
     const kids = wrapper.get('.heatmap-grid').element.children
 
     expect(childAt(kids, 15).className).toContain('heatmap-repo')
@@ -612,8 +657,9 @@ describe('heatmap 状态', () => {
     expect(wrapper.find('.heatmap-grid').exists()).toBe(false)
   })
 
-  it('后端返回空 days 时显示「暂无活动数据」', async () => {
-    mockGetHeatmap.mockResolvedValue({ days: [], activities: [] })
+  it('没有启用中的项目时显示「暂无活动数据」', async () => {
+    /* 后端在没有项目时仍返回 14 天的日期轴，只是 projects 为空 */
+    mockGetHeatmap.mockResolvedValue(makeHeatmap({ projects: [] }))
     const { wrapper } = await mountLoaded([makeProject()])
 
     expect(wrapper.get('.block--heatmap .project-state').text()).toBe('暂无活动数据')
