@@ -16,13 +16,15 @@ declare module 'vue-router' {
   }
 }
 
+/* 项目相关的页面统一挂在 /projects/:id 下，项目上下文只从 URL 来。
+   单条审查报告是例外：它由快照 id 定位（/report/:id），
+   不在项目前缀下——报告自己带着 project_id，和从哪个项目进来无关 */
 export const routes: RouteRecordRaw[] = [
   {
     path: '/',
     component: MainLayout,
     children: [
-      /* 重定向这条不会成为当前路由（走完就落到 overview），
-         所以不给 title */
+      /* 根目录落到总览。总览本身是跨项目的，没有 :id */
       { path: '', redirect: '/overview' },
       {
         path: 'overview',
@@ -31,49 +33,47 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '项目总览' },
       },
       {
-        /* 项目详情是唯一「按项目进」的页面，地址里带项目 id。
-           其余页面（计划 / Git / 审查 / 提醒 / 设置）从 project store
-           读当前项目，地址不带 id，见 stores/project.ts */
         path: 'projects/:id',
         name: 'detail',
         component: () => import('@/views/DetailView.vue'),
         meta: { title: '项目详情' },
       },
       {
-        path: 'plan',
+        path: 'projects/:id/plan',
         name: 'plan',
         component: () => import('@/views/PlanView.vue'),
         meta: { title: '项目计划' },
       },
       {
-        path: 'git',
+        path: 'projects/:id/git',
         name: 'git',
         component: () => import('@/views/GitView.vue'),
         meta: { title: 'Git 审查' },
       },
       {
         /* 审查历史列表。菜单默认落到这一页，点列表项再进单次报告 */
-        path: 'report',
+        path: 'projects/:id/report',
         name: 'report',
         component: () => import('@/views/ReportView.vue'),
         meta: { title: '审查历史' },
       },
       {
         /* 单次审查报告详情，地址里带快照 id（snapshots 表主键），
-           例如 /report/28。M2 还没有 reviews 表数据，详情页内容仍是占位 */
+           例如 /report/28。刻意不加项目前缀：报告归属由接口校验，
+           一个报告地址在哪个项目下打开都是同一份 */
         path: 'report/:id',
         name: 'report-detail',
         component: () => import('@/views/ReportDetailView.vue'),
         meta: { title: '审查报告' },
       },
       {
-        path: 'reminder',
+        path: 'projects/:id/reminder',
         name: 'reminder',
         component: () => import('@/views/ReminderView.vue'),
         meta: { title: '提醒' },
       },
       {
-        path: 'settings',
+        path: 'projects/:id/settings',
         name: 'settings',
         component: () => import('@/views/SettingsView.vue'),
         meta: { title: '设置' },
@@ -85,10 +85,23 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '添加项目' },
       },
       {
-        path: 'status-example',
+        /* 状态示例本身不依赖具体项目，但统一放进项目前缀下，
+           从侧栏进入时 URL 和当前项目保持一致 */
+        path: 'projects/:id/status',
         name: 'status-example',
         component: () => import('@/views/StatusExampleView.vue'),
         meta: { title: '状态示例' },
+      },
+      {
+        path: 'not-found',
+        name: 'not-found',
+        component: () => import('@/views/NotFoundView.vue'),
+        meta: { title: '页面不存在' },
+      },
+      {
+        /* 未登记的地址一律落到友好的 404，而不是白屏 */
+        path: ':pathMatch(.*)*',
+        redirect: '/not-found',
       },
     ],
   },
@@ -97,6 +110,20 @@ export const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
+})
+
+/* 地址里的 id 必须是正整数。/projects/abc/plan 这种连请求都发不出去的
+   地址在这里就挡掉，别让组件拿 NaN 去拼接口路径。
+   数字但项目不存在的 id（/projects/999/plan）放行：各页面会收到
+   后端的 404 并在自己的错误态里显示「项目不存在」 */
+router.beforeEach((to) => {
+  const raw = to.params.id
+  if (raw === undefined) return true
+
+  const id = Number(raw)
+  if (Number.isInteger(id) && id > 0) return true
+
+  return { name: 'not-found' }
 })
 
 export default router

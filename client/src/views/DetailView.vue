@@ -802,7 +802,7 @@ const hiddenCount = computed(() => Math.max(milestoneTasks.value.length - MAX_TA
 /* 出口行整行跳计划页。写成具名函数而不是内联 @click="router.push(...)"：
    模板里留一个动词，改跳转目标只动这一处（同 OverviewView 的 goPlan） */
 function goPlan(): void {
-  router.push('/plan')
+  router.push({ name: 'plan', params: { id: projectId.value } })
 }
 
 /* 状态用英文枚举、界面映射中文（CLAUDE.md 铁律 10），

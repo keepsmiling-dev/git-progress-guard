@@ -1,9 +1,9 @@
-/* 全局的「当前项目」。侧栏、项目详情、计划 / Git / 审查 / 提醒 / 设置
-   都从这一份取 id，不再各自写死项目 1。
+/* 全局的「当前项目」。项目相关页面的 id 以地址里的 /projects/:id 为准，
+   这个 store 是地址之外的共享镜像：侧栏用它拼接各菜单的 URL，
+   跨项目的页面（总览 / 添加项目）用它记住「上次在哪个项目」。
 
-   为什么不把 id 也放进路由：计划、Git、审查这些页面本来就是「当前项目的某一面」，
-   路由再存一份 id 就多了一个和 store 不同步的来源。只有项目详情页天然带 id
-   （/projects/:id），它负责把地址里的 id 写回这里；其余页面只读不写。 */
+   MainLayout 监听路由参数，把地址里的 id 写回这里；页面组件读路由参数，
+   不依赖 store 是否已经同步。这样复制链接直接打开也能落到正确的项目。 */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { getProjects, type Project } from '@/api/projects'

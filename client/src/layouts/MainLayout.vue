@@ -13,6 +13,7 @@
             :key="item.name"
             :to="{ name: item.name, params: item.params }"
             class="menu-item"
+            :class="{ 'menu-item--active': isMenuActive(item.name) }"
           >
             <van-icon :name="item.icon" class="menu-item-icon" />
             <span>{{ item.label }}</span>
@@ -81,7 +82,7 @@
       <van-tabbar-item
         v-for="tab in tabs"
         :key="tab.name"
-        :to="{ name: tab.name }"
+        :to="{ name: tab.name, params: tab.params }"
         :icon="tab.icon"
       >
         {{ tab.label }}
@@ -91,7 +92,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { Icon as VanIcon, Tabbar as VanTabbar, TabbarItem as VanTabbarItem } from 'vant'
@@ -103,26 +104,26 @@ import { useProjectStore } from '@/stores/project'
 
 /* 菜单项：路由名 + 图标。显示的文字不写在这里，统一从路由的 meta.title 取
    （router/index.ts）——侧栏和面包屑说的是同一件事，两边各存一份中文，
-   改一处漏一处不会报错，只会让两个地方说法不一致 */
+   改一处漏一处不会报错，只会让两个地方说法不一致。
+
+   projectScoped：地址带 /projects/:id。id 在渲染时按当前项目补（见 menu），
+   总览和添加项目是跨项目的，不带 */
 interface MenuItem {
   name: string
   icon: string
-  /* 带参数的路由（/projects/:id）。只有「项目详情」用到，id 在渲染时
-     按当前项目补（见下方 menu）：
-     审查报告菜单落到列表页（/report），不带 id；单条报告由列表项跳转 */
-  params?: { id: number }
+  projectScoped?: boolean
 }
 
 const MENU_DEFS: MenuItem[] = [
   { name: 'overview', icon: 'apps-o' },
-  { name: 'detail', icon: 'orders-o' },
-  { name: 'plan', icon: 'todo-list-o' },
-  { name: 'git', icon: 'cluster-o' },
-  { name: 'report', icon: 'records-o' },
-  { name: 'reminder', icon: 'bell' },
-  { name: 'settings', icon: 'setting-o' },
+  { name: 'detail', icon: 'orders-o', projectScoped: true },
+  { name: 'plan', icon: 'todo-list-o', projectScoped: true },
+  { name: 'git', icon: 'cluster-o', projectScoped: true },
+  { name: 'report', icon: 'records-o', projectScoped: true },
+  { name: 'reminder', icon: 'bell', projectScoped: true },
+  { name: 'settings', icon: 'setting-o', projectScoped: true },
   { name: 'add-project', icon: 'plus' },
-  { name: 'status-example', icon: 'info-o' },
+  { name: 'status-example', icon: 'info-o', projectScoped: true },
 ]
 
 /* 底部导航的 4 项。label 比侧栏短（「总览」而非 meta.title 的「项目总览」）：
@@ -132,13 +133,14 @@ interface TabItem {
   name: string
   icon: string
   label: string
+  projectScoped?: boolean
 }
 
-const tabs: TabItem[] = [
+const TAB_DEFS: TabItem[] = [
   { name: 'overview', icon: 'apps-o', label: '总览' },
-  { name: 'plan', icon: 'todo-list-o', label: '计划' },
-  { name: 'git', icon: 'cluster-o', label: 'Git' },
-  { name: 'settings', icon: 'setting-o', label: '设置' },
+  { name: 'plan', icon: 'todo-list-o', label: '计划', projectScoped: true },
+  { name: 'git', icon: 'cluster-o', label: 'Git', projectScoped: true },
+  { name: 'settings', icon: 'setting-o', label: '设置', projectScoped: true },
 ]
 
 const route = useRoute()
@@ -168,16 +170,37 @@ function openProject(id: number): void {
   router.push({ name: 'detail', params: { id } })
 }
 
+/* 路由 -> 当前项目。地址里有 id 时以 URL 为准，把它写回 store，
+   这样复制链接换浏览器打开、或从侧栏点进来，全局状态都跟着地址走。
+   报告详情（/report/:id）的 id 是快照主键，不是项目 id，必须排除——
+   否则打开一份报告会把「当前项目」改成快照编号。
+
+   两个来源都监听：路由名决定这个 id 是不是项目 id，参数值决定要不要同步 */
+watch(
+  [() => route.name, () => route.params.id],
+  ([name, raw]) => {
+    if (name === 'report-detail') return
+
+    const id = Number(raw)
+    if (Number.isInteger(id) && id > 0) {
+      projectStore.setCurrentProject(id)
+    }
+  },
+  { immediate: true },
+)
+
 /* 补上显示文字。这里按名字查路由表，不能用 route.meta——菜单要的是「别的
    路由」的标题，不是当前路由的。名字写错时 resolve 直接抛错（消息是
    "No match for ..."），不是返回一条空路由，这里不兜底：
    写错的名字是配置错误，当场炸出来比侧栏静默少一行好查。
 
-   写成 computed 是因为「项目详情」的 id 跟着当前项目走：
+   写成 computed 是因为项目相关菜单的 id 跟着当前项目走：
    MENU_DEFS 只存路由名和图标，id 在每次渲染时补 */
 const menu = computed(() =>
   MENU_DEFS.map((item) => {
-    const params = item.name === 'detail' ? { id: currentProjectId.value } : item.params
+    const params = item.projectScoped
+      ? { id: currentProjectId.value }
+      : undefined
     return {
       ...item,
       params,
@@ -185,6 +208,24 @@ const menu = computed(() =>
     }
   }),
 )
+
+/* 底部导航同样按当前项目补 id */
+const tabs = computed(() =>
+  TAB_DEFS.map((tab) => ({
+    ...tab,
+    params: tab.projectScoped ? { id: currentProjectId.value } : undefined,
+  })),
+)
+
+/* 高亮按路由名判，不看路径。/projects/2 是 /projects/2/plan 的字符串前缀，
+   用路径匹配会把「项目详情」一起点亮。报告详情是列表页的子页面，
+   打开它时让「审查历史」保持高亮 */
+function isMenuActive(name: string): boolean {
+  if (name === 'report') {
+    return route.name === 'report' || route.name === 'report-detail'
+  }
+  return route.name === name
+}
 
 /* 面包屑。按 meta.title 取，不看 route.path——
    /projects/:id 这种带参数的路由，path 和菜单里写的对不上 */
@@ -264,15 +305,17 @@ const today = new Date().toLocaleDateString('zh-CN')
       background: $color-hover-bg;
     }
 
-    // vue-router 自动添加，命中当前路由
-    &.router-link-active {
+    // 按 route.name 加的高亮类（见 script 的 isMenuActive）。
+    // 不用 vue-router 自动加的 router-link-active：它按路由路径匹配，
+    // /projects/2 会把 /projects/2/plan 那一条也点亮
+    &--active {
       color: $color-primary;
       font-weight: 600;
       background: $color-primary-light;
 
       // 图标显式跟随主色。这里必须写全类名，不能写成 &-icon：
-      // 此处的 & 是 .menu-item.router-link-active，拼接会得到
-      // .menu-item.router-link-active-icon。
+      // 此处的 & 是 .menu-item.menu-item--active，拼接会得到
+      // .menu-item.menu-item--active-icon。
       // .van-icon 本身不设 color，靠 currentColor 继承也已经是主色；
       // 这里写明是为了不依赖 Vant 内部实现细节
       .menu-item-icon {
@@ -282,7 +325,7 @@ const today = new Date().toLocaleDateString('zh-CN')
 
     // 图标基础色与文字保持一致；& 在此层是 .menu-item，
     // &-icon 拼出的正是 .menu-item-icon。高亮态由上面的
-    // .menu-item.router-link-active .menu-item-icon 覆盖
+    // .menu-item.menu-item--active .menu-item-icon 覆盖
     &-icon {
       flex: 0 0 auto;
       font-size: 16px;

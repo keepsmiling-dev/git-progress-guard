@@ -265,6 +265,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Icon as VanIcon, showLoadingToast, showToast } from 'vant'
 import 'vant/es/icon/style/index'
 /* Loading Toast 的样式按需引入。外观覆盖在文件末尾那段非 scoped 的 style 里
@@ -283,11 +284,17 @@ import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 import { useProjectStore } from '@/stores/project'
 
 /* ---------- 当前项目 ---------- */
-/* 项目 id 跟着侧栏选中项走（store 是唯一来源），不再写死项目 1。
-   项目名也从同一份列表里取：侧栏已经拉过一次，这里不再为一行字多发请求 */
+/* 项目 id 从地址的 /projects/:id 取。store 只做兜底（地址没有 id 时，
+   例如总览这类跨项目页面），不再反过来决定这一页显示哪个项目。
+   项目名从 store 已拉过的列表里按 id 查，不用为一行字多发请求——
+   直接按 store.currentProject 取的话，深链接首次进入时列表还没同步，
+   会短暂显示上一个项目的名字 */
+const route = useRoute()
 const projectStore = useProjectStore()
-const projectId = computed(() => projectStore.currentProjectId)
-const repoName = computed(() => projectStore.currentProject?.name ?? '当前项目')
+const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
+const repoName = computed(
+  () => projectStore.projects.find((item) => item.id === projectId.value)?.name ?? '当前项目',
+)
 
 /* ---------- 状态 ---------- */
 /* latest 是**最近一条**快照，不论采集成功还是失败：统计方块、几张表

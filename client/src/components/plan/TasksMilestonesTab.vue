@@ -402,7 +402,6 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import NoteTip from '@/components/common/NoteTip.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
-import { useProjectStore } from '@/stores/project'
 
 /* ---------- 状态映射 ---------- */
 /* 状态值用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
@@ -455,13 +454,14 @@ function statusLabel(status: string): string {
 }
 
 /* ---------- 三个请求的加载 ---------- */
-/* 里程碑、任务、统计都挂在一个项目下，id 来自全局 store 的当前项目，
-   不再写死项目 1（见 stores/project.ts）。
+/* 里程碑、任务、统计都挂在一个项目下，id 由 PlanView 从地址的
+   /projects/:id 取出来，以 prop 传进来。这里不再读全局 store：
+   同一页显示哪个项目只由路由决定，store 的同步早晚不影响请求。
 
    它和后端是同一个前提：项目不存在时这三个接口都回 404，页面显示
    「项目不存在」而不是「还没有任务」。这正是后端不回空数组的原因 */
-const projectStore = useProjectStore()
-const projectId = computed(() => projectStore.currentProjectId)
+const props = defineProps<{ projectId: number }>()
+const projectId = computed(() => props.projectId)
 
 /* ---------- 统计方块：GET /api/projects/:id/stats ---------- */
 

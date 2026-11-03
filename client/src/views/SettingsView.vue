@@ -303,6 +303,7 @@
 /* Vant 按需引入：组件的样式要自己带进来，同 MainLayout.vue / GitView.vue。
    开关用 van-switch（移动端和桌面端同一套组件，靠尺寸和媒体查询适配） */
 import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Switch as VanSwitch } from 'vant'
 import 'vant/es/switch/style/index'
 import { getProjects, updateProject } from '@/api/projects'
@@ -330,10 +331,11 @@ const tabs: SettingsTab[] = [
 const activeTab: TabName = 'plan'
 
 /* ---------- 当前项目 ---------- */
-/* 跟着侧栏选中项走（store 是唯一来源），不再写死项目 1。
-   侧栏点仓库会跳详情页，回到设置页时按 store 里最新的选择读配置 */
+/* 项目 id 从地址的 /projects/:id 取，store 只做兜底。
+   改配置前一定读的是地址里那个项目的记录 */
+const route = useRoute()
 const projectStore = useProjectStore()
-const projectId = computed(() => projectStore.currentProjectId)
+const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
 
 /* 和 projects.cron_expression 的列默认值一致。列允许 NULL，
    调用方也允许传空，这里兜住 */

@@ -199,7 +199,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { showLoadingToast, showToast } from 'vant'
 /* Toast 的样式按需引入；外观覆盖在文件末尾那段非 scoped 的 style 里 */
 import 'vant/es/toast/style/index'
@@ -208,11 +208,12 @@ import { getReminders, type Reminder } from '@/api/reminders'
 import { runReview } from '@/api/snapshots'
 import { useProjectStore } from '@/stores/project'
 
+const route = useRoute()
 const router = useRouter()
 
-/* 当前项目跟着侧栏选中项走，不再写死项目 1 */
+/* 当前项目从地址的 /projects/:id 取，store 只做兜底 */
 const projectStore = useProjectStore()
-const projectId = computed(() => projectStore.currentProjectId)
+const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
 
 /* ---------- Tab ---------- */
 type TabName = 'pending' | 'handled' | 'all'
@@ -233,7 +234,7 @@ const tabs = computed<ReminderTab[]>(() => [
 const activeTab = ref<TabName>('pending')
 
 function goSettings(): void {
-  router.push('/settings')
+  router.push({ name: 'settings', params: { id: projectId.value } })
 }
 
 /* ---------- 项目配置（规则卡片用） ---------- */

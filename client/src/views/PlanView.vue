@@ -58,7 +58,11 @@
     <div class="tab-panel">
       <!-- 每个 Tab 是一个组件，自己不额外套一层：
            flex 的伸缩和滚动由各组件内部的根元素（.tab-content / .placeholder）负责 -->
-      <TasksMilestonesTab v-if="activeTab === 'tasks'" ref="tasksTab" />
+      <TasksMilestonesTab
+        v-if="activeTab === 'tasks'"
+        ref="tasksTab"
+        :project-id="projectId"
+      />
       <TimelineTab v-else-if="activeTab === 'timeline'" />
       <!-- 最后一条用 v-else 而不是 v-else-if="activeTab === 'changes'"：
            activeTab 的类型是 TabName 这个三值联合，前两个排掉之后
@@ -69,11 +73,22 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { useRoute } from 'vue-router'
 
 import ChangeLogTab from '@/components/plan/ChangeLogTab.vue'
 import TasksMilestonesTab from '@/components/plan/TasksMilestonesTab.vue'
 import TimelineTab from '@/components/plan/TimelineTab.vue'
+import { useProjectStore } from '@/stores/project'
+
+/* 页面级项目上下文：从地址的 /projects/:id 取，store 只做兜底。
+   三个 Tab 里只有任务与里程碑要请求接口，id 以 prop 往下传，
+   子组件不再自己去读 store——这一页显示哪个项目由路由决定 */
+const route = useRoute()
+const projectStore = useProjectStore()
+const projectId = computed(
+  () => Number(route.params.id) || projectStore.currentProjectId,
+)
 
 /* Tab 名用英文标识符存、中文放 label，界面只展示 label
    （同 CLAUDE.md 铁律 10 的做法：值用英文，界面映射中文）。

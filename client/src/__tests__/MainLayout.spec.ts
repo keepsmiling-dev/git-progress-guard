@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import MainLayout from '../layouts/MainLayout.vue'
+import { useProjectStore } from '@/stores/project'
 
 /* 侧栏挂载时会拉项目列表，不挡掉就是真去打 localhost:3000。
    这里只关心菜单图标，仓库列表给空即可 */
@@ -22,13 +23,16 @@ const stub = { template: '<div />' }
 const MENU_ROUTES = [
   { path: '/overview', name: 'overview' },
   { path: '/projects/:id', name: 'detail' },
-  { path: '/plan', name: 'plan' },
-  { path: '/git', name: 'git' },
-  { path: '/report', name: 'report' },
-  { path: '/reminder', name: 'reminder' },
-  { path: '/settings', name: 'settings' },
+  { path: '/projects/:id/plan', name: 'plan' },
+  { path: '/projects/:id/git', name: 'git' },
+  { path: '/projects/:id/report', name: 'report' },
+  { path: '/projects/:id/reminder', name: 'reminder' },
+  { path: '/projects/:id/settings', name: 'settings' },
   { path: '/add-project', name: 'add-project' },
-  { path: '/status-example', name: 'status-example' },
+  { path: '/projects/:id/status', name: 'status-example' },
+  /* 不在侧栏菜单里，但路由同步的逻辑要单独验证：
+     /report/:id 的 id 是快照主键，不能被当成项目 id */
+  { path: '/report/:id', name: 'report-detail' },
 ].map((route) => ({ ...route, component: stub, meta: { title: route.name } }))
 
 describe('MainLayout sidebar', () => {
@@ -50,5 +54,52 @@ describe('MainLayout sidebar', () => {
     expect(wrapper.findAll('.menu .menu-item .van-icon')).toHaveLength(9)
     expect(wrapper.find('.van-icon-apps-o').exists()).toBe(true)
     expect(wrapper.find('.van-icon-info-o').exists()).toBe(true)
+  })
+
+  it('地址里的项目 id 同步到 store，菜单链接跟着带 id', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: MENU_ROUTES,
+    })
+    await router.push('/projects/2/plan')
+    await router.isReady()
+
+    const pinia = createPinia()
+    const store = useProjectStore(pinia)
+    store.setCurrentProject(1)
+
+    const wrapper = mount(MainLayout, {
+      global: { plugins: [router, pinia] },
+    })
+    await flushPromises()
+
+    /* 直接打开深链接时 store 可能还停在上次的项目，MainLayout 负责按地址校正 */
+    expect(store.currentProjectId).toBe(2)
+
+    const hrefs = wrapper.findAll('.menu .menu-item').map((item) => item.attributes('href'))
+    expect(hrefs).toContain('/projects/2/plan')
+    expect(hrefs).toContain('/projects/2/git')
+    expect(hrefs).toContain('/projects/2/settings')
+    /* 总览是跨项目的，不该带 id */
+    expect(hrefs).toContain('/overview')
+  })
+
+  it('报告详情的 id 是快照主键，不写进当前项目', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: MENU_ROUTES,
+    })
+    await router.push('/report/28')
+    await router.isReady()
+
+    const pinia = createPinia()
+    const store = useProjectStore(pinia)
+    store.setCurrentProject(3)
+
+    mount(MainLayout, { global: { plugins: [router, pinia] } })
+    await flushPromises()
+
+    /* 28 是 snapshots 表主键，不是项目 id。同步逻辑必须按路由名排除这一页 */
+    expect(store.currentProjectId).toBe(3)
   })
 })

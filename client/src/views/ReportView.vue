@@ -131,18 +131,22 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { Icon as VanIcon } from 'vant'
 import 'vant/es/icon/style/index'
 import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
 import { useProjectStore } from '@/stores/project'
 
 /* ---------- 当前项目 ---------- */
-/* 跟着侧栏选中项走（store 是唯一来源），不再写死项目 1。
-   项目名也取自同一份列表，副标题不用再写死「Atlas 工作台」 */
+/* 项目 id 从地址的 /projects/:id 取，store 只做兜底。
+   项目名按 id 从 store 已拉过的列表里查——直接取 currentProject 的话，
+   深链接首次进入时列表还没同步，会短暂显示上一个项目的名字 */
+const route = useRoute()
 const projectStore = useProjectStore()
-const projectId = computed(() => projectStore.currentProjectId)
-const repoName = computed(() => projectStore.currentProject?.name ?? '当前项目')
+const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
+const repoName = computed(
+  () => projectStore.projects.find((item) => item.id === projectId.value)?.name ?? '当前项目',
+)
 
 /* 列表条数取后端上限 100。历史页要连整条修正链一起显示，
    20 / 50 条在反馈密集时会把同一家族的祖先截掉 */

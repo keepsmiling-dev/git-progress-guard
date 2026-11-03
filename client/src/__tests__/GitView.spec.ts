@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createPinia } from 'pinia'
+import { defineComponent } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { mount, flushPromises } from '@vue/test-utils'
 import { getSnapshots, runReview } from '@/api/snapshots'
 import { ApiError } from '@/api/error'
@@ -46,8 +48,20 @@ const mockRunReview = vi.mocked(runReview)
 /* 一条快照都没有的初始形态：够把页面渲染起来，用例只关心按钮那条路径 */
 async function mountGit() {
   mockGetSnapshots.mockResolvedValue([])
-  /* 页面从 project store 取当前项目，没有 pinia 时 useProjectStore 直接抛错 */
-  const wrapper = mount(GitView, { global: { plugins: [createPinia()] } })
+
+  /* 页面从地址的 /projects/:id 取项目，没有路由时 useRoute 拿不到参数 */
+  const blank = defineComponent({ render: () => null })
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/projects/:id/git', name: 'git', component: blank }],
+  })
+  await router.push('/projects/1/git')
+  await router.isReady()
+
+  /* pinia 仍要装：页面用 store 查项目名 */
+  const wrapper = mount(GitView, {
+    global: { plugins: [router, createPinia()] },
+  })
   await flushPromises()
   return wrapper
 }

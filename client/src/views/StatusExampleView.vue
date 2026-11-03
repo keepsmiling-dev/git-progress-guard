@@ -171,18 +171,21 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { showLoadingToast, showToast } from 'vant'
 /* Toast 的样式按需引入；外观覆盖在文件末尾那段非 scoped 的 style 里 */
 import 'vant/es/toast/style/index'
 import { runReview } from '@/api/snapshots'
 import { useProjectStore } from '@/stores/project'
 
+const route = useRoute()
 const router = useRouter()
 
-/* 重试采集落在当前选中的项目上，和侧栏、其他页面同一份来源 */
+/* 这一页不随项目变内容，但地址仍在 /projects/:id/status 下：
+   重试采集和跳转都落在地址里的那个项目，和侧栏保持同一份上下文 */
 const projectStore = useProjectStore()
+const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
 
 /* ---------- 跳转 ---------- */
 function goAddProject(): void {
@@ -190,11 +193,11 @@ function goAddProject(): void {
 }
 
 function goSettings(): void {
-  router.push({ name: 'settings' })
+  router.push({ name: 'settings', params: { id: projectId.value } })
 }
 
 function goPlan(): void {
-  router.push({ name: 'plan' })
+  router.push({ name: 'plan', params: { id: projectId.value } })
 }
 
 /* ---------- 仓库采集失败：真的重试一次 ---------- */
@@ -215,7 +218,7 @@ async function handleRetryCollect(): Promise<void> {
 
   let message = ''
   try {
-    const snapshot = await runReview(projectStore.currentProjectId)
+    const snapshot = await runReview(projectId.value)
     /* 采集失败也会 resolve，只有 status 说了算（见 api/snapshots.ts） */
     message =
       snapshot.status === 'success' ? '重试成功' : '重试完成，仓库仍未采集成功'
