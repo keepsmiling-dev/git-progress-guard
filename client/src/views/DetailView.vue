@@ -277,7 +277,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 /* 统计方块的形状也跟着组件走：四个方块拼出来的东西直接喂给 StatsCard，
    字段名只在那一个地方定义 */
@@ -287,6 +287,7 @@ import { getProjectStats, type ProjectStats } from '@/api/stats'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { getTasks, type Task } from '@/api/tasks'
 import { getSnapshots, type Snapshot } from '@/api/snapshots'
+import { useProjectStore } from '@/stores/project'
 
 /* ---------- 当前项目 ---------- */
 /* 地址是 /projects/:id（见 router/index.ts），项目 id 从路由取。
@@ -410,13 +411,29 @@ async function loadLatestSnapshot(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  void loadProject()
-  void loadStats()
-  void loadMilestones()
-  void loadTasks()
-  void loadLatestSnapshot()
-})
+/* 地址是这一页的事实来源：/projects/:id 里的 id 变了，先写回 store，
+   再重取五块数据。监听而不是只在挂载时取一次——从项目 A 的详情页
+   直接跳到项目 B（组件被复用、不重新挂载）时，onMounted 不会再跑。
+   immediate 同时顶替了原来的首屏加载。
+
+   写回 store 的作用是让计划 / Git / 审查等页面知道「当前在哪个项目」，
+   它们自己不带项目 id（见 stores/project.ts 顶部） */
+const projectStore = useProjectStore()
+
+watch(
+  projectId,
+  (id) => {
+    if (!Number.isInteger(id) || id <= 0) return
+    projectStore.setCurrentProject(id)
+
+    void loadProject()
+    void loadStats()
+    void loadMilestones()
+    void loadTasks()
+    void loadLatestSnapshot()
+  },
+  { immediate: true },
+)
 
 /* ---------- 时间显示 ---------- */
 /* 后端的时间存的是 UTC，SQLite 的 datetime('now') 输出形如 "2026-10-12 01:23:45"：

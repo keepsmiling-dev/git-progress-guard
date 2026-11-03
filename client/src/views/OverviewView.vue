@@ -345,7 +345,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getHeatmap } from '@/api/heatmap'
 import { getMilestones, type Milestone } from '@/api/milestones'
@@ -354,16 +354,20 @@ import { getReminders, type Reminder } from '@/api/reminders'
 import { getSnapshots, type Snapshot } from '@/api/snapshots'
 import { getTasks, type Task } from '@/api/tasks'
 import NoteTip from '@/components/common/NoteTip.vue'
+import { useProjectStore } from '@/stores/project'
 
 const router = useRouter()
+const projectStore = useProjectStore()
 
 /* 「添加项目」跳转  */
 function goAddProject(): void {
   router.push('/add-project')
 }
 
-/* 点项目名进该项目详情页 */
+/* 点项目名进该项目详情页。先选中再跳，侧栏高亮和计划 / Git 等页面
+   随后都按这一条走 */
 function goDetail(id: number): void {
+  projectStore.setCurrentProject(id)
   router.push(`/projects/${id}`)
 }
 
@@ -429,11 +433,10 @@ function judgeLevel(enabled: number): JudgeLevel {
   return enabled === 1 ? 'enabled' : 'disabled'
 }
 
-/* ---------- 当前项目：项目表格的下游两张卡片共用 ---------- */
-/* M1 只跑单项目：这一页写死项目 1，和 Git 审查页、项目计划页保持一致
-   （路由改成 /projects/:id 之后，这几处一起换）。
-   审查记录和本周节点两张卡片都挂在它下面 */
-const PROJECT_ID = 1
+/* ---------- 当前项目：项目表格的下游几张卡片共用 ---------- */
+/* 跟着侧栏选中项走（store 是唯一来源），不再写死项目 1。
+   审查记录、需要处理、本周节点、热力图都挂在它下面 */
+const projectId = computed(() => projectStore.currentProjectId)
 
 /* 项目记录取不到时用的时区，取值和 projects 表的默认值一致
    （见 docs/数据模型.md），不是这里凭空定的 */
@@ -441,7 +444,9 @@ const DEFAULT_TIMEZONE = 'Asia/Shanghai'
 
 /* 当前项目。取不到时项目名留空、时区走默认值——不让卡片停在这里等：
    项目名称和时区都是「有更好、没有也能显示」的东西，缺了不该整卡片不显示 */
-const project = computed(() => projects.value.find((item) => item.id === PROJECT_ID) ?? null)
+const project = computed(
+  () => projects.value.find((item) => item.id === projectId.value) ?? null,
+)
 
 /* 项目时区。审查记录的时间、本周节点的周范围都按它算（铁律 9：存 UTC，
    界面按项目时区展示）。时区为空串（后端允许存空）时也走默认值 */
@@ -623,8 +628,9 @@ const reviewRows = computed<ReviewRow[]>(() =>
 /* 快照和项目列表并发取，不互相等：项目名要等 projects 回来才有值，
    但项目列表失败时这一列显示破折号，比整张表跟着变成错误文字要好 */
 async function loadReviews(): Promise<void> {
+  reviewsLoading.value = true
   try {
-    snapshots.value = await getSnapshots(PROJECT_ID, REVIEW_LIMIT)
+    snapshots.value = await getSnapshots(projectId.value, REVIEW_LIMIT)
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
        fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
@@ -635,7 +641,6 @@ async function loadReviews(): Promise<void> {
   }
 }
 
-onMounted(loadReviews)
 
 /* ---------- 需要处理卡片：接 GET /api/projects/:id/reminders ---------- */
 /* 提醒由后端实时算（逾期里程碑 / 停滞任务 / 采集失败 / 未提交变更较多），
@@ -651,8 +656,9 @@ const remindersLoading = ref(true)
 const remindersError = ref('')
 
 async function loadReminders(): Promise<void> {
+  remindersLoading.value = true
   try {
-    reminders.value = await getReminders(PROJECT_ID)
+    reminders.value = await getReminders(projectId.value)
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
        fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
@@ -663,7 +669,6 @@ async function loadReminders(): Promise<void> {
   }
 }
 
-onMounted(loadReminders)
 
 /* ---------- 本周节点卡片：接里程碑和任务两个接口 ---------- */
 /* 最多渲染 10 条，多出来的交给下面那行出口指向计划页 */
@@ -805,10 +810,11 @@ function goPlan(): void {
 
 /* 两个接口并发取，各自回来各自赋值——谁先到都不影响结果 */
 async function loadWeekNodes(): Promise<void> {
+  nodesLoading.value = true
   try {
     const [milestoneList, taskList] = await Promise.all([
-      getMilestones(PROJECT_ID),
-      getTasks(PROJECT_ID),
+      getMilestones(projectId.value),
+      getTasks(projectId.value),
     ])
     milestones.value = milestoneList
     tasks.value = taskList
@@ -823,7 +829,6 @@ async function loadWeekNodes(): Promise<void> {
   }
 }
 
-onMounted(loadWeekNodes)
 
 /* ---------- 近 14 天活动卡片：接 GET /api/projects/:id/heatmap ---------- */
 /* days 和 activities 下标一一对应，后端已经按项目时区把日期切好、
@@ -838,8 +843,9 @@ const heatmapLoading = ref(true)
 const heatmapError = ref('')
 
 async function loadHeatmap(): Promise<void> {
+  heatmapLoading.value = true
   try {
-    const data = await getHeatmap(PROJECT_ID)
+    const data = await getHeatmap(projectId.value)
     heatmapDays.value = data.days
     heatmapActivities.value = data.activities
   } catch (err) {
@@ -852,7 +858,20 @@ async function loadHeatmap(): Promise<void> {
   }
 }
 
-onMounted(loadHeatmap)
+/* 当前项目变了，四张跟着项目走的卡片一起重取。
+   immediate 同时顶替原来四处 onMounted。
+   项目表格本身（getProjectsOverview）不在这里：它列的是所有项目，
+   和「当前选中哪个」无关 */
+watch(
+  projectId,
+  () => {
+    void loadReviews()
+    void loadReminders()
+    void loadWeekNodes()
+    void loadHeatmap()
+  },
+  { immediate: true },
+)
 
 /* 表头左上角的月份。14 天可能跨两个月，这时写成「10–11月」，
    不挑第一个月冒充整段——跨月后日号会从头再来，

@@ -177,11 +177,12 @@ import { showLoadingToast, showToast } from 'vant'
 /* Toast 的样式按需引入；外观覆盖在文件末尾那段非 scoped 的 style 里 */
 import 'vant/es/toast/style/index'
 import { runReview } from '@/api/snapshots'
+import { useProjectStore } from '@/stores/project'
 
 const router = useRouter()
 
-/* M1 起就是单项目，和总览页 / Git 审查页 / 提醒页保持一致，写死项目 1 */
-const PROJECT_ID = 1
+/* 重试采集落在当前选中的项目上，和侧栏、其他页面同一份来源 */
+const projectStore = useProjectStore()
 
 /* ---------- 跳转 ---------- */
 function goAddProject(): void {
@@ -214,7 +215,7 @@ async function handleRetryCollect(): Promise<void> {
 
   let message = ''
   try {
-    const snapshot = await runReview(PROJECT_ID)
+    const snapshot = await runReview(projectStore.currentProjectId)
     /* 采集失败也会 resolve，只有 status 说了算（见 api/snapshots.ts） */
     message =
       snapshot.status === 'success' ? '重试成功' : '重试完成，仓库仍未采集成功'
@@ -260,7 +261,7 @@ async function handleSubmitFeedback(): Promise<void> {
   submitting.value = true
   try {
     /* 状态示例页不往 corrections 表里写：这里没有真实报告可挂，
-       写进去会污染项目 1 的纠错记录，还会触发一次真实 AI 重评。
+       写进去会污染当前项目的纠错记录，还会触发一次真实 AI 重评。
        真入口在报告页，这里只演示提交态与成功反馈 */
     await new Promise<void>((resolve) => setTimeout(resolve, 400))
     feedbackContent.value = ''

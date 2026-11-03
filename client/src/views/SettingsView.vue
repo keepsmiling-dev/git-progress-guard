@@ -302,10 +302,11 @@
 <script setup lang="ts">
 /* Vant 按需引入：组件的样式要自己带进来，同 MainLayout.vue / GitView.vue。
    开关用 van-switch（移动端和桌面端同一套组件，靠尺寸和媒体查询适配） */
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Switch as VanSwitch } from 'vant'
 import 'vant/es/switch/style/index'
 import { getProjects, updateProject } from '@/api/projects'
+import { useProjectStore } from '@/stores/project'
 
 /* ---------- Tab ---------- */
 /* Tab 名用英文标识符存、中文放 label，界面只展示 label
@@ -329,9 +330,10 @@ const tabs: SettingsTab[] = [
 const activeTab: TabName = 'plan'
 
 /* ---------- 当前项目 ---------- */
-/* M1 单项目：和 GitView / 项目计划页一样写死项目 1。
-   等有了项目切换入口，改成从路由参数取 */
-const PROJECT_ID = 1
+/* 跟着侧栏选中项走（store 是唯一来源），不再写死项目 1。
+   侧栏点仓库会跳详情页，回到设置页时按 store 里最新的选择读配置 */
+const projectStore = useProjectStore()
+const projectId = computed(() => projectStore.currentProjectId)
 
 /* 和 projects.cron_expression 的列默认值一致。列允许 NULL，
    调用方也允许传空，这里兜住 */
@@ -517,10 +519,10 @@ async function load(): Promise<void> {
   try {
     /* 没有 GET /api/projects/:id，取全量再筛（同 DetailView） */
     const all = await getProjects()
-    const project = all.find((item) => item.id === PROJECT_ID) ?? null
+    const project = all.find((item) => item.id === projectId.value) ?? null
 
     if (!project) {
-      loadError.value = `项目 ${PROJECT_ID} 不存在`
+      loadError.value = `项目 ${projectId.value} 不存在`
       return
     }
 
@@ -573,7 +575,7 @@ async function handleSave(): Promise<void> {
   try {
     /* 只发改动的两栏。后端收到 timezone 以外的定时字段会重载调度器，
        下一次触发就用新的 cron */
-    const updated = await updateProject(PROJECT_ID, {
+    const updated = await updateProject(projectId.value, {
       auto_review_enabled: scheduleEnabled.value ? 1 : 0,
       cron_expression: expression,
       milestone_reminder_days: milestoneDays,
@@ -596,9 +598,8 @@ async function handleSave(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  void load()
-})
+/* 当前项目变了就重读配置。immediate 同时顶替首屏加载 */
+watch(projectId, () => void load(), { immediate: true })
 
 /* ---------- 仍是假数据的卡片 ---------- */
 /* 下面这些 M2 还没有对应的表或接口，先按设计稿写死。

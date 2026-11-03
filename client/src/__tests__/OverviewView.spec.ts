@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createPinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { defineComponent } from 'vue'
@@ -12,7 +13,12 @@ import OverviewView from '@/views/OverviewView.vue'
 
 /* 挡掉真实请求：OverviewView 在 onMounted 里调 getProjectsOverview，
    不 mock 的话测试会去打 localhost:3000，结果取决于后端有没有起 */
-vi.mock('@/api/projects', () => ({ getProjectsOverview: vi.fn() }))
+/* getProjects 是同一个模块里给侧栏 / store 用的，页面本身不调，
+   但 store 模块会 import 它，一起给个空实现免得拿到 undefined */
+vi.mock('@/api/projects', () => ({
+  getProjectsOverview: vi.fn(),
+  getProjects: vi.fn().mockResolvedValue([]),
+}))
 
 /* 热力图同理：onMounted 里会调一次 getHeatmap */
 vi.mock('@/api/heatmap', () => ({ getHeatmap: vi.fn() }))
@@ -50,7 +56,11 @@ async function mountOverview(): Promise<{ wrapper: VueWrapper; router: Router }>
      断言「跳转后」时区分不出是真跳了还是压根没动 */
   await router.push('/overview')
 
-  const wrapper = mount(OverviewView, { global: { plugins: [router] } })
+  const wrapper = mount(OverviewView, {
+    /* 页面从 project store 取当前项目；每次挂载一份新的 pinia，
+       避免用例之间共享 currentProjectId */
+    global: { plugins: [router, createPinia()] },
+  })
   return { wrapper, router }
 }
 

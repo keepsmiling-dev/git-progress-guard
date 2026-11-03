@@ -28,16 +28,16 @@
             v-for="project in projects"
             :key="project.id"
             class="repo-item"
-            :class="{ 'repo-item--active': project.id === activeProjectId }"
+            :class="{ 'repo-item--active': project.id === currentProjectId }"
             @click="openProject(project.id)"
           >
             <span class="repo-dot"></span>
             <span class="repo-name">{{ project.name }}</span>
           </div>
 
-          <!-- 空态：等加载完再判断，否则挂载瞬间会先闪一下「暂无仓库」。
+          <!-- 空态：等列表至少拉过一次再判断，否则挂载瞬间会先闪一下「暂无仓库」。
                加载失败时不给「暂无仓库」——那会让人以为库里真没项目 -->
-          <div v-if="!repoLoading && projects.length === 0" class="repo-empty">
+          <div v-if="repoLoaded && projects.length === 0" class="repo-empty">
             {{ repoError ? '仓库加载失败' : '暂无仓库' }}
           </div>
         </div>
@@ -91,14 +91,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
+import { storeToRefs } from 'pinia'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { Icon as VanIcon, Tabbar as VanTabbar, TabbarItem as VanTabbarItem } from 'vant'
 import 'vant/es/icon/style/index'
 import 'vant/es/tabbar/style/index'
 import 'vant/es/tabbar-item/style/index'
 
-import { getProjects, type Project } from '@/api/projects'
+import { useProjectStore } from '@/stores/project'
 
 /* 菜单项：路由名 + 图标。显示的文字不写在这里，统一从路由的 meta.title 取
    （router/index.ts）——侧栏和面包屑说的是同一件事，两边各存一份中文，
@@ -106,17 +107,15 @@ import { getProjects, type Project } from '@/api/projects'
 interface MenuItem {
   name: string
   icon: string
-  /* 带参数的路由（/projects/:id）。注意「项目详情」这一项仍写死 id 1：
-     仓库列表已经接了真实项目（下方 projects），从仓库点进去能到对应项目，
-     但点菜单里的「项目详情」永远回项目 1。
-     TODO: 这个 id 改成跟当前项目走（activeProjectId 或列表第一个项目）。
+  /* 带参数的路由（/projects/:id）。只有「项目详情」用到，id 在渲染时
+     按当前项目补（见下方 menu）：
      审查报告菜单落到列表页（/report），不带 id；单条报告由列表项跳转 */
   params?: { id: number }
 }
 
 const MENU_DEFS: MenuItem[] = [
   { name: 'overview', icon: 'apps-o' },
-  { name: 'detail', icon: 'orders-o', params: { id: 1 } },
+  { name: 'detail', icon: 'orders-o' },
   { name: 'plan', icon: 'todo-list-o' },
   { name: 'git', icon: 'cluster-o' },
   { name: 'report', icon: 'records-o' },
@@ -146,49 +145,46 @@ const route = useRoute()
 const router = useRouter()
 
 /* ---------- 仓库列表（GET /api/projects） ---------- */
+/* 列表和当前项目都放在 store 里：新建项目后由添加页刷新一次，
+   侧栏和各个内容页看到的是同一份数据，不用各自再拉、也不会各说各话 */
+const projectStore = useProjectStore()
+const {
+  projects,
+  loading: repoLoading,
+  loaded: repoLoaded,
+  error: repoError,
+  currentProjectId,
+} = storeToRefs(projectStore)
 
-const projects = ref<Project[]>([])
-const repoLoading = ref(true)
-const repoError = ref('')
-
-async function loadProjects(): Promise<void> {
-  repoLoading.value = true
-  try {
-    projects.value = await getProjects()
-    repoError.value = ''
-  } catch (err) {
-    /* 侧栏是每个页面都在的常驻布局：请求失败只让这一段空着，
-       不能让异常冒出去影响菜单、面包屑和内容区的渲染。
-       具体原因留在控制台，界面只给一句「加载失败」 */
-    repoError.value = err instanceof Error ? err.message : String(err)
-    console.error('加载仓库列表失败：', repoError.value)
-  } finally {
-    repoLoading.value = false
-  }
-}
-
-onMounted(loadProjects)
-
-/* 当前是否停在某个项目的详情页。只有 /projects/:id 这条路由带 id，
-   其余页面 route.params.id 是 undefined，Number(undefined) 得 NaN，
-   不会误命中任何 project.id */
-const activeProjectId = computed(() => {
-  const id = route.params.id
-  return typeof id === 'string' ? Number(id) : Number.NaN
+onMounted(() => {
+  void projectStore.fetchProjects()
 })
 
+/* 点仓库 = 选中它，并进详情页。先写 store 再跳：
+   详情页也会按地址里的 id 校正一次，两边落到同一个值；
+   但先写一步能让跳转期间侧栏高亮不闪 */
 function openProject(id: number): void {
+  projectStore.setCurrentProject(id)
   router.push({ name: 'detail', params: { id } })
 }
 
 /* 补上显示文字。这里按名字查路由表，不能用 route.meta——菜单要的是「别的
    路由」的标题，不是当前路由的。名字写错时 resolve 直接抛错（消息是
    "No match for ..."），不是返回一条空路由，这里不兜底：
-   写错的名字是配置错误，当场炸出来比侧栏静默少一行好查 */
-const menu = MENU_DEFS.map((item) => ({
-  ...item,
-  label: router.resolve({ name: item.name, params: item.params }).meta.title ?? '',
-}))
+   写错的名字是配置错误，当场炸出来比侧栏静默少一行好查。
+
+   写成 computed 是因为「项目详情」的 id 跟着当前项目走：
+   MENU_DEFS 只存路由名和图标，id 在每次渲染时补 */
+const menu = computed(() =>
+  MENU_DEFS.map((item) => {
+    const params = item.name === 'detail' ? { id: currentProjectId.value } : item.params
+    return {
+      ...item,
+      params,
+      label: router.resolve({ name: item.name, params }).meta.title ?? '',
+    }
+  }),
+)
 
 /* 面包屑。按 meta.title 取，不看 route.path——
    /projects/:id 这种带参数的路由，path 和菜单里写的对不上 */

@@ -376,7 +376,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import { ApiError } from '@/api/error'
 import {
@@ -402,6 +402,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import NoteTip from '@/components/common/NoteTip.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
+import { useProjectStore } from '@/stores/project'
 
 /* ---------- 状态映射 ---------- */
 /* 状态值用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
@@ -454,14 +455,13 @@ function statusLabel(status: string): string {
 }
 
 /* ---------- 三个请求的加载 ---------- */
-/* 里程碑、任务、统计都挂在一个项目下，共用这个写死的 id。
+/* 里程碑、任务、统计都挂在一个项目下，id 来自全局 store 的当前项目，
+   不再写死项目 1（见 stores/project.ts）。
 
-   M1 还没做「项目切换」——路由上没有项目参数、store 里也没有当前项目，
-   没有来源可取。写成一个常量而不是散在调用处，将来接上时只改这一行。
-
-   它和后端是同一个前提：项目 1 不存在时这三个接口都回 404，页面显示
+   它和后端是同一个前提：项目不存在时这三个接口都回 404，页面显示
    「项目不存在」而不是「还没有任务」。这正是后端不回空数组的原因 */
-const PROJECT_ID = 1
+const projectStore = useProjectStore()
+const projectId = computed(() => projectStore.currentProjectId)
 
 /* ---------- 统计方块：GET /api/projects/:id/stats ---------- */
 
@@ -533,7 +533,7 @@ const stats = computed<StatsItem[]>(() => {
    同一个页面上两组数就会互相打架 */
 async function loadStats(): Promise<void> {
   try {
-    statsData.value = await getProjectStats(PROJECT_ID)
+    statsData.value = await getProjectStats(projectId.value)
   } catch (err) {
     console.error('GET /api/projects/:projectId/stats failed:', err)
   }
@@ -560,8 +560,9 @@ const deleting = ref(false)
    写成函数而不是把这段留在 onMounted 里，是因为后面那三处调用要有
    同样的出错和收尾处理，复制一份的话下次改加载逻辑就得记着改三处 */
 async function loadTasks(): Promise<void> {
+  loading.value = true
   try {
-    tasks.value = await getTasks(PROJECT_ID)
+    tasks.value = await getTasks(projectId.value)
     /* 成功后清掉上次留下的那两句话：这个函数会被调用不止一次，
        上一次的失败不会自己消失，而列表已经换成新的了 */
     error.value = ''
@@ -610,8 +611,9 @@ const msDeleting = ref(false)
    （「项目不存在」「请求失败：HTTP 500」），不自己编一句笼统的。
    新建 / 编辑 / 删除成功后也调它刷新 */
 async function loadMilestones(): Promise<void> {
+  msLoading.value = true
   try {
-    milestones.value = await getMilestones(PROJECT_ID)
+    milestones.value = await getMilestones(projectId.value)
     /* 同上：这次拉成功了，上一次留下的那两句话就该消失 */
     msError.value = ''
     msDeleteError.value = ''
@@ -639,11 +641,16 @@ async function loadMilestones(): Promise<void> {
    代价是挂载时统计会多发一两次（两张表各自成功后也各调一次），
    换来的是四个请求互不依赖——本机 SQLite 上一次统计查询可以忽略，
    真要去掉重复，删掉这一行就行（但上面那个缺口会跟着回来） */
-onMounted(() => {
-  void loadStats()
-  void loadTasks()
-  void loadMilestones()
-})
+/* 当前项目变了就三个一起重取。immediate 同时顶替首屏加载 */
+watch(
+  projectId,
+  () => {
+    void loadStats()
+    void loadTasks()
+    void loadMilestones()
+  },
+  { immediate: true },
+)
 
 /* ---------- 任务表格的「里程碑」列 ---------- */
 /* 任务只存 milestone_id，名字要从上面那份里程碑列表里翻。
@@ -868,7 +875,7 @@ async function handleSubmit(): Promise<void> {
   submitting.value = true
   try {
     if (editingId === null) {
-      await createTask(PROJECT_ID, payload)
+      await createTask(projectId.value, payload)
     } else {
       await updateTask(editingId, payload)
     }
@@ -1062,7 +1069,7 @@ async function handleMilestoneSubmit(): Promise<void> {
   msSubmitting.value = true
   try {
     if (editingId === null) {
-      await createMilestone(PROJECT_ID, payload)
+      await createMilestone(projectId.value, payload)
     } else {
       await updateMilestone(editingId, payload)
     }

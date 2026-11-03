@@ -264,7 +264,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Icon as VanIcon, showLoadingToast, showToast } from 'vant'
 import 'vant/es/icon/style/index'
 /* Loading Toast 的样式按需引入。外观覆盖在文件末尾那段非 scoped 的 style 里
@@ -280,13 +280,14 @@ import {
 } from '@/api/snapshots'
 import NoteTip from '@/components/common/NoteTip.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
+import { useProjectStore } from '@/stores/project'
 
 /* ---------- 当前项目 ---------- */
-/* M1 只跑单项目：页面写死项目 1，和项目计划页（TasksMilestonesTab 的
-   PROJECT_ID）保持一致。项目名同理写死——等这一页真的按路由取项目时，
-   把它和左侧栏那份占位的仓库列表一起换成 GET /api/projects/:id 的返回值 */
-const PROJECT_ID = 1
-const repoName = 'Atlas 工作台'
+/* 项目 id 跟着侧栏选中项走（store 是唯一来源），不再写死项目 1。
+   项目名也从同一份列表里取：侧栏已经拉过一次，这里不再为一行字多发请求 */
+const projectStore = useProjectStore()
+const projectId = computed(() => projectStore.currentProjectId)
+const repoName = computed(() => projectStore.currentProject?.name ?? '当前项目')
 
 /* ---------- 状态 ---------- */
 /* latest 是**最近一条**快照，不论采集成功还是失败：统计方块、几张表
@@ -348,8 +349,8 @@ async function load(): Promise<void> {
     /* 两个请求并发。最新一条和列表分开取、各自独立赋值——
        两个响应哪个先回来都不影响结果 */
     const [newest, list] = await Promise.all([
-      getSnapshots(PROJECT_ID, 1),
-      getSnapshots(PROJECT_ID, 10),
+      getSnapshots(projectId.value, 1),
+      getSnapshots(projectId.value, 10),
     ])
     /* 一条快照都没有时返回的是空数组，不是 404：项目存在但还没审查过，
        和「项目不存在」（404，会抛出进 catch）是两回事 */
@@ -372,7 +373,7 @@ async function load(): Promise<void> {
    只是底部说明那一句少了摘要。两边也都各自管自己的加载态 */
 async function loadDiff(): Promise<void> {
   try {
-    diff.value = await getDiff(PROJECT_ID)
+    diff.value = await getDiff(projectId.value)
     diffError.value = ''
   } catch {
 
@@ -381,10 +382,17 @@ async function loadDiff(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  void load()
-  void loadDiff()
-})
+/* 当前项目变了就整页重取。侧栏点仓库现在一律跳到详情页，这一页会先卸载；
+   但 store 也可能被别处改（添加项目、详情页同步地址），
+   监听一次比依赖「一定会重新挂载」稳。immediate 顶替首屏加载 */
+watch(
+  projectId,
+  () => {
+    void load()
+    void loadDiff()
+  },
+  { immediate: true },
+)
 
 /* ---------- 手动审查 ---------- */
 async function handleReview(): Promise<void> {
@@ -418,7 +426,7 @@ async function handleReview(): Promise<void> {
        才知道成没成（见 api/snapshots.ts 的说明）。
        这里不再额外记一句失败原因：下面的重新加载会把最新那条快照读回来，
        副标题按 status === 'failed' 整段换成失败结论 + 原因全文 */
-    await runReview(PROJECT_ID)
+    await runReview(projectId.value)
     /* 成败都要重取：失败的那条也要出现在审查历史里。
        差异也一起刷新，否则刚审完的这条不会出现在「本次变化」里，
        卡片还停在上一对快照的对比结果上 */
@@ -525,9 +533,8 @@ const taskSummaryText = computed(() => {
    把空格换成 T、末尾补 Z 之后才是明确带时区标记的时刻，
    再由下面的函数按浏览器所在时区换算。
 
-   显示按浏览器时区而不是项目时区：projects 表有 timezone 列，
-   但这一页写死项目 1、也没取那条项目记录。等取到时换成
-   Intl.DateTimeFormat 的 timeZone 选项即可 */
+   显示按浏览器时区而不是项目时区：项目时区已经在 store 的 currentProject 上，
+   但这几个手写补零的函数还没接 Intl 的 timeZone 选项（铁律 9 的欠账） */
 function parseUtc(createdAt: string): Date | null {
   const ms = Date.parse(`${createdAt.replace(' ', 'T')}Z`)
   return Number.isNaN(ms) ? null : new Date(ms)

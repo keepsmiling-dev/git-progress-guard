@@ -1,6 +1,8 @@
 /* 单次报告 AI 结论的调用层：只发请求，不改形状。
-   后端在 server/src/routes/reviews.ts 的
-   GET /api/projects/:projectId/snapshots/:snapshotId/review，
+   报告页走 GET /api/snapshots/:snapshotId/review（地址里只有快照 id，
+   后端从快照反查项目）；项目路径下还有一条同数据、多加归属校验的
+   GET /api/projects/:projectId/snapshots/:snapshotId/review，留给
+   已知项目的调用方。两条都由 server/src/routes/reviews.ts 处理，
    字段以那个 handler 实际返回的为准，两边改一处要一起改 */
 
 import { API_ORIGIN } from './config'
@@ -106,21 +108,24 @@ export interface Review {
 /* 取某条快照对应的 AI 结论。
 
    返回 null 不是错误：快照在、但还没有评估过（M2 留下的老快照就是这样），
-   报告页要显示「结论待生成」而不是错误提示。真正的错误——项目不存在、
-   快照不属于该项目、指定的版本不存在、后端 500——走 reject
-   （ApiError / TypeError），调用方按 message 显示即可。
+   报告页要显示「结论待生成」而不是错误提示。真正的错误——快照不存在、
+   指定的版本不存在、后端 500——走 reject（ApiError / TypeError），
+   调用方按 message 显示即可。
 
-   URL 的 id 仍然是快照主键，reviewId 是可选的历史版本：
+   按快照 id 直接打开，不需要先知道项目：报告页地址 /report/:id 里只有
+   快照主键，直接粘链接时页面手上的当前项目可能不是这份报告所属的那个，
+   用错的项目去拼项目路径会拿到 404。响应里的 project_id 是后端按快照
+   查库得出的，页面据此把全局的当前项目纠正过来。
+
    一条快照可能有多条评估（重试、调试接口、反馈重评），不传 reviewId
    时后端取最新一条；点「查看上一版报告」时带上旧报告的 review id */
-export function getReview(
-  projectId: number,
+export function getReviewBySnapshot(
   snapshotId: number,
   reviewId?: number,
 ): Promise<Review | null> {
   const query = reviewId === undefined ? '' : `?reviewId=${reviewId}`
   return request<Review | null>(
-    `${BASE_URL}/${projectId}/snapshots/${snapshotId}/review${query}`,
+    `${API_ORIGIN}/api/snapshots/${snapshotId}/review${query}`,
   )
 }
 

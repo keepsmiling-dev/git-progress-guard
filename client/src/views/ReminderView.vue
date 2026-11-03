@@ -198,7 +198,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { showLoadingToast, showToast } from 'vant'
 /* Toast 的样式按需引入；外观覆盖在文件末尾那段非 scoped 的 style 里 */
@@ -206,11 +206,13 @@ import 'vant/es/toast/style/index'
 import { getProjects, type Project } from '@/api/projects'
 import { getReminders, type Reminder } from '@/api/reminders'
 import { runReview } from '@/api/snapshots'
+import { useProjectStore } from '@/stores/project'
 
 const router = useRouter()
 
-/* M1 起就是单项目，和总览页 / Git 审查页 / 计划页保持一致，写死项目 1 */
-const PROJECT_ID = 1
+/* 当前项目跟着侧栏选中项走，不再写死项目 1 */
+const projectStore = useProjectStore()
+const projectId = computed(() => projectStore.currentProjectId)
 
 /* ---------- Tab ---------- */
 type TabName = 'pending' | 'handled' | 'all'
@@ -240,9 +242,11 @@ const projectLoading = ref(true)
 const projectError = ref('')
 
 async function loadProject(): Promise<void> {
+  projectLoading.value = true
   try {
     const projects = await getProjects()
-    project.value = projects.find((item) => item.id === PROJECT_ID) ?? null
+    project.value = projects.find((item) => item.id === projectId.value) ?? null
+    projectError.value = ''
   } catch (err) {
     projectError.value = err instanceof Error ? err.message : String(err)
   } finally {
@@ -276,8 +280,9 @@ const TAG_TEXT: Record<Reminder['level'], string> = {
 }
 
 async function loadReminders(): Promise<void> {
+  remindersLoading.value = true
   try {
-    reminders.value = await getReminders(PROJECT_ID)
+    reminders.value = await getReminders(projectId.value)
     remindersError.value = ''
   } catch (err) {
     remindersError.value = err instanceof Error ? err.message : String(err)
@@ -288,10 +293,15 @@ async function loadReminders(): Promise<void> {
 
 /* 两个请求互不等待：规则卡片取不到配置时只让右栏报错，
    待处理列表该显示什么还显示什么 */
-onMounted(() => {
-  void loadProject()
-  void loadReminders()
-})
+/* 当前项目变了两个请求都重取。immediate 同时顶替首屏加载 */
+watch(
+  projectId,
+  () => {
+    void loadProject()
+    void loadReminders()
+  },
+  { immediate: true },
+)
 
 /* ---------- 行内操作 ---------- */
 /* 重试是唯一真的会写数据的操作：采一遍仓库、落一条快照、触发一次 AI 评估，
@@ -311,7 +321,7 @@ async function handleRetry(): Promise<void> {
 
   let result = ''
   try {
-    const snapshot = await runReview(PROJECT_ID)
+    const snapshot = await runReview(projectId.value)
     await loadReminders()
     /* 采集失败也会 resolve，只有 status 说了算（见 api/snapshots.ts） */
     result =

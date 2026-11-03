@@ -32,7 +32,8 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         /* 项目详情是唯一「按项目进」的页面，地址里带项目 id。
-           计划页 / Git 审查页 M2 再改成同一套（现在各自写死项目 1） */
+           其余页面（计划 / Git / 审查 / 提醒 / 设置）从 project store
+           读当前项目，地址不带 id，见 stores/project.ts */
         path: 'projects/:id',
         name: 'detail',
         component: () => import('@/views/DetailView.vue'),

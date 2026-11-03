@@ -75,6 +75,9 @@ import Step2Plan from '@/components/AddProject/Step2Plan.vue'
 import Step3Review from '@/components/AddProject/Step3Review.vue'
 import Step4Done from '@/components/AddProject/Step4Done.vue'
 import { DEFAULT_BRANCH, type ProjectForm } from '@/components/AddProject/form'
+import { useProjectStore } from '@/stores/project'
+
+const projectStore = useProjectStore()
 
 /* ---------- 步骤条 ---------- */
 const steps = ['连接仓库', '建立计划', '审查计划', '完成']
@@ -110,6 +113,11 @@ const router = useRouter()
 function onCreated(projectId: number): void {
   createdProjectId.value = projectId
   currentStep.value = 2
+
+  /* 新项目已经落库，侧栏的仓库列表要立刻多出这一条。
+     侧栏不会因为切换步骤重新拉数据，不刷新的话得等下次整页刷新才看得到。
+     不切当前项目：用户可能中途取消，留在原来那个项目上更不意外 */
+  void projectStore.fetchProjects()
 }
 
 /* ---------- 取消 ---------- */

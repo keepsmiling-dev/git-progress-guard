@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createPinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
 import { getSnapshots, runReview } from '@/api/snapshots'
 import { ApiError } from '@/api/error'
@@ -45,7 +46,8 @@ const mockRunReview = vi.mocked(runReview)
 /* 一条快照都没有的初始形态：够把页面渲染起来，用例只关心按钮那条路径 */
 async function mountGit() {
   mockGetSnapshots.mockResolvedValue([])
-  const wrapper = mount(GitView)
+  /* 页面从 project store 取当前项目，没有 pinia 时 useProjectStore 直接抛错 */
+  const wrapper = mount(GitView, { global: { plugins: [createPinia()] } })
   await flushPromises()
   return wrapper
 }

@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import { Router, type Request, type Response } from 'express'
 import { db } from '../db'
 import type { Evaluation } from '../agent/schema'
 import type { DataScope } from '../agent/types'
@@ -240,27 +240,15 @@ function findLatestLeaf(row: ReviewRow, projectId: number): ReviewLeaf {
   }
 }
 
-/* GET /api/projects/:projectId/snapshots/:snapshotId/review[?reviewId=]
-
-   默认按快照取最新一条：前端的 /report/:id 里那个 id 就是快照主键
-   （docs/接口清单.md「审查」），页面默认展示这份快照的最后一次评估。
-
-   带上 reviewId 时取指定的那一条，仍然限定在这条快照和这个项目里：
-   反馈重评会在同一快照上追加新行，不带 reviewId 就只能看见最新的一份，
-   旧报告再没有入口。前端点击「查看上一版报告」时走的就是这条路 */
-router.get('/:projectId/snapshots/:snapshotId/review', (req, res) => {
-  const project = requireProject(res, parseId(req.params.projectId))
-  if (!project) return
-
-  const snapshotId = parseId(req.params.snapshotId)
-  if (
-    snapshotId === null ||
-    !selectSnapshotInProject.get(snapshotId, project.id)
-  ) {
-    res.status(404).json({ error: '快照不存在' })
-    return
-  }
-
+/* 两条报告路由共用的取值与响应：解析 reviewId、按快照取最新或指定版本、
+   组装响应。项目 id 用于校验「这条评估属于这个项目」和找反馈链的叶子，
+   项目本身由调用方先查好（路径参数，或从快照反查） */
+function sendReview(
+  req: Request,
+  res: Response,
+  snapshotId: number,
+  project: { id: number; name: string }
+): void {
   /* 只认 reviewId（请求侧 camelCase，CLAUDE.md 第八节）。
      非法值回 400：静默退回「最新一条」会让链接看着能点、打开的是另一份
      报告，用户根本发现不了 */
@@ -301,12 +289,35 @@ router.get('/:projectId/snapshots/:snapshotId/review', (req, res) => {
         : null
     )
   } catch (err) {
-    console.error(
-      'GET /api/projects/:projectId/snapshots/:snapshotId/review failed:',
-      err
-    )
+    console.error('GET snapshot review failed:', {
+      snapshotId,
+      projectId: project.id,
+      err,
+    })
     res.status(500).json({ error: '查询 AI 评估失败' })
   }
+}
+
+/* GET /api/projects/:projectId/snapshots/:snapshotId/review[?reviewId=]
+
+   按快照取最新一条评估（带 reviewId 时取指定版本），并校验这条快照确实
+   属于这个项目。报告页本身不走这条：它的地址里没有项目 id，见下面
+   「按快照打开报告」。这条留给已经知道项目、还要顺带校验归属的调用方
+   （测试脚本等）。 */
+router.get('/:projectId/snapshots/:snapshotId/review', (req, res) => {
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
+
+  const snapshotId = parseId(req.params.snapshotId)
+  if (
+    snapshotId === null ||
+    !selectSnapshotInProject.get(snapshotId, project.id)
+  ) {
+    res.status(404).json({ error: '快照不存在' })
+    return
+  }
+
+  sendReview(req, res, snapshotId, project)
 })
 
 /* ---------- 审查历史列表 ---------- */
@@ -387,6 +398,51 @@ router.get('/:projectId/reviews', (req, res) => {
     console.error('GET /api/projects/:projectId/reviews failed:', err)
     res.status(500).json({ error: '查询审查历史失败' })
   }
+})
+
+/* ---------- 按快照打开报告（地址不带项目） ---------- */
+
+/* 报告页地址 /report/:id 只有快照主键。用户直接粘贴链接、或刷新后全局的
+   当前项目是另一个时，前端拼不出项目路径下的那条请求；拿错的项目去查
+   只会得到「快照不存在」。这条路由从快照反查项目，响应里的 project_id
+   让前端把侧栏和后续页面切到报告所属的项目。
+
+   和上面项目路径下那条返回同一份数据、同一套校验（reviewId 非法 400、
+   指定版本不存在 404、没评估过 200 + null），区别只在于不需要调用方
+   先知道项目。快照不存在回 404，不退回任何项目的数据。 */
+const selectSnapshotProject = db.prepare(`
+  SELECT s.project_id, p.name AS project_name
+  FROM snapshots s
+  JOIN projects p ON p.id = s.project_id
+  WHERE s.id = ?
+`)
+
+interface SnapshotProjectRow {
+  project_id: number
+  project_name: string
+}
+
+/* 挂在 /api/snapshots 下（见 index.ts）：/api/snapshots/:snapshotId/review */
+export const snapshotReportsRouter = Router()
+
+snapshotReportsRouter.get('/:snapshotId/review', (req, res) => {
+  const snapshotId = parseId(req.params.snapshotId)
+  const snapshot =
+    snapshotId === null
+      ? undefined
+      : (selectSnapshotProject.get(snapshotId) as
+          | SnapshotProjectRow
+          | undefined)
+
+  if (snapshotId === null || snapshot === undefined) {
+    res.status(404).json({ error: '快照不存在' })
+    return
+  }
+
+  sendReview(req, res, snapshotId, {
+    id: snapshot.project_id,
+    name: snapshot.project_name,
+  })
 })
 
 export default router

@@ -1,7 +1,7 @@
 <template>
   <!-- 单次审查报告详情页（/report/:id，id 即快照主键，由审查历史列表页传入）。
        结论 / 证据 / 待处理 / 本次使用的数据都接
-       GET /api/projects/:projectId/snapshots/:snapshotId/review -->
+       GET /api/snapshots/:snapshotId/review（按快照打开，不要求先知道项目） -->
 
   <div class="report">
     <!-- ---------- 历史版本提示 ---------- -->
@@ -296,7 +296,7 @@
     <!-- v-if 挂载：每次打开都是全新表单，不用管「关闭时清空」 -->
     <CorrectionDialog
       v-if="correctionVisible"
-      :project-id="PROJECT_ID"
+      :project-id="projectId"
       :review-id="review?.id"
       @cancel="correctionVisible = false"
       @submitted="handleCorrectionSubmitted"
@@ -312,20 +312,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NoteTip from '@/components/common/NoteTip.vue'
 import CorrectionDialog from '@/components/report/CorrectionDialog.vue'
 import type { CorrectionResult } from '@/api/corrections'
-import { getReview, type Review } from '@/api/reviews'
+import { getReviewBySnapshot, type Review } from '@/api/reviews'
 import { getTasks, type Task } from '@/api/tasks'
 import { getMilestones, type Milestone } from '@/api/milestones'
+import { useProjectStore } from '@/stores/project'
 
 /* ---------- 当前项目 ---------- */
-/* M1 只跑单项目：这里写死项目 1，和 Git 审查页（GitView）、审查历史页
-   （ReportView）保持一致。纠错接口挂在项目下，页面拿不到项目 id 时
-   就用它。等路由带上项目 id 再统一改成按路由取 */
-const PROJECT_ID = 1
+/* 报告页地址里只有快照 id（/report/:id），不带项目 id。当前项目有两个来源：
+   report.project_id（后端按快照反查的，权威）和 store 里的选中项（只是
+   「用户上次停在哪」）。直接粘链接或刷新后两者可能不是同一个项目——
+   报告回来之前先用 store 的值（纠错、证据索引都要项目 id 才发得出请求），
+   回来之后以报告为准并同步回 store，见 loadReview 里的纠偏 */
+const projectStore = useProjectStore()
 
 const route = useRoute()
 const router = useRouter()
@@ -336,6 +339,12 @@ const router = useRouter()
 const review = ref<Review | null>(null)
 const loading = ref(true)
 const error = ref('')
+
+/* 当前读的是哪个项目：报告回来之后以 report.project_id 为准，
+   回来之前临时用 store 里的选中项。store 的同步在 loadReview 里做 */
+const projectId = computed(
+  () => review.value?.project_id ?? projectStore.currentProjectId,
+)
 
 /* 标题里的编号是 reviews.id，不是地址里的快照 id（/report/28 的 28 是快照主键）。
    同一条快照可能被评估多次（重试、反馈重评），快照 id 标不出一份报告。
@@ -384,8 +393,17 @@ async function loadReview(): Promise<void> {
   error.value = ''
   try {
     /* null 是合法返回（还没评估过），不抛错；
-       项目或快照不存在、指定版本不存在、后端 500 才会 reject */
-    review.value = await getReview(PROJECT_ID, snapshotId, reviewId)
+       快照不存在、指定版本不存在、后端 500 才会 reject。
+       按快照打开、不传项目：直接粘链接时手上的当前项目可能不是
+       这份报告所属的那个 */
+    const data = await getReviewBySnapshot(snapshotId, reviewId)
+    review.value = data
+
+    /* 静默纠偏：报告所属项目和侧栏当前项目不一致时，把全局状态切到报告
+       这边。不弹提示、不改地址——用户看的还是同一份报告，变的只是侧栏
+       高亮，以及接下来点「项目计划」等菜单时落到哪个项目。
+       侧栏列表可能还没加载完，但这里的 id 来自报告本身，不依赖列表 */
+    if (data !== null) projectStore.setCurrentProject(data.project_id)
   } catch (err) {
     review.value = null
     error.value = err instanceof Error ? err.message : String(err)
@@ -398,6 +416,8 @@ async function loadReview(): Promise<void> {
    同一个组件，onMounted 不会再跑，页面会一直显示上一份结论。
    query.review 也要监听：反馈重评后跳转的是同一条快照的不同版本，
    params.id 没变，只看 params 的话页面会停在旧结论上。
+   不监听 projectId：报告页以地址里的快照为准，项目由报告自己带回来并写回
+   store；把 store 放进依赖，纠偏改 store 会反过来再拉一次同一份报告。
    immediate 同时顶替了 onMounted 的首屏加载 */
 watch(
   () => [route.params.id, route.query.review] as const,
@@ -815,15 +835,29 @@ interface EvidenceRow {
 const taskById = ref(new Map<number, Task>())
 const milestoneById = ref(new Map<number, Milestone>())
 
-onMounted(() => {
-  void loadEvidenceSources()
-})
+/* 证据索引跟着项目走：换项目后旧的任务 / 里程碑名字不能拿来解释新报告。
+   直接粘链接时先按 store 里的项目拉一次，报告回来、projectId 被纠正后
+   会再拉一次——两轮请求可能乱序返回，用序号只让最后一轮写结果。
+   immediate 顶替原来的 onMounted */
+let evidenceRequestId = 0
+
+watch(projectId, () => void loadEvidenceSources(), { immediate: true })
 
 async function loadEvidenceSources(): Promise<void> {
+  const requestId = ++evidenceRequestId
+
+  /* 先清空：旧项目的任务名不能拿来解释新报告的证据行。
+     拉取失败时保持空表，证据退回显示模型原文 */
+  taskById.value = new Map()
+  milestoneById.value = new Map()
+
   const [tasks, milestones] = await Promise.allSettled([
-    getTasks(PROJECT_ID),
-    getMilestones(PROJECT_ID),
+    getTasks(projectId.value),
+    getMilestones(projectId.value),
   ])
+
+  /* 先发的那轮可能后到：晚到的结果不能覆盖新项目的索引 */
+  if (requestId !== evidenceRequestId) return
 
   if (tasks.status === 'fulfilled') {
     taskById.value = new Map(tasks.value.map((task) => [task.id, task]))

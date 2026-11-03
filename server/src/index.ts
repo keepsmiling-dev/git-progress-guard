@@ -7,7 +7,7 @@ import tasksRouter from './routes/tasks'
 import milestonesRouter from './routes/milestones'
 import statsRouter from './routes/stats'
 import heatmapRouter from './routes/heatmap'
-import reviewsRouter from './routes/reviews'
+import reviewsRouter, { snapshotReportsRouter } from './routes/reviews'
 import snapshotsRouter from './routes/snapshots'
 import diffsRouter from './routes/diffs'
 import remindersRouter from './routes/reminders'
@@ -29,6 +29,9 @@ app.use('/api', milestonesRouter)
 app.use('/api/projects', statsRouter)
 app.use('/api/projects', heatmapRouter)
 app.use('/api/projects', reviewsRouter)
+/* 报告详情也能只凭快照 id 打开：/api/snapshots/:snapshotId/review。
+   报告页地址里没有项目 id，直接粘链接时前端不知道报告属于哪个项目 */
+app.use('/api/snapshots', snapshotReportsRouter)
 app.use('/api/projects', snapshotsRouter)
 app.use('/api/projects', diffsRouter)
 app.use('/api/projects', remindersRouter)

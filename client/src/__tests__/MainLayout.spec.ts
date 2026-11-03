@@ -1,8 +1,15 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 
 import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import MainLayout from '../layouts/MainLayout.vue'
+
+/* 侧栏挂载时会拉项目列表，不挡掉就是真去打 localhost:3000。
+   这里只关心菜单图标，仓库列表给空即可 */
+vi.mock('@/api/projects', () => ({
+  getProjects: vi.fn().mockResolvedValue([]),
+}))
 
 // 用桩路由而非真实路由表：真实路由的根记录就是 MainLayout，直接挂载
 // MainLayout 时它内部的 RouterView 处于 depth 0，会再渲染一次 MainLayout，
@@ -33,7 +40,7 @@ describe('MainLayout sidebar', () => {
     router.push('/overview')
     await router.isReady()
 
-    const wrapper = mount(MainLayout, { global: { plugins: [router] } })
+    const wrapper = mount(MainLayout, { global: { plugins: [router, createPinia()] } })
 
     const items = wrapper.findAll('.menu .menu-item')
     expect(items).toHaveLength(9)

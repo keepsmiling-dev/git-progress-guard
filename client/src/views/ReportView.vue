@@ -15,7 +15,7 @@
       <p class="page-subtitle">
         <template v-if="loading">正在加载审查记录...</template>
         <template v-else-if="error">审查记录暂时不可用。</template>
-        <template v-else>Atlas 工作台 · 本地只读采集 · 最近 {{ reviews.length }} 份报告</template>
+        <template v-else>{{ repoName }} · 本地只读采集 · 最近 {{ reviews.length }} 份报告</template>
       </p>
     </header>
 
@@ -130,17 +130,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Icon as VanIcon } from 'vant'
 import 'vant/es/icon/style/index'
 import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
+import { useProjectStore } from '@/stores/project'
 
 /* ---------- 当前项目 ---------- */
-/* M1 只跑单项目：页面写死项目 1，和 Git 审查页（GitView 的 PROJECT_ID）、
-   项目计划页保持一致。等左侧栏仓库列表接上 GET /api/projects，
-   这里改成按选中项目取 */
-const PROJECT_ID = 1
+/* 跟着侧栏选中项走（store 是唯一来源），不再写死项目 1。
+   项目名也取自同一份列表，副标题不用再写死「Atlas 工作台」 */
+const projectStore = useProjectStore()
+const projectId = computed(() => projectStore.currentProjectId)
+const repoName = computed(() => projectStore.currentProject?.name ?? '当前项目')
 
 /* 列表条数取后端上限 100。历史页要连整条修正链一起显示，
    20 / 50 条在反馈密集时会把同一家族的祖先截掉 */
@@ -156,7 +158,7 @@ const error = ref('')
 async function load(): Promise<void> {
   loading.value = true
   try {
-    reviews.value = await getProjectReviews(PROJECT_ID, LIST_LIMIT)
+    reviews.value = await getProjectReviews(projectId.value, LIST_LIMIT)
     error.value = ''
   } catch (err) {
     /* 后端返回 { error } 时 request 抛 ApiError（中文原文），
@@ -169,9 +171,8 @@ async function load(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  void load()
-})
+/* 当前项目变了就重取列表。immediate 同时顶替首屏加载 */
+watch(projectId, () => void load(), { immediate: true })
 
 /* ---------- 列表行 ---------- */
 
