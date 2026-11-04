@@ -196,7 +196,9 @@ export interface PlanTask {
 export interface CommitEvidence {
   source_id: SourceId             // commit:<key>
   key: string                     // 前 7 位短 hash，与 M2 的 commitKey 同一口径
-  subject: string                 // oneline 里 hash 之后的部分，不含正文
+  subject: string                 // 提交标题（%s），不含正文
+  author: string | null           // 作者名（%an）；2026-11-04 前的旧快照没有，为 null
+  committed_at: string | null     // 提交时刻，项目时区本地时间；旧快照为 null
 }
 
 export interface SnapshotEvidence {

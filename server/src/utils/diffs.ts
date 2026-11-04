@@ -1,4 +1,5 @@
 import { db } from '../db'
+import { parseCommitLine } from '../git/commitLine'
 import type { SnapshotRow } from './response'
 
 /* 快照差异的计算。原先整段写在 routes/diffs.ts 里，M3 的 Evidence Pack
@@ -63,12 +64,14 @@ function parseJsonArray(raw: string | null): string[] {
   return JSON.parse(raw) as string[]
 }
 
-/* 提交行的比对键。git log --oneline 一行是「短 hash + 空格 + 标题」，
-   同一条提交的内容固定，但 hash 的缩写长度不是固定的（git 遇到前缀
-   歧义会自己加长），所以不整行比，只取前 7 位——那是 hash 前缀，
-   同一条提交怎么缩写都落在同一段 */
+/* 提交行的比对键。同一条提交的内容固定，但 hash 的缩写长度不是固定的
+   （git 遇到前缀歧义会自己加长），所以不整行比，只取前 7 位——那是
+   hash 前缀，同一条提交怎么缩写都落在同一段。
+
+   行的解析交给 git/commitLine.ts：2026-11-04 起采集格式变成 Tab 分隔的
+   四段，旧快照还是 --oneline 的两段，解析器两种都认。这里只关心 hash */
 function commitKey(line: string): string {
-  return line.slice(0, 7)
+  return parseCommitLine(line).hash.slice(0, 7)
 }
 
 /* 在 current 里、但不在 previous 里的项 */

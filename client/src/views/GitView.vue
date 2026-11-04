@@ -167,7 +167,8 @@
 
           <div class="card-body">
             <!-- 数据源是最近一条快照的 recent_commits（解析见 script 的 commitRows）。
-                 只有 hash 和提交信息两行：作者和时间采集时没取，后端也没有 -->
+                 hash、提交信息、作者 · 时间三行。2026-11-04 之前采的快照
+                 没有作者和时间，第三行不渲染 -->
             <div
               class="commit-list"
               :class="{ 'commit-list--expanded': commitsExpanded }"
@@ -182,6 +183,9 @@
                   {{ commit.hash }}
                 </div>
                 <div class="commit-subject">{{ commit.subject }}</div>
+                <div v-if="commit.author || commit.time" class="commit-meta">
+                  {{ [commit.author, commit.time].filter(Boolean).join(' · ') }}
+                </div>
               </div>
             </div>
 
@@ -198,7 +202,7 @@
             </button>
 
             <!-- 近 14 天提交活动。后端没有按天统计提交的接口
-                 （快照里只有最近 20 条提交的原始行，没有日期），这一块保留假数据 -->
+                 （快照只留最近 20 条提交，覆盖不了 14 天窗口），这一块保留假数据 -->
             <div class="activity">
               <!-- 柱子底部那条横线是 .activity-chart 的 border-bottom，
                    不是单独一个元素：柱子贴着容器下沿排，
@@ -749,25 +753,84 @@ const reviewRows = computed<ReviewRow[]>(() =>
 interface CommitRow {
   hash: string
   subject: string
+  author: string | null
+  /* 已经排好版的时间文本；旧快照没有时间就是 null */
+  time: string | null
 }
 
-/* 数据源是最近一条快照的 recent_commits：每一条是 git log --oneline 的一行，
-   形如「短 hash + 空格 + 提交信息」。这里拆成两个字段是因为界面上 hash
-   要单独占一行、字号和颜色都不同，存成一个整串再在前端切开就等于
-   在实现一遍 git log 的格式规则。
+/* 数据源是最近一条快照的 recent_commits。这里拆成三个字段是因为界面上
+   hash、提交信息、作者 · 时间三行，字号和颜色都不同，存成整串再在前端
+   切开就等于在实现一遍 git log 的格式规则。
 
-   只有这两行：作者和时间采集时没取（log 加的是 --oneline），
-   后端也没有这两个字段，所以没有「人名 · 时间」那一行 */
-/* git log --oneline 的一行 → hash + 提交信息。
-   hash 的长度由 git 自己定（默认 7 位，撞上前缀时会加长），
-   所以按第一个空格切，不写死 7。
-   没有空格说明这一行只有 hash（提交信息为空时 git 就是这么输出的），
-   给空字符串——那时描述确实是没有。
-   「最近提交」和「本次变化」里的新增提交都是这个格式，共用这一处 */
+   两种行格式都要认：
+   - 2026-11-04 起：Tab 分隔的四段「hash \t 作者 \t 时间 \t 标题」
+   - 之前：--oneline 的「hash + 空格 + 标题」，没有作者和时间
+   旧快照还留在库里，只认新格式的话历史提交会显示成乱码 */
 function splitCommitLine(line: string): CommitRow {
-  const space = line.indexOf(' ')
-  if (space === -1) return { hash: line, subject: '' }
-  return { hash: line.slice(0, space), subject: line.slice(space + 1) }
+  const fields = line.split('\t')
+  if (fields.length >= 4) {
+    const [hash = '', author = '', date = ''] = fields
+    return {
+      hash,
+      /* 标题是最后一段，自己带 Tab 时多出来的段也全归它 */
+      subject: fields.slice(3).join('\t'),
+      author: author === '' ? null : author,
+      time: formatCommitDate(date),
+    }
+  }
+
+  const separator = line.search(/[ \t]/)
+  if (separator === -1) {
+    return { hash: line, subject: '', author: null, time: null }
+  }
+  return {
+    hash: line.slice(0, separator),
+    subject: line.slice(separator + 1),
+    author: null,
+    time: null,
+  }
+}
+
+/* '2026-11-03 11:50:13 +0800' → '11月3日 11:50'。
+   显式拆字段再 Date.UTC 组装，不交给 Date.parse 的宽松解析：这个格式
+   不是严格 ISO 8601，各浏览器引擎认不认没有保证。
+   偏移是「本地时间 − UTC」，所以要在 UTC 毫秒数上减掉。
+
+   显示按浏览器时区换算，和本文件其余时间一致（接项目时区的欠账见 parseUtc） */
+function formatCommitDate(text: string): string | null {
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*([+-])(\d{2})(\d{2})$/.exec(
+      text.trim()
+    )
+  if (!match) return null
+
+  const [
+    ,
+    year = '',
+    month = '',
+    day = '',
+    hour = '',
+    minute = '',
+    second = '',
+    sign = '+',
+    offsetHour = '',
+    offsetMinute = '',
+  ] = match
+  const offsetMinutes =
+    (Number(offsetHour) * 60 + Number(offsetMinute)) * (sign === '-' ? -1 : 1)
+  const ms =
+    Date.UTC(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hour),
+      Number(minute),
+      Number(second)
+    ) -
+    offsetMinutes * 60_000
+
+  const date = new Date(ms)
+  return Number.isNaN(date.getTime()) ? null : formatMoment(date)
 }
 
 const commitRows = computed<CommitRow[]>(() =>
@@ -790,9 +853,10 @@ function toggleCommits(): void {
 /* 14 根柱子，对应 9月15日 到 9月28日（今天）。
    height 是柱高占图表高度的百分比，level 只定深浅。
 
-   这一块接不了后端：快照里的 recent_commits 只有最近 20 条提交的原始行，
-   没有日期，也没有按天分组的接口，画不出「每天提交多少次」。
-   要接的话得先在后端把 log 输出成带日期、再按天聚合。
+   这一块接不了后端：快照里的 recent_commits 现在带日期了，但只有最近
+   20 条，覆盖不了 14 天窗口（忙的仓库一天就能超过 20 条），也没有按天
+   分组的接口。要接的话得由后端按窗口直接跑 git log 聚合
+   （routes/heatmap.ts 已经在做这件事，只是没有按项目暴露成单行数据）。
 
    这张图画的是**提交活动**，不是进度：铁律 1 说 Git 活动不等于业务进度，
    所以它不参与任何计算，卡片下面那句说明也是写这件事 */
@@ -1347,9 +1411,16 @@ const activityFrom = '9月15日'
   color: $color-text-regular;
 }
 
-/* 原来还有一条 .commit-meta（作者 · 时间那一行）。
-   采集只跑了 git log --oneline，后端没有作者和时间字段，
-   这一行去掉了，对应的样式一并删掉，不留没人用的规则 */
+/* 第三行：作者 · 时间。采集格式带上这两项之后加回来的。
+   旧快照没有这两项，那一行不渲染（见模板里的 v-if） */
+.commit-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: $color-text-secondary;
+}
 
 /* ---------- 近 14 天提交活动 ---------- */
 /* 和上方列表之间 12px。margin 而不是 gap：这是卡片内容区里两段中的后一段，

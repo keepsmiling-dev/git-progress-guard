@@ -1,4 +1,5 @@
 import { db } from '../db'
+import { parseCommitLine } from '../git/commitLine'
 import { redactSensitiveData } from '../security/redact'
 import {
   computeSnapshotDiff,
@@ -171,17 +172,30 @@ function warnIfTruncated(
   )
 }
 
-/* 提交行是 git log --oneline 的输出：「短 hash + 空格 + 标题」。
-   引用键取前 7 位，和 M2 的 commitKey 同一口径（规范 2.4）：
-   hash 的缩写长度不固定，整行字符串不能稳定做引用键 */
-function toCommitEvidence(line: string): CommitEvidence {
-  const key = line.slice(0, 7)
-  return { source_id: `commit:${key}`, key, subject: commitSubject(line) }
-}
+/* 提交行 → 证据对象。行格式由 collector.ts 定义，解析规则见
+   git/commitLine.ts（diffs 的比对键也用同一份）。
 
-function commitSubject(line: string): string {
-  const separator = line.indexOf(' ')
-  return separator === -1 ? line : line.slice(separator + 1).trim()
+   引用键取前 7 位，和 M2 的 commitKey 同一口径（规范 2.4）：
+   hash 的缩写长度不固定，整行字符串不能稳定做引用键。
+
+   committed_at 从采集时的 UTC 文本转成项目时区本地时间——包里所有时间
+   必须是同一个坐标（铁律 9）。旧快照那批行没有作者和时间，给 null */
+function toCommitEvidence(
+  line: string,
+  timezone: string | null
+): CommitEvidence {
+  const parsed = parseCommitLine(line)
+  const key = parsed.hash.slice(0, 7)
+  return {
+    source_id: `commit:${key}`,
+    key,
+    subject: parsed.subject,
+    author: parsed.author,
+    committed_at:
+      parsed.committedAtUtc === null
+        ? null
+        : toLocalIn(timezone, parsed.committedAtUtc),
+  }
 }
 
 /* snapshots 的两列 JSON 在库里是字符串（CLAUDE.md 第三节）。
@@ -248,7 +262,9 @@ function toDiffEvidence(
     to,
     /* 最多 5 条，完整数量单列一个字段，模型不会把「只看到 5 条」
        读成「只新增了 5 条」 */
-    commits_added: diff.commits_added.slice(0, DIFF_COMMIT_LIMIT).map(toCommitEvidence),
+    commits_added: diff.commits_added
+      .slice(0, DIFF_COMMIT_LIMIT)
+      .map((line) => toCommitEvidence(line, timezone)),
     commits_added_count: diff.commits_added.length,
     changed_files_added_count: diff.changed_files_added.length,
     changed_files_removed_count: diff.changed_files_removed.length,

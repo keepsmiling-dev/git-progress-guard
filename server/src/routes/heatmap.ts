@@ -9,9 +9,9 @@ import { parseUtcText, todayIn, toLocalIn, utcNowText } from '../utils/time'
    总览页要同时看多个仓库，改成一次返回全部项目：列（日期）共用一套，
    行（项目）逐个排开，前端才能用同一张 CSS Grid 把 14 列对齐。
 
-   提交数为什么不查 snapshots.recent_commits：那一列存的是
-   `git log --oneline` 的原始行，只有「短 hash + 标题」，没有提交时间。
-   按快照的 created_at 归档，得到的是「哪次审查看到了几条提交」，
+   提交数为什么不查 snapshots.recent_commits：那一列只有最近 20 条提交
+   （2026-11-04 起带作者和提交时间），覆盖不了 14 天窗口，忙的仓库一天
+   就能超过 20 条。按快照的 created_at 归档，得到的是「哪次审查看到了几条提交」，
    和「哪一天提交了几次」不是一回事——隔两天审一次、或一天审三次，
    两种情况下这个数都会对不上。所以这里直接对仓库跑一次只读的
    `git log --since=... --pretty=format:%aI` 取作者时间，在服务端

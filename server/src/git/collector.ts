@@ -67,9 +67,23 @@ const COMMANDS: Record<
      上层要在界面上区分时再判断 */
   branch: { subcommand: 'rev-parse', args: ['--abbrev-ref', 'HEAD'] },
   head: { subcommand: 'rev-parse', args: ['HEAD'] },
+  /* 一行四段、Tab 分隔：短 hash、作者名、提交时刻、标题。
+     解析在 git/commitLine.ts（diffs 和 pack 共用同一份规则）。
+
+     --date=iso：把时间固定成 'YYYY-MM-DD HH:mm:ss +0800' 这种带偏移的文本，
+     不受系统 locale 和显示设置影响，解析出来的是绝对时刻。
+     %x09 是 Tab：分隔符必须选一个几乎不可能出现在提交标题里的字符，
+     '|' / ':' 在标题里很常见，用它们 split 会把一条提交拆成几条。
+     %s 放最后，标题里万一有 Tab 也只多出后面的段，不会挤掉前三段。
+     参数走 spawn 的数组，所以不写 shell 语法里的引号——引号会原样传给 git */
   commits: {
     subcommand: 'log',
-    args: ['--oneline', '-n', String(RECENT_COMMIT_LIMIT)],
+    args: [
+      '-n',
+      String(RECENT_COMMIT_LIMIT),
+      '--date=iso',
+      '--pretty=format:%h%x09%an%x09%cd%x09%s',
+    ],
   },
   /* -z：NUL 分隔的机器可读格式。
      不用默认的按行格式，是因为它会把非 ASCII 路径转成八进制转义
@@ -307,7 +321,9 @@ export async function collectSnapshot(
        「没有提交」和「提交号是空的」在这里是两回事 */
     head: headOut.ok ? headOut.stdout.trim() : null,
     /* 空仓库的 log 同样失败（your current branch 'main' does not have
-       any commits yet），recentCommits 跟着是 null */
+       any commits yet），recentCommits 跟着是 null。
+       成功时每条是 COMMANDS.commits 定义的 Tab 分隔行，原样落库——
+       展示和解析都交给消费方（GitView / git/commitLine.ts） */
     recentCommits: commitsOut.ok
       ? commitsOut.stdout
           .split(/\r?\n/)

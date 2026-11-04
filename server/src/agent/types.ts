@@ -152,7 +152,14 @@ export interface PlanTask {
 export interface CommitEvidence {
   source_id: SourceId // commit:<key>
   key: string // 前 7 位短 hash，与 M2 的 commitKey 同一口径
-  subject: string // oneline 里 hash 之后的部分，不含正文
+  subject: string // 提交标题（%s），不含正文
+  /* 作者名（%an）。2026-11-04 之前的快照用 --oneline 采集，没有这一项，
+     那批历史快照进 pack 时为 null——不编空串，模型能看出是缺数据 */
+  author: string | null
+  /* 提交时刻，项目时区本地时间。快照里存的是 git 输出的带偏移文本
+     （绝对时刻），pack 出口用 toLocalIn 转成项目时区，和包里其余时间
+     同一坐标；旧快照为 null */
+  committed_at: string | null
 }
 
 export interface SnapshotEvidence {
