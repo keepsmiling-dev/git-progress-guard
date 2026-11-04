@@ -50,3 +50,7 @@ pnpm-debug.log*
 
 # Test coverage
 coverage/
+
+# Test 
+.tmp-waltest/
+* copy.ts

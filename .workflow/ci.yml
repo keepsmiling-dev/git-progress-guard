@@ -1,0 +1,63 @@
+version: '1.0'
+
+name: ci
+displayName: GitProgressGuard CI
+
+# push 和 PR 都用 precise（精确匹配）。include 是正则匹配，
+# 写 main 会把 main-fix、domain 之类的分支也带上
+triggers:
+  push:
+    branches:
+      precise:
+        - main
+  pr:
+    branches:
+      precise:
+        - main
+
+stages:
+  - stage:
+      name: backend-check
+      displayName: 后端检查
+      strategy: fast
+      trigger: auto
+      steps:
+        - step: build@nodejs
+          name: backend-typecheck
+          displayName: 后端 TypeScript 类型检查
+          nodeVersion: '20'
+          # 一个 commands 项 = 一个 shell 脚本，set -e 才会对后续每条命令生效
+          commands:
+            - |
+              set -e
+              npm ci
+              npx tsc --noEmit
+          # 缓存 npm 下载缓存（不是 node_modules）。npm ci 会校验 lockfile，
+          # 缓存里过期或损坏的包不会被直接信任，比缓存 node_modules 安全
+          caches:
+            - ~/.npm
+
+  - stage:
+      name: client-check
+      displayName: 前端检查、测试与构建
+      strategy: fast
+      trigger: auto
+      steps:
+        - step: build@nodejs
+          name: client-check
+          displayName: 前端类型检查 / 单元测试 / 构建
+          # client/package.json 的 engines 是 ^22.18.0 || >=24.12.0，
+          # 前端不能跟着后端用 20.x
+          nodeVersion: '22'
+          commands:
+            - |
+              set -e
+              # Gitee Go 没有 working-directory 字段，命令默认在仓库根目录执行。
+              # 用独立脚本 + set -e，而不是 cd client && ... 的长链
+              cd client
+              npm ci
+              npm run type-check
+              npm run test:unit -- --run
+              npm run build
+          caches:
+            - ~/.npm
