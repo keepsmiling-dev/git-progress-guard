@@ -5,7 +5,7 @@ stages:
  - stage:
      name:s1
      steps:
-       - step:shell@1
+         - step:shell@1
          name:echo
          inputs:
            script:echo "ok"
