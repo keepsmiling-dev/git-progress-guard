@@ -25,15 +25,15 @@ stages:
             npm ci
             npx tsc --noEmit
 
-  - stage:
-      name: client-check
-      displayName: 前端检查与构建
-      strategy: naturally
-      trigger: auto
-      steps:
-        - step: npmbuild@1
-          name: client-check
-          displayName: 前端类型检查 / 单元测试 / 构建
+ - stage:
+     name: client-check
+     displayName: 前端检查与构建
+     strategy: naturally
+     trigger: auto
+     steps:
+       - step: npmbuild@1
+         name: client-check
+         displayName: 前端类型检查 / 单元测试 / 构建
           inputs:
             nodeVersion: '22'
             goals: |
