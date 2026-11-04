@@ -3,6 +3,13 @@ name: 流水线-202611041722
 displayName: 流水线-202611041722
 triggers:
   push:
-    branches:
-      prefix:
-        - ''
+    - matchType : PRECISE
+      branch:main
+stages:
+ - stage:
+     name:s1
+     steps:
+       - step:shell@1
+         name:echo
+         inputs:
+           script:echo "ok"
