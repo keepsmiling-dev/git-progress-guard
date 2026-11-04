@@ -221,7 +221,7 @@
           </header>
 
           <!-- 上半部分（状态行 + 凝练正文）接最新一份报告的 AI 结论；
-               下半部分的证据列表仍是 M1 占位，本次不改。
+               下半部分是这份报告的证据列表，只取前两条。
 
                四种状态互斥，按「加载 → 失败 → 空 → 内容」排优先级。
                失败和「确实没有审查记录」分开说：一个是请求没成，
@@ -250,11 +250,28 @@
               <p class="review-summary">{{ conciseText }}</p>
 
               <!-- 证据列表。铁律 6：每条事实结论都要能指向任务、里程碑、提交或快照。
-                   下半部分本次不动，仍是一条破折号占位 -->
-              <div class="evidence">
-                <div class="evidence-item">
-                  <div class="evidence-title">—</div>
+                   只渲染前两条（设计稿的极简版式），全量点「证据详情」去报告页看。
+
+                   第一行是「指的是哪条记录」——按 source_id 查本地任务 / 里程碑拼，
+                   不用模型写的 content：那是「这段证据说明了什么」，不是记录名。
+                   提交没有本地名字可查，直接显示短 hash（等宽字体）。
+                   第二行是这条记录本身的元信息，由后端按审计列拼好（subtext） -->
+              <div v-if="evidenceLines.length > 0" class="evidence">
+                <div v-for="line in evidenceLines" :key="line.key" class="evidence-item">
+                  <div class="evidence-title">
+                    <span class="evidence-dot" :class="`evidence-dot--${line.tone}`"></span>
+                    <span class="evidence-main" :class="{ 'evidence-main--mono': line.mono }">
+                      {{ line.title }}
+                    </span>
+                  </div>
+                  <p v-if="line.subtext !== null" class="evidence-subtext">{{ line.subtext }}</p>
                 </div>
+              </div>
+
+              <!-- 报告在、但模型没给证据（「证据不足」是合法结论）。
+                   留一条破折号占位，不把整块删掉——那会让卡片下半部分凭空消失 -->
+              <div v-else class="evidence">
+                <div class="evidence-empty">—</div>
               </div>
             </div>
           </div>
@@ -355,8 +372,9 @@ const latest = ref<Snapshot | null>(null)
 const snapshotLoading = ref(true)
 const snapshotError = ref('')
 
-/* 最新一份 AI 报告（「本次审查」卡片上半部分）。
-   不含在这个 ref 里的字段一概不碰：卡片下半部分的证据列表仍是占位。
+/* 最新一份 AI 报告（「本次审查」卡片整张）。
+   上半部分用 ai_status / confidence / concise_evidence，
+   下半部分的证据列表只取 evidence 前两条（见 evidenceLines）。
    加载失败和「一条报告都没有」分开存，理由同上：一个是请求没成，
    一个是请求成了、项目还没生成过报告 */
 const review = ref<Review | null>(null)
@@ -633,6 +651,113 @@ const lastReviewText = computed(() => {
 const conciseText = computed(
   () => review.value?.concise_evidence || review.value?.summary || '暂无摘要',
 )
+
+/* ---------- 本次审查卡片：证据列表 ---------- */
+/* 设计稿只放两条证据，多了这张卡片就装不下、也不再是「一眼扫过」的东西。
+   全量留给报告页（标题栏那个「证据详情」按钮） */
+const EVIDENCE_PREVIEW_COUNT = 2
+
+interface EvidenceLine {
+  /* 同一条证据可能被模型写了多次（后端已合并，老报告没有），这里按下标兜底 */
+  key: string
+  /* 圆点颜色：计划完成用绿点，提交等代码活动用灰点 */
+  tone: 'success' | 'neutral'
+  title: string
+  /* 提交 hash 用等宽字体 */
+  mono: boolean
+  /* 第二行小字；null 表示这条记录没有可说的元信息，整行不渲染 */
+  subtext: string | null
+}
+
+/* 提交那条的副文本要拼成「提交内容，今天 08:34」。后端给的 subtext 形如
+   「作者，今天 08:34」——作者和标题都是模型 / 库里已有的东西，这里只从
+   subtext 里把时间那一截取出来，不重新算日期 */
+const SUBTEXT_TIME_PATTERN =
+  /(?:今天|昨天|前天|\d{1,2}月\d{1,2}日|\d{4}年\d{1,2}月\d{1,2}日)\s+\d{1,2}:\d{2}/
+
+function takeTime(subtext: string | null): string | null {
+  if (subtext === null) return null
+  return subtext.match(SUBTEXT_TIME_PATTERN)?.[0] ?? null
+}
+
+/* 提交内容截断到 24 个字（按码点切，理由同 truncateTitle）。
+   不截断的话 CSS 的 ellipsis 会把后面的时间一起切掉——时间比标题末尾
+   更有信息量 */
+const COMMIT_TEXT_MAX = 24
+
+function truncateCommitText(text: string): string {
+  const chars = Array.from(text)
+  return chars.length > COMMIT_TEXT_MAX
+    ? `${chars.slice(0, COMMIT_TEXT_MAX).join('')}…`
+    : text
+}
+
+/* 前两条证据 → 两行展示。规则：
+   - task:ID：标题查本地任务列表拼「任务 #24 已完成」；副文本直接用后端
+     拼好的 subtext（完成人 / 完成时间），没有就不渲染第二行
+   - commit:hash：标题是短 hash；副文本是「提交内容，时间」，时间从 subtext
+     里取，取不到就只显示内容
+   - 里程碑 / 快照 / 纠错：标题退回模型原文 content，副文本照用 subtext
+     这两类不是设计稿里的高频形态，不值得为它们再设计一套标题 */
+const evidenceLines = computed<EvidenceLine[]>(() => {
+  const items = review.value?.evidence ?? []
+
+  return items.slice(0, EVIDENCE_PREVIEW_COUNT).map((item, index) => {
+    const sep = item.source_id.indexOf(':')
+    const prefix = sep === -1 ? '' : item.source_id.slice(0, sep)
+    const value = sep === -1 ? item.source_id : item.source_id.slice(sep + 1)
+    const subtext =
+      typeof item.subtext === 'string' && item.subtext !== '' ? item.subtext : null
+    const key = `${item.source_id}:${index}`
+
+    if (prefix === 'task') {
+      const id = Number(value)
+      const task = tasks.value.find((entry) => entry.id === id)
+
+      return {
+        key,
+        /* 绿点只给「已完成」：任务还在进行中时点成绿色，和标题里的状态对不上 */
+        tone: task?.status === 'done' ? 'success' : 'neutral',
+        /* 任务还没加载完、或加载失败时只显示编号，不猜状态 */
+        title:
+          task === undefined
+            ? `任务 #${value}`
+            : `任务 #${value} ${statusLabel(task.status)}`,
+        mono: false,
+        subtext,
+      }
+    }
+
+    if (prefix === 'commit') {
+      const time = takeTime(subtext)
+      const text = truncateCommitText(item.content)
+      return {
+        key,
+        tone: 'neutral',
+        title: value.slice(0, 7),
+        mono: true,
+        subtext: time === null ? text : `${text}，${time}`,
+      }
+    }
+
+    if (prefix === 'milestone') {
+      const id = Number(value)
+      const milestone = milestones.value.find((entry) => entry.id === id)
+      return {
+        key,
+        tone: milestone?.status === 'done' ? 'success' : 'neutral',
+        title:
+          milestone === undefined
+            ? `里程碑 #${value}`
+            : `里程碑 #${value} ${statusLabel(milestone.status)}`,
+        mono: false,
+        subtext,
+      }
+    }
+
+    return { key, tone: 'neutral', title: item.content, mono: false, subtext }
+  })
+})
 
 /* ---------- Tab 栏 ---------- */
 /* Tab 名用英文标识符存、中文放 label，界面只展示 label
@@ -1546,7 +1671,7 @@ $task-table-max-height: 320px;
 }
 
 /* ---------- 本次审查卡片 ---------- */
-/* 上半部分（状态行 + 凝练正文）已接真实报告，下半部分证据列表仍是占位。
+/* 整张卡片（状态行 + 凝练正文 + 证据列表）都接真实报告。
    16px 内边距挂在内容层、不挂 .card-body：加载 / 失败 / 空三态复用
    .card-state，那一层自带 16px，两者叠在一起会变成 32px */
 .review-body {
@@ -1623,20 +1748,68 @@ $task-table-max-height: 320px;
   }
 }
 
-/* 第一行：圆点 + 证据标题 */
+/* 第一行：圆点 + 证据标题。min-width: 0 让下面那截文字能自己截断——
+   flex 项默认的最小宽度是内容宽度，不写的话长标题会把整行顶宽 */
 .evidence-title {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   line-height: 18px;
   color: $color-text-primary;
 }
 
-/* 「圆点颜色只看这条证据引用了什么」（任务用成功色、提交用中性色）
-   那一条和下面「来源 · 时刻」那一行的样式，等 M3 有真证据时再回来，
-   这里不留下没人用的规则 */
+/* 圆点颜色只看这条证据引用了什么：计划已完成用成功色，
+   Git 提交等代码活动用中性灰。6px 与任务表格里的状态圆点同尺寸 */
+.evidence-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+
+  &--success {
+    background: $color-success;
+  }
+
+  &--neutral {
+    background: $color-text-secondary;
+  }
+}
+
+/* 主文本。长标题（任务名、模型原文）单行截断，不换行——
+   这张卡片是概览，换行会把两条证据撑成四五行 */
+.evidence-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  /* 提交 hash。系统自带的等宽字体栈，不额外引入字体文件 */
+  &--mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+}
+
+/* 第二行小字：完成人 / 完成时间 / 提交内容+时间。
+   左边距 12px = 圆点 6px + 间距 6px，和上一行的文字左边缘对齐 */
+.evidence-subtext {
+  margin: 2px 0 0 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: $color-text-secondary;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 证据为空（「证据不足」）时的占位，沿用条目的上内边距 */
+.evidence-empty {
+  padding: 10px 0 0;
+  font-size: 13px;
+  color: $color-text-secondary;
+}
 
 /* ---------- Git 状态卡片 ---------- */
 /* 四行 label / value，两端对齐。行高靠 padding 撑，行与行之间用伪元素
