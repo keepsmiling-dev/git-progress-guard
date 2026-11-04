@@ -22,6 +22,24 @@ stages:
       - 29ed8e45-184a-4cc9-896f-43999387379a
     strategy:
       retry: "0"
+  - step: shell@agent
+    name: 489909c0-49c6-4ae0-9b8b-6a2065fa2739
+    displayName: 前端构建
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      cd client
+      npm ci
+      npm run type-check
+      npm run test:unit -- --run
+      npm run build
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
 triggers:
   trigger: auto
   push:
