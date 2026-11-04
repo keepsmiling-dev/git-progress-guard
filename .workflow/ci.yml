@@ -6,9 +6,9 @@ triggers:
  push:
    - matchType: PRECISE
      branch: main
-  pr:
-    - matchType: PRECISE
-      branch: main
+ pr:
+   - matchType: PRECISE
+     branch: main
 
 stages:
  - stage:
