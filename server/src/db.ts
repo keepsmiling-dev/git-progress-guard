@@ -71,6 +71,11 @@ db.exec(`
        只在 not done → done 这一次迁移里写，撤回完成时清 NULL。
        Evidence Pack 的「本周期完成的里程碑」只认这一列 */
     completed_at TEXT,
+    /* 完成这条里程碑的操作人，以及完成动作的入口（'ui' 界面 / 'system' 自动）。
+       和 completed_at 同生共死：只在 not done → done 时写，撤回完成时一起清 NULL。
+       给证据卡片的副文本用（「张三 · 界面操作」这类），不参与任何计算 */
+    completed_by TEXT,
+    completion_source TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -91,6 +96,11 @@ db.exec(`
        只认这一列，不再拿 updated_at 近似：改标题也会刷新 updated_at，
        早就完成的任务会被重复算成完成（见 utils/diffs.ts） */
     completed_at TEXT,
+    /* 完成这条任务的操作人 / 入口，口径同 milestones 的两列：
+       和 completed_at 同生共死，撤回完成时一起清 NULL。
+       给证据卡片的副文本用（「张三 · 界面操作」这类），不参与任何计算 */
+    completed_by TEXT,
+    completion_source TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -249,7 +259,15 @@ const milestoneColumns = new Set(
   )
 )
 
-const milestoneColumnMigrations = [{ name: 'completed_at', definition: 'TEXT' }] as const
+const milestoneColumnMigrations = [
+  { name: 'completed_at', definition: 'TEXT' },
+  /* completed_by / completion_source 是 2026-11-04 加的（操作审计）：
+     老库里已经 done 的里程碑读出来是 NULL，不回填——当时没有任何记录
+     说明是谁、从哪标的，补只能靠猜。这些历史里程碑的副文本一律按
+     「无操作人信息」降级 */
+  { name: 'completed_by', definition: 'TEXT' },
+  { name: 'completion_source', definition: 'TEXT' },
+] as const
 
 for (const column of milestoneColumnMigrations) {
   if (milestoneColumns.has(column.name)) continue
@@ -342,6 +360,12 @@ const taskColumns = new Set(
 const taskColumnMigrations = [
   { name: 'assignee', definition: 'TEXT' },
   { name: 'completed_at', definition: 'TEXT' },
+  /* completed_by / completion_source 是 2026-11-04 加的（操作审计），
+     口径同 milestones：老库里已经 done 的任务读出来是 NULL，不回填。
+     assignee 不能拿来顶替 completed_by：它是「谁负责」，不是「谁点的完成」，
+     两者在单人使用下常常是同一个人，但那只是巧合，不是证据 */
+  { name: 'completed_by', definition: 'TEXT' },
+  { name: 'completion_source', definition: 'TEXT' },
 ] as const
 
 for (const column of taskColumnMigrations) {

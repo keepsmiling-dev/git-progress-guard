@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { db } from '../db'
+import { parseCompletionMeta } from '../utils/completion'
 import {
   badRequest,
   parseId,
@@ -50,6 +51,12 @@ interface Task {
      撤回完成时清回 NULL；其余字段的修改都不碰这一列。
      M3 的 Evidence Pack 靠它精确取「本周期完成了哪些任务」 */
   completed_at: string | null
+  /* 谁把这行标成 done 的、从哪个入口标的（'ui' 界面 / 'system' 自动）。
+     和 completed_at 同生共死：只在 not done → done 时写，撤回完成时一起清 NULL。
+     老库里已经 done 的任务是 NULL——当时没记过，不回填。
+     给证据卡片的副文本用（「张三 · 界面操作」这类），不参与任何计算 */
+  completed_by: string | null
+  completion_source: string | null
   created_at: string
   updated_at: string
 }
@@ -95,11 +102,17 @@ const selectMilestoneById = db.prepare(
 /* 一建出来就是 done 的任务，完成时刻就是这一刻：不写 completed_at 的话，
    它永远不会出现在 Evidence Pack 的「本周期完成」里，而它明明刚被标成 done。
    在 SQL 里写 CASE 而不是在 JS 里算，是为了和 PUT 用同一个时间源
-   （datetime('now')，库里其余时间列的同一口径） */
+   （datetime('now')，库里其余时间列的同一口径）。
+
+   completed_by / completion_source 走同一套 CASE：直接建成 done 也是一次
+   「完成」，只写完成时刻不写操作人，会让这三列的「要么都有、要么都没有」
+   约定在 POST 这条路上破掉 */
 const insertTask = db.prepare(`
-  INSERT INTO tasks (project_id, milestone_id, title, status, weight, due_date, done_criteria, assignee, completed_at)
+  INSERT INTO tasks (project_id, milestone_id, title, status, weight, due_date, done_criteria, assignee, completed_at, completed_by, completion_source)
   VALUES (@projectId, @milestoneId, @title, @status, @weight, @dueDate, @doneCriteria, @assignee,
-          CASE WHEN @status = 'done' THEN datetime('now') ELSE NULL END)
+          CASE WHEN @status = 'done' THEN datetime('now') ELSE NULL END,
+          CASE WHEN @status = 'done' THEN @completedBy ELSE NULL END,
+          CASE WHEN @status = 'done' THEN @completionSource ELSE NULL END)
 `)
 const deleteTask = db.prepare('DELETE FROM tasks WHERE id = ?')
 
@@ -190,6 +203,11 @@ router.post('/projects/:projectId/tasks', (req, res) => {
     return
   }
 
+  /* 无论是不是建成 done 都解析一次，由 SQL 里的 CASE 决定写不写：
+     在这里判 status 会多一条分支，而且和上面那条 SQL 里的条件重复，
+     以后改判定口径就得改两处 */
+  const completion = parseCompletionMeta(body)
+
   try {
     const info = insertTask.run({
       projectId: project.id,
@@ -200,6 +218,8 @@ router.post('/projects/:projectId/tasks', (req, res) => {
       dueDate: toNullableText(body.dueDate),
       doneCriteria: toNullableText(body.doneCriteria),
       assignee: toNullableText(body.assignee),
+      completedBy: completion.completed_by,
+      completionSource: completion.completion_source,
     })
     const created = selectTaskById.get(
       Number(info.lastInsertRowid),
@@ -333,6 +353,11 @@ router.put('/tasks/:id', (req, res) => {
     patch.status !== 'done' &&
     existing.status === 'done'
 
+  /* 操作人 / 来源只在真的完成时取，其余分支连解析都不做：
+     它们不是能直接写库的用户字段，只有 becameDone 那一行 UPDATE 会读。
+     operator 没传默认「当前用户」，source 没传默认 'ui'（见 utils/completion.ts） */
+  const completion = becameDone ? parseCompletionMeta(body) : null
+
   /* 没改动直接回当前行，不白跑一次 UPDATE。
      也不能不返回——调用方拿不到东西，就分不清是「没改动」
      还是「请求失败了」 */
@@ -346,20 +371,40 @@ router.put('/tasks/:id', (req, res) => {
 
      updated_at 必须在 SET 里显式写：建表时的 DEFAULT (datetime('now'))
      只在 INSERT 时生效，UPDATE 不碰它——不赋值的话它会一直停在创建时间 */
+  /* 完成时刻、操作人、来源都不经过 patch（它们不是用户能直接填的字段），
+     所以单独拼进来。这几句都不含外部输入，拼进 SQL 是安全的；
+     操作人和来源走命名参数，值本身来自请求体，不能拼进 SQL。
+
+     三列必须同一条 UPDATE 一起写 / 一起清：分两次的话，中间崩了就会留下
+     「done 但没有操作人」或者「不是 done 却还留着上一个操作人」的残行 ——
+     下次再改回 done 时，残留的旧操作人会被当成这次的操作人 */
   const assignments = [
     ...changedColumns.map((column) => `${column} = @${column}`),
-    /* 完成时刻不经过 patch（它不是用户能直接填的字段），所以单独拼进来。
-       这两句都不含外部输入，拼进 SQL 是安全的 */
-    ...(becameDone ? ["completed_at = datetime('now')"] : []),
-    ...(leftDone ? ['completed_at = NULL'] : []),
+    ...(becameDone
+      ? [
+          "completed_at = datetime('now')",
+          'completed_by = @completed_by',
+          'completion_source = @completion_source',
+        ]
+      : []),
+    ...(leftDone
+      ? [
+          'completed_at = NULL',
+          'completed_by = NULL',
+          'completion_source = NULL',
+        ]
+      : []),
     "updated_at = datetime('now')",
   ].join(', ')
 
+  /* completion 只在 becameDone 时非 null，也只在那一条分支里拼进 SET。
+     这里跟着它一起决定传不传：better-sqlite3 现在对多余的命名参数不报错，
+     但让参数和 SQL 说的是同一件事，改 SET 时不用再去猜哪个值在起作用 */
+  const params: Record<string, unknown> = { ...patch, id }
+  if (completion) Object.assign(params, completion)
+
   try {
-    db.prepare(`UPDATE tasks SET ${assignments} WHERE id = @id`).run({
-      ...patch,
-      id,
-    })
+    db.prepare(`UPDATE tasks SET ${assignments} WHERE id = @id`).run(params)
     const updated = selectTaskById.get(id) as Task
     res.json(updated)
   } catch (err) {

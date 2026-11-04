@@ -159,6 +159,10 @@ GitProgressGuard/
   改标题也会刷新它，会把早就完成的任务重复算成完成
 - milestones 的 `completed_at`：口径与 tasks 完全一致，同一条 UPDATE 里跟着状态迁移写 / 清；
   已完成的里程碑不进 `plan_snapshot.milestones`，只进 `plan_snapshot.recently_completed_milestones`
+- tasks / milestones 的 `completed_by` / `completion_source`：和 `completed_at` 同生共死，
+  三列永远在同一个分支里一起写、一起清（撤回完成时全 NULL）。取值来自 PUT / POST 请求体的
+  `operator`（缺省 `当前用户`）和 `source`（缺省 `ui`），解析在 `utils/completion.ts` 共用；
+  不要用 `assignee` 顶替 `completed_by`
 - 快照状态：`success / failed`
 - snapshots 的 `completion_rate`：成功快照落库时写 `calcCompletionRate` 的结果（0-100 整数），
   失败快照与老库历史行是 NULL。Evidence Pack 的 `completion_rate.previous` 只读这一列，

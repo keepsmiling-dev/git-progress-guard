@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { db } from '../db'
+import { parseCompletionMeta } from '../utils/completion'
 import {
   badRequest,
   parseId,
@@ -38,6 +39,11 @@ interface Milestone {
      只有「not done → done」这一次状态迁移会写它，撤回完成时清回 NULL。
      M3 的 Evidence Pack 靠它精确取「本周期完成了哪些里程碑」 */
   completed_at: string | null
+  /* 谁把这行标成 done 的、从哪个入口标的（'ui' / 'system'），
+     口径和生命周期同 tasks 的两列：只在 not done → done 时写，
+     撤回完成时一起清 NULL。老库里已经 done 的里程碑读出来是 NULL */
+  completed_by: string | null
+  completion_source: string | null
   created_at: string
   updated_at: string
 }
@@ -51,11 +57,15 @@ const selectMilestoneById = db.prepare('SELECT * FROM milestones WHERE id = ?')
 /* 一建出来就是 done 的里程碑，完成时刻就是这一刻，和 tasks 的写法一致：
    不写 completed_at 的话，它永远不会出现在 Evidence Pack 的「本周期完成」
    里，而它明明刚被标成 done。用 SQL 的 CASE 而不是在 JS 里算，
-   是为了和 PUT 用同一个时间源（datetime('now')） */
+   是为了和 PUT 用同一个时间源（datetime('now')）。completed_by /
+   completion_source 走同一套 CASE：直接建成 done 也是一次完成，
+   三列必须一起有值，不能只在 PUT 那条路上记操作人 */
 const insertMilestone = db.prepare(`
-  INSERT INTO milestones (project_id, title, due_date, status, done_criteria, completed_at)
+  INSERT INTO milestones (project_id, title, due_date, status, done_criteria, completed_at, completed_by, completion_source)
   VALUES (@projectId, @title, @dueDate, @status, @doneCriteria,
-          CASE WHEN @status = 'done' THEN datetime('now') ELSE NULL END)
+          CASE WHEN @status = 'done' THEN datetime('now') ELSE NULL END,
+          CASE WHEN @status = 'done' THEN @completedBy ELSE NULL END,
+          CASE WHEN @status = 'done' THEN @completionSource ELSE NULL END)
 `)
 const deleteMilestone = db.prepare('DELETE FROM milestones WHERE id = ?')
 
@@ -102,6 +112,9 @@ router.post('/projects/:projectId/milestones', (req, res) => {
     status = body.status
   }
 
+  /* 无论是不是建成 done 都解析一次，由 SQL 里的 CASE 决定写不写 */
+  const completion = parseCompletionMeta(body)
+
   try {
     const info = insertMilestone.run({
       projectId: project.id,
@@ -109,6 +122,8 @@ router.post('/projects/:projectId/milestones', (req, res) => {
       dueDate: toNullableText(body.dueDate),
       status,
       doneCriteria: toNullableText(body.doneCriteria),
+      completedBy: completion.completed_by,
+      completionSource: completion.completion_source,
     })
     const created = selectMilestoneById.get(
       Number(info.lastInsertRowid),
@@ -183,6 +198,11 @@ router.put('/milestones/:id', (req, res) => {
     patch.status !== 'done' &&
     existing.status === 'done'
 
+  /* 操作人 / 来源只在真的完成时取：它们不经过 patch，
+     只有 becameDone 的那条 UPDATE 会读。默认值和任务那边共用一份
+     （utils/completion.ts），免得同一个动作在两处记成不同的值 */
+  const completion = becameDone ? parseCompletionMeta(body) : null
+
   /* project_id 不在可改字段里，请求体里传了也读不到、不会进 patch，静默忽略。
      里程碑不能换项目：它的 project_id 是 tasks.milestone_id 判断归属的基准，
      挪走之后原项目里挂着它的任务就变成「A 项目的任务指向 B 项目的里程碑」，
@@ -202,20 +222,36 @@ router.put('/milestones/:id', (req, res) => {
 
      updated_at 必须在 SET 里显式写：建表时的 DEFAULT (datetime('now'))
      只在 INSERT 时生效，UPDATE 不碰它——不赋值的话它会一直停在创建时间 */
+  /* 完成时刻、操作人、来源都不经过 patch，单独拼进来：
+     它们不是用户能直接填的字段。前两组的 SQL 片段不含外部输入，
+     拼进 SET 是安全的；操作人和来源走命名参数，值本身来自请求体。
+
+     三列必须同一条 UPDATE 一起写 / 一起清：分开写中间崩了会留下
+     「done 但没有操作人」或者「不是 done 却还留着旧操作人」的残行 */
   const assignments = [
     ...columns.map((column) => `${column} = @${column}`),
-    /* 完成时刻不经过 patch，单独拼进来。这两句都不含外部输入，
-       拼进 SQL 是安全的 */
-    ...(becameDone ? ["completed_at = datetime('now')"] : []),
-    ...(leftDone ? ['completed_at = NULL'] : []),
+    ...(becameDone
+      ? [
+          "completed_at = datetime('now')",
+          'completed_by = @completed_by',
+          'completion_source = @completion_source',
+        ]
+      : []),
+    ...(leftDone
+      ? [
+          'completed_at = NULL',
+          'completed_by = NULL',
+          'completion_source = NULL',
+        ]
+      : []),
     "updated_at = datetime('now')",
   ].join(', ')
 
+  const params: Record<string, unknown> = { ...patch, id }
+  if (completion) Object.assign(params, completion)
+
   try {
-    db.prepare(`UPDATE milestones SET ${assignments} WHERE id = @id`).run({
-      ...patch,
-      id,
-    })
+    db.prepare(`UPDATE milestones SET ${assignments} WHERE id = @id`).run(params)
     const updated = selectMilestoneById.get(id) as Milestone
     res.json(updated)
   } catch (err) {
