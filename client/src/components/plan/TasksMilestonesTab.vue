@@ -52,9 +52,8 @@
                    空串不会出现在这里——后端把空白一律存成 NULL -->
               <div>{{ milestone.done_criteria ?? '—' }}</div>
               <div>{{ milestone.due_date ?? '—' }}</div>
-              <!-- 任务完成（已完成数 / 总数）要先按 milestone_id 把任务
-                   归到各自里程碑下再算，这一步还没做，先占位 -->
-              <div>—</div>
+              <!-- 已完成任务的条数 / 有效任务总条数（milestoneTaskText） -->
+              <div>{{ milestoneTaskText(milestone.id) }}</div>
               <div>
                 <!-- 圆点和文字同色：文字继承 .status--* 的 color，
                      圆点取 currentColor，不会出现只改了一边的情况 -->
@@ -665,6 +664,43 @@ function milestoneTitle(id: number | null): string {
   if (id === null) return '—'
   const milestone = milestones.value.find((item) => item.id === id)
   return milestone ? milestone.title : '—'
+}
+
+/* ---------- 里程碑表格的「任务完成」列 ---------- */
+/* 已完成任务的条数 / 有效任务总条数，按 milestone_id 归到各自里程碑下。
+   一次遍历建好 Map，而不是每渲染一行就把任务数组筛一遍：行数 × 任务数
+   的重复劳动没必要，而且这样「哪条任务算哪个里程碑」只定义了一次。
+
+   取消的任务不进分母（铁律 4）：它不算工作量，留在分母里进度永远补不满。
+   没关联里程碑的任务不属于任何一行，直接跳过。
+
+   任务还在加载、或加载失败时整体返回 null，这一列显示破折号。失败时不在
+   这里再报一次错——任务那张卡已经把原因写在页面上了 */
+const milestoneTaskCounts = computed<
+  Map<number, { done: number; total: number }> | null
+>(() => {
+  if (loading.value || error.value) return null
+
+  const counts = new Map<number, { done: number; total: number }>()
+  for (const task of tasks.value) {
+    if (task.milestone_id === null || task.status === 'cancelled') continue
+
+    const entry = counts.get(task.milestone_id) ?? { done: 0, total: 0 }
+    entry.total += 1
+    if (task.status === 'done') entry.done += 1
+    counts.set(task.milestone_id, entry)
+  }
+  return counts
+})
+
+/* 某一行的文字。「一条任务都没挂」是已知的事实，显示 0 / 0；
+   Map 里查不到这个 id 就是这种情况（任务没加载完的那一种已经由 null 挡掉） */
+function milestoneTaskText(milestoneId: number): string {
+  const counts = milestoneTaskCounts.value
+  if (counts === null) return '—'
+
+  const entry = counts.get(milestoneId)
+  return entry === undefined ? '0 / 0' : `${entry.done} / ${entry.total}`
 }
 
 /* ---------- 任务弹窗（新建 / 编辑共用） ---------- */

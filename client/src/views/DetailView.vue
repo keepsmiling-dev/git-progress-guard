@@ -742,15 +742,19 @@ const milestoneTasks = computed(() =>
 )
 
 /* 里程碑进度条那一行要的两样东西：填充条宽度、右侧文字。
-   一起算、一起返回——两者的取值条件一模一样（都要任务加载完、都要分母），
-   拆成两个 computed 就得把同一套条件写两遍，改一处漏一处
+   一起算、一起返回——两者的取值条件几乎一样（都要任务加载完、都要有
+   未完成的里程碑），拆成两个 computed 就得把同一套条件写两遍
 
-   比例和右侧文字都按任务权重算，不按条数（铁律 4）：已完成任务的权重之和 ÷
-   有效任务的权重之和。文字也走权重，是为了和进度条对得上——按条数写，
-   一条权重 5 的任务完成了、另两条权重各 1 没完成，进度条 71%、文字「1 / 3」，
-   两个数看着像在说两件事。取消的任务不进分母——它不算工作量，
-   留在分母里进度永远补不满。没关联里程碑的任务也不进：它属于哪个里程碑
-   是未知的，摊到当前这个上是编的 */
+   两个数走两套口径，都是有意的：
+   - 百分比按任务权重算（铁律 4）：已完成任务权重之和 ÷ 有效任务权重之和。
+     它回答的是「工作量完成了多少」。
+   - 右侧文字按任务条数算：已完成数 / 任务总数。它回答的是「几项做完了」。
+   权重一致时两者对得上；权重不一致时会分开——例如一条权重 5 的任务完成了、
+   另两条权重 1 的没完成，进度条 71%、文字「1 / 3」。这不矛盾，是两个问题
+   的答案，所以文字这一格不再拿权重凑数。
+
+   取消的任务两边都不算（铁律 4）：留在分母里，进度永远补不满。
+   没关联里程碑的任务也不进：它属于哪个里程碑是未知的，摊到当前这个上是编的 */
 const milestoneProgress = computed<{ percent: number | null; text: string }>(() => {
   /* 任务没加载完、或加载失败：什么都不能说。失败时不在这一格再报一次错——
      任务那一段已经把错误文字写在页面上了，同一件事说两遍不解决问题 */
@@ -766,33 +770,27 @@ const milestoneProgress = computed<{ percent: number | null; text: string }>(() 
 
   const valid = milestoneTasks.value.filter((task) => task.status !== 'cancelled')
   const done = valid.filter((task) => task.status === 'done')
+  /* 右侧文字只数条数：已完成任务的条数 / 有效任务总条数 */
+  const text = `${done.length} / ${valid.length}`
 
   /* 一条任务都没有：「0 / 0」是已知的事实（任务确实加载完了，就是这个数），
      所以不写「—」——「—」的意思是「算不出来」，那是另一回事 */
   if (valid.length === 0) {
-    return { percent: null, text: '0 / 0' }
+    return { percent: null, text }
   }
 
   const doneWeight = done.reduce((sum, task) => sum + task.weight, 0)
   const totalWeight = valid.reduce((sum, task) => sum + task.weight, 0)
 
   /* 有任务但权重之和是 0（weight 没有下限约束，默认 1 但可以是 0）：
-     分母是 0，比例算不出来，进度条空着。文字左边写任务条数、右边写「—」——
-     全按权重就是 "0 / 0"，和上面「没有任务」那一格长得一模一样，
-     而这里任务其实是有几条的（权重没填，去查这个）。
-     左边这一格是条数不是权重，和正常那支的单位不一样：这一行本来
-     就已经不在说权重了，右边的「—」就是这个意思 */
+     分母是 0，比例算不出来，进度条空着；任务条数是已知的，文字照常显示 */
   if (totalWeight <= 0) {
-    return { percent: null, text: `${valid.length} / —` }
+    return { percent: null, text }
   }
 
-  /* 文字和进度条都按权重：同一个数就是进度条那个比例，两者对得上。
-     权重是整数时原样显示，小数用 Math.round 取整——取整过的分子分母
-     和进度条的百分比可能差一点点（1.4 / 2.6 显示成 "1 / 3"，
-     进度条却是 54%），这是显示精度的代价，不是算错 */
   return {
     percent: Math.round((doneWeight / totalWeight) * 100),
-    text: `${Math.round(doneWeight)} / ${Math.round(totalWeight)}`,
+    text,
   }
 })
 
