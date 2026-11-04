@@ -2,10 +2,18 @@ version: '1.0'
 name: ci
 displayName: GitProgressGuard CI
 
+triggers:
+  push:
+    branches:
+      include:
+        - main
+
 stages:
   - stage:
       name: backend-check
       displayName: 后端检查
+      strategy: naturally
+      trigger: auto
       steps:
         - step: npmbuild@1
           name: backend-typecheck
@@ -20,6 +28,8 @@ stages:
   - stage:
       name: client-check
       displayName: 前端检查与构建
+      strategy: naturally
+      trigger: auto
       steps:
         - step: npmbuild@1
           name: client-check
