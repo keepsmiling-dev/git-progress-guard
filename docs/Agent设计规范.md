@@ -373,6 +373,16 @@ pack 组装器仍然直接查库，不调用这两个 HTTP 接口——服务端
 枚举值是固定字面量，模型必须原样输出，服务端不做中英映射——`reviews.ai_status`
 在 `docs/数据模型.md` 里存的就是这五个中文值加上「评估不可用」。
 
+`evidence[].subtext` 不在模型契约里：校验通过后由 `server/src/agent/subtext.ts`
+按 `source_id` 查库 / 查 pack 拼装，和 evidence 一起落进 `reviews.evidence`。
+- `task:` / `milestone:`：有 `completed_at` 时只用它（`completion_source = 'ui'`
+  写「完成人确认完成，时间」，`system` 写「系统自动标记完成，时间」）；没有才用
+  `updated_at`（有负责人时前缀「负责人X，」）。时间相对本次评估的 `generated_at`
+  说成「今天 / 昨天」，超过昨天写「M月D日 HH:mm」。
+- `commit:`：取 pack 里的 `author` 和 `committed_at`，写成「作者，时间」。
+- `snapshot:`：按 `review_window` 两端写「M月D日与M月D日的计划版本比较」。
+- 查不到的记录（已删除的任务、correction、未知前缀）为 `null`，前端整行不渲染。
+
 ### 3.2 Zod Schema
 
 ```ts

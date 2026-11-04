@@ -133,8 +133,10 @@
                    只展示 type = 'fact' 的证据：这张卡片回答的是「AI 到底读了
                    哪些原始数据」，推断属于 AI 的分析结论，已经在右栏的风险和
                    建议里体现，混进来会让「证据」变成「结论」的同义词。
-                   中间列优先显示查到的真实任务名、里程碑名，查不到就退回模型
+                   中间列优先显示查到的真实任务名、里程碑名，查不到才退回模型
                    原文（快照和提交永远用原文，见 describeSource）。
+                   最后一行是 subtext——完成人 / 更新时间 / 提交作者，由后端按
+                   库里的审计列拼装，模型看不到也改不了。
                    ref 是铁律 6 的那条线索，但原生的 source_id 不直接给人看 -->
               <div
                 v-for="row in evidenceRows"
@@ -160,6 +162,11 @@
                        纠错）必须显示：那段文字是这一行仅有的信息 -->
                   <span v-if="row.showContent" class="evidence-content">
                     <span class="evidence-text">{{ row.content }}</span>
+                  </span>
+
+                  <!-- 老报告没有 subtext，整行不出现，不留一条空白 -->
+                  <span v-if="row.subtext !== null" class="evidence-subtext">
+                    {{ row.subtext }}
                   </span>
                 </span>
 
@@ -803,7 +810,10 @@ onBeforeUnmount(() => {
    模型写的是「一段话」，证据行要的是「指的是哪条记录」，一句话里夹着
    推测和修饰，读起来比任务标题累。快照和提交例外——两次快照之间变没变
    只有模型知道；提交内容后端已经翻译成中文短句（Prompt v1.5），
-   本地快照里的英文 message 反而更差，两者都直接用 content */
+   本地快照里的英文 message 反而更差，两者都直接用 content。
+   最后一行是后端拼的 subtext：完成人、完成入口、更新时间、提交作者。
+   谁在什么时候动的记录是库里的审计数据，模型不产出，所以副文本只读取、
+   不依赖模型措辞。 */
 
 interface EvidenceStatus {
   text: string
@@ -823,6 +833,8 @@ interface EvidenceRow {
   /* 要不要渲染 content：有真实对象名时为 false
      （名字已经说清了指向哪条记录，正文是重复的辅助说明） */
   showContent: boolean
+  /* 后端拼的灰色副文本。老报告没有这一列，为 null */
+  subtext: string | null
   refText: string
 }
 
@@ -990,15 +1002,29 @@ const evidenceRows = computed<EvidenceRow[]>(() => {
 
   /* 后端已把「同 source_id + 同 type」合并成一条，这里仍按 source_id 收一层：
      v1.x 落库的老报告没走过 mergeDuplicateEvidence，可能带两条重复的 fact，
-     合并在一行里读，比出现两张一模一样的卡片好 */
-  const bySource = new Map<string, string[]>()
+     合并在一行里读，比出现两张一模一样的卡片好。
+
+     subtext 跟着 source_id 走，同一分组里的条目取第一条非空值即可——
+     它是这条原始记录的元信息，与模型写了哪几条 content 无关 */
+  const bySource = new Map<
+    string,
+    { contents: string[]; subtext: string | null }
+  >()
   for (const item of facts) {
-    const contents = bySource.get(item.source_id) ?? []
-    contents.push(item.content)
-    bySource.set(item.source_id, contents)
+    const entry = bySource.get(item.source_id) ?? {
+      contents: [],
+      subtext: null,
+    }
+    entry.contents.push(item.content)
+
+    const subtext = typeof item.subtext === 'string' ? item.subtext : null
+    if (entry.subtext === null && subtext !== null && subtext !== '') {
+      entry.subtext = subtext
+    }
+    bySource.set(item.source_id, entry)
   }
 
-  return [...bySource].map(([sourceId, contents]) => {
+  return [...bySource].map(([sourceId, entry]) => {
     const sep = sourceId.indexOf(':')
     const prefix = sep === -1 ? '' : sourceId.slice(0, sep)
     const value = sep === -1 ? sourceId : sourceId.slice(sep + 1)
@@ -1009,9 +1035,10 @@ const evidenceRows = computed<EvidenceRow[]>(() => {
       label: EVIDENCE_LABEL[prefix] ?? '其他记录',
       name: described?.name ?? null,
       status: described?.status ?? null,
-      content: joinTexts(contents),
+      content: joinTexts(entry.contents),
       /* 没有名字可显示时必须留正文，否则这一行只剩标签和引用 */
       showContent: described === null,
+      subtext: entry.subtext,
       refText: formatEvidenceRef(sourceId, commitNo),
     }
   })
@@ -1439,9 +1466,10 @@ const sourceRows = computed<SourceRow[]>(() => {
   border-radius: 4px;
 }
 
-/* 中间列最多两段：第一行是真实对象名 + 状态，第二行是正文。
-   有名字的证据行只留第一段（见 row.showContent），
-   没有对象名时只剩正文，不会再留一个空的第一行 */
+/* 中间列最多三段：真实对象名 / 正文 / 灰色副文本。
+   有名字的证据行不显示正文（见 row.showContent），
+   没有对象名时只剩正文，不会再留一个空的名字行。
+   副文本为空（老报告 / 快照没有窗口）时整行不渲染 */
 .evidence-title {
   display: flex;
   flex-direction: column;
@@ -1489,6 +1517,16 @@ const sourceRows = computed<SourceRow[]>(() => {
   font-weight: 400;
   line-height: 1.65;
   color: $color-text-regular;
+  overflow-wrap: anywhere;
+}
+
+/* 副文本：完成人 / 完成时间 / 提交作者。
+   比正文小一号、退到灰色，说明的是「这条记录本身」，不是结论 */
+.evidence-subtext {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: $color-text-secondary;
   overflow-wrap: anywhere;
 }
 

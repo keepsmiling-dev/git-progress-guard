@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express'
 import { db } from '../db'
 import type { Evaluation } from '../agent/schema'
+import type { StoredEvidenceItem } from '../agent/subtext'
 import type { DataScope } from '../agent/types'
 import { isProjectReviewing } from '../jobs/scheduler'
 import { badRequest, parseId, requireProject } from '../utils/http'
@@ -105,7 +106,7 @@ interface ReviewResponse
     | 'confidence'
     | 'data_scope'
   > {
-  evidence: Evaluation['evidence'] | null
+  evidence: StoredEvidenceItem[] | null
   risks: Evaluation['risks'] | null
   /* v3.0 起 summary_advice 是字符串列，不是 JSON */
   summary_advice: Evaluation['summary_advice'] | null
@@ -148,7 +149,7 @@ function toReviewResponse(
   return {
     ...rest,
     project_name: projectName,
-    evidence: parseJsonColumn<Evaluation['evidence']>(row.evidence),
+    evidence: parseJsonColumn<StoredEvidenceItem[]>(row.evidence),
     risks: parseJsonColumn<Evaluation['risks']>(row.risks),
     summary_advice: row.summary_advice,
     action_items:

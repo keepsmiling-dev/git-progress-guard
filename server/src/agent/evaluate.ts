@@ -4,7 +4,7 @@ import { callLLM, LLMTimeoutError, MODEL_ID } from './adapter'
 import { enrichActionItems } from './enrich'
 import { buildEvidencePack } from './pack'
 import { buildSystemPrompt, buildUserPrompt, PROMPT_VERSION } from './prompt'
-import type { Evaluation } from './schema'
+import { attachEvidenceSubtext, type EnrichedEvaluation } from './subtext'
 import type { EvidencePack } from './types'
 import { validateEvaluation } from './validate'
 
@@ -35,7 +35,7 @@ export interface EvaluateOptions {
 }
 
 export type EvaluateProjectResult =
-  | { ok: true; evaluation: Evaluation; raw: string; reviewId: number }
+  | { ok: true; evaluation: EnrichedEvaluation; raw: string; reviewId: number }
   | { ok: false; reason: string; raw: string; reviewId: number }
 
 /* reviews 只存版本号，原文按版本存一份到 prompt_versions：
@@ -143,7 +143,7 @@ function baseInsert(
 function recordSuccess(
   pack: EvidencePack,
   options: EvaluateOptions,
-  evaluation: Evaluation
+  evaluation: EnrichedEvaluation
 ): number {
   const info = insertReview.run({
     ...baseInsert(pack, options),
@@ -241,9 +241,12 @@ export async function evaluateProject(
        两次组装之间任务可能被改，重新组会让白名单比模型看到的宽（规范 4.2） */
     const result = validateEvaluation(parsed, pack)
     if (result.ok) {
-      /* 校验通过后再补负责人和剩余时间：enrich 只补数据、不改结论，
-         放在校验之后就不用为它再跑一遍白名单 */
-      const evaluation = enrichActionItems(result.value, pack)
+      /* 校验通过后再补负责人、剩余时间和证据副文本：这两步只补数据、
+         不改结论，放在校验之后就不用为它们再跑一遍白名单 */
+      const evaluation = attachEvidenceSubtext(
+        enrichActionItems(result.value, pack),
+        pack
+      )
       const reviewId = recordSuccess(pack, options, evaluation)
       console.log(
         `[Agent] 项目 ${projectId} 评估完成：${evaluation.status}（review ${reviewId}）`

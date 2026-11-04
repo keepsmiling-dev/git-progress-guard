@@ -23,6 +23,10 @@ export interface ReviewEvidence {
   /* task:12 / milestone:3 / snapshot:57 / correction:9 / commit:a1b2c3d */
   source_id: string
   content: string
+  /* 证据卡片的灰色副文本：完成人 / 完成入口 / 更新时间 / 提交作者，
+     由后端按库里的审计列拼装，模型不产出。
+     2026-11-04 之前的报告没有这一项，按可选处理 */
+  subtext?: string | null
 }
 
 export interface ReviewRisk {
