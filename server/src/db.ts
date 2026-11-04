@@ -130,6 +130,9 @@ db.exec(`
     ai_status TEXT,
     title TEXT,
     summary TEXT,
+    /* 项目详情页「本次审查」卡片用的一整段纯事实摘要（Agent设计规范 3.1）。
+       和 evidence 分开：evidence 带 source_id、承担点击溯源，这一列只给人看 */
+    concise_evidence TEXT,
     evidence TEXT,
     risks TEXT,
     summary_advice TEXT,
@@ -254,6 +257,10 @@ const reviewColumns = new Set(
    'manual'——那时只有手动审查一个入口，这个默认值说的是事实，不是猜的 */
 const reviewColumnMigrations = [
   { name: 'title', definition: 'TEXT' },
+  /* concise_evidence 是 2026-11-03 加的（Agent设计规范 3.1）：项目详情页
+     「本次审查」卡片的一段纯事实摘要。老行读出来是 NULL，前端回退到 summary，
+     不回填——当时的模型没有输出过这个字段，补只能靠猜 */
+  { name: 'concise_evidence', definition: 'TEXT' },
   { name: 'summary_advice', definition: 'TEXT' },
   { name: 'action_items', definition: 'TEXT' },
   {

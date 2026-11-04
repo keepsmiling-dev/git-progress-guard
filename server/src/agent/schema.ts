@@ -109,6 +109,13 @@ export const EvaluationSchema = z
       .describe(
         '一句话说清本周期发生了什么，通常 15 字内，必须带「本周期」，例如：本周期完成2项任务验收／本周期无更新／连续3天无任务更新'
       ),
+      /* 项目详情页「本次审查」卡片的纯事实摘要：一整段连贯正文，像高管周报的
+      正文，不承担点击溯源（那是 evidence 的职责）。写法和禁止项见
+      prompt.ts 的 CONCISE_EVIDENCE_RULES */
+    concise_evidence: z
+      .string()
+      .min(1)
+      .max(50, 'concise_evidence 超过 50 字上限，请压缩成一段话重试'),
     /* 100 字和 prompt 的 SUMMARY_RULES 同一口径，不再留润色余量：
        上限放宽的结果是模型稳定写超，报告页正文变长，而 prompt 里的
        「100 字」变成一句没人执行的话。超长时这里先拒，validate.ts 的

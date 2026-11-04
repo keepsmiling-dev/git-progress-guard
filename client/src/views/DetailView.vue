@@ -2,9 +2,10 @@
   <!-- 项目详情页。标题区 → 四个统计方块 → Tab 栏 → 概览 Tab 的两栏内容。
        另外三个 Tab 只有占位。
 
-       数据来自五个接口：项目列表（筛出 id 匹配的那个，后端还没有单条接口）、
-       /stats、/milestones、/tasks、/snapshots?limit=1。
-       五块各自加载、各自处理加载中 / 失败 / 空——一个接口挂了，
+       数据来自六块接口：项目列表（筛出 id 匹配的那个，后端还没有单条接口）、
+       /stats、/milestones、/tasks、/snapshots?limit=1，以及最新一份
+       AI 报告（/reviews?limit=1 → /snapshots/:id/review）。
+       各块独立加载、各自处理加载中 / 失败 / 空——一个接口挂了，
        只有它自己那块变样，不会把整页盖掉。
        Tab 状态用 ref 存（同 PlanView），不走路由：它是同一页里的显示状态，
        浏览器前进 / 后退键不该记住它 -->
@@ -219,23 +220,41 @@
             <button type="button" class="card-action">证据详情</button>
           </header>
 
-          <!-- 结论 / 摘要 / 证据都来自 AI 评估（六字段），M1 还没接，
-               整块先用破折号占位。保留这些元素而不是把整卡换成一句提示：
-               版面是这一页的既定结构，M3 接上时只换绑定，不动布局和样式 -->
-          <div class="card-body review-body">
-            <div class="review-head">
-              <!-- 结论。六字段里的 status，铁律 10：值用英文枚举、界面映射中文 -->
-              <span class="review-verdict">—</span>
+          <!-- 上半部分（状态行 + 凝练正文）接最新一份报告的 AI 结论；
+               下半部分的证据列表仍是 M1 占位，本次不改。
+
+               四种状态互斥，按「加载 → 失败 → 空 → 内容」排优先级。
+               失败和「确实没有审查记录」分开说：一个是请求没成，
+               一个是请求成了、这个项目还没生成过报告 -->
+          <div class="card-body">
+            <div v-if="reviewLoading" class="card-state">加载中...</div>
+            <div v-else-if="reviewError" class="card-state card-state--error">
+              {{ reviewError }}
             </div>
+            <div v-else-if="review === null" class="card-state">还没有审查记录</div>
 
-            <!-- 摘要。六字段里的 summary -->
-            <p class="review-summary">—</p>
+            <div v-else class="review-body">
+              <div class="review-head">
+                <!-- 结论。后端字段叫 ai_status（推进中 / 存在风险 / 停滞 /
+                     已完成 / 证据不足 / 评估不可用），原样展示 -->
+                <span class="review-verdict">{{ review.ai_status ?? '—' }}</span>
 
-            <!-- 证据列表。铁律 6：每条事实结论都要能指向任务、里程碑、提交或快照。
-                 M1 既没有结论、也没有可引用的证据，所以只有一条破折号 -->
-            <div class="evidence">
-              <div class="evidence-item">
-                <div class="evidence-title">—</div>
+                <!-- 置信度：蓝点 + 蓝字。评估不可用的报告没有 confidence，整块不渲染 -->
+                <span v-if="review.confidence" class="review-confidence">
+                  <span class="review-confidence-dot"></span>
+                  置信度 · {{ review.confidence.level }}
+                </span>
+              </div>
+
+              <!-- 凝练正文：优先用 AI 给的纯事实摘要，老报告没有这一列时回退 summary -->
+              <p class="review-summary">{{ conciseText }}</p>
+
+              <!-- 证据列表。铁律 6：每条事实结论都要能指向任务、里程碑、提交或快照。
+                   下半部分本次不动，仍是一条破折号占位 -->
+              <div class="evidence">
+                <div class="evidence-item">
+                  <div class="evidence-title">—</div>
+                </div>
               </div>
             </div>
           </div>
@@ -287,6 +306,7 @@ import { getProjectStats, type ProjectStats } from '@/api/stats'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { getTasks, type Task } from '@/api/tasks'
 import { getSnapshots, type Snapshot } from '@/api/snapshots'
+import { getProjectReviews, getReviewBySnapshot, type Review } from '@/api/reviews'
 import { useProjectStore } from '@/stores/project'
 
 /* ---------- 当前项目 ---------- */
@@ -334,6 +354,14 @@ const tasksError = ref('')
 const latest = ref<Snapshot | null>(null)
 const snapshotLoading = ref(true)
 const snapshotError = ref('')
+
+/* 最新一份 AI 报告（「本次审查」卡片上半部分）。
+   不含在这个 ref 里的字段一概不碰：卡片下半部分的证据列表仍是占位。
+   加载失败和「一条报告都没有」分开存，理由同上：一个是请求没成，
+   一个是请求成了、项目还没生成过报告 */
+const review = ref<Review | null>(null)
+const reviewLoading = ref(true)
+const reviewError = ref('')
 
 /* ---------- 加载 ---------- */
 /* 五个接口各写一个函数、并发跑，不拿 Promise.all 包起来：
@@ -411,6 +439,36 @@ async function loadLatestSnapshot(): Promise<void> {
   }
 }
 
+/* 最新一份报告。分两跳：列表接口只带 id / snapshot_id 这些索引列，
+   不带 summary、concise_evidence 这些正文；拿到第一条之后，
+   再按「快照 id + review id」取完整报告。
+
+   必须带上 review id：列表第一条可能是一条被反馈修正过的旧报告，
+   而同一快照上还挂着更新的重评版本。不带 reviewId 时后端取的是
+   「这条快照上最新的一条」，会和列表第一条不是同一份 */
+async function loadLatestReview(): Promise<void> {
+  reviewLoading.value = true
+  try {
+    const list = await getProjectReviews(projectId.value, 1)
+    const item = list[0]
+
+    /* 列表是空的：项目存在，但还没生成过任何报告——这是空状态，
+       不是错误（同快照那边「空数组不是 404」的处理） */
+    if (item === undefined) {
+      review.value = null
+      reviewError.value = ''
+      return
+    }
+
+    review.value = await getReviewBySnapshot(item.snapshot_id, item.id)
+    reviewError.value = ''
+  } catch (err) {
+    reviewError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    reviewLoading.value = false
+  }
+}
+
 /* 地址是这一页的事实来源：/projects/:id 里的 id 变了，先写回 store，
    再重取五块数据。监听而不是只在挂载时取一次——从项目 A 的详情页
    直接跳到项目 B（组件被复用、不重新挂载）时，onMounted 不会再跑。
@@ -431,6 +489,7 @@ watch(
     void loadMilestones()
     void loadTasks()
     void loadLatestSnapshot()
+    void loadLatestReview()
   },
   { immediate: true },
 )
@@ -565,6 +624,15 @@ const lastReviewText = computed(() => {
   if (at === null) return '—'
   return formatMoment(at, project.value?.timezone)
 })
+
+/* ---------- 本次审查卡片 ---------- */
+/* 卡片正文：优先用 concise_evidence（模型给的一段纯事实摘要），
+   2026-11-03 之前生成的报告没有这一列，回退到 summary；
+   评估不可用的报告两者都是 null，显示「暂无摘要」。
+   用 || 而不是 ??：空串在这里和 null 一样，都是一句话都没说出来 */
+const conciseText = computed(
+  () => review.value?.concise_evidence || review.value?.summary || '暂无摘要',
+)
 
 /* ---------- Tab 栏 ---------- */
 /* Tab 名用英文标识符存、中文放 label，界面只展示 label
@@ -1480,9 +1548,9 @@ $task-table-max-height: 320px;
 }
 
 /* ---------- 本次审查卡片 ---------- */
-/* 整张卡现在是占位（见模板），这几条规则等 M3 接上 AI 评估时才有数据可填。
-   置信度那一套（蓝点 + 蓝字）和证据圆点那两条规则跟着一起删了：
-   没有数据时，一个带颜色的圆点等于在陈述一个判断，不如不画 */
+/* 上半部分（状态行 + 凝练正文）已接真实报告，下半部分证据列表仍是占位。
+   16px 内边距挂在内容层、不挂 .card-body：加载 / 失败 / 空三态复用
+   .card-state，那一层自带 16px，两者叠在一起会变成 32px */
 .review-body {
   padding: 16px;
 }
@@ -1494,10 +1562,32 @@ $task-table-max-height: 320px;
   gap: 8px;
 }
 
+/* 结论：黑字加粗。M3 不做状态分色——顶部大字只说「是什么」，
+   严重程度由下面的正文和右侧风险栏承担 */
 .review-verdict {
   font-size: 14px;
   font-weight: 600;
   color: $color-text-primary;
+}
+
+/* 置信度：蓝点 + 蓝字，和「证据详情」按钮同色。
+   圆点取 currentColor，改字色时圆点跟着走，不会只改一边 */
+.review-confidence {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: $color-primary;
+}
+
+.review-confidence-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 /* 摘要：整段文字，行距比表格里那种单行内容松（1.6，不写单位跟着字号走） */

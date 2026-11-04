@@ -353,6 +353,7 @@ pack 组装器仍然直接查库，不调用这两个 HTTP 接口——服务端
 | `title` | string | 1–20 字；一句话核心结论，报告页的大字标题 | `reviews.title` |
 | `summary` | string | 1–100 字，说明本周期发生了什么、与计划的关系 | `reviews.summary` |
 | `evidence` | array | 1–12 条；每条 `type` / `source_id` / `content` | `reviews.evidence` |
+| `concise_evidence` | string | 1–50 字；项目详情页「本次审查」卡片的纯事实摘要，一段连贯正文，不含推断与建议 | `reviews.concise_evidence` |
 | `risks` | array | 0–5 条；`description` / `severity` / `target_id` / `trigger` | `reviews.risks` |
 | `summary_advice` | string | 1–100 字；一句话总结整体建议方向 | `reviews.summary_advice` |
 | `action_items` | array | 0–3 条；`action` / `target` / `target_id` / `assignee` / `time_hint` / `detail`；后两者由服务端补全，模型固定填 null | `reviews.action_items` |
@@ -418,6 +419,8 @@ export const EvaluationSchema = z
       .describe('一句话提炼的核心结论，例如：本周期完成2项任务验收/发现1项里程碑延期风险'),
     summary: z.string().min(1).max(100),
     evidence: z.array(EvidenceItemSchema).max(12), // 空数组只在「证据不足」下合法
+    // 项目详情页「本次审查」卡片的纯事实摘要，不承担点击溯源
+    concise_evidence: z.string().min(1).max(50),
     risks: z.array(RiskSchema).max(5),
     summary_advice: z.string().min(1).max(100),
     action_items: z.array(ActionItemSchema).max(3),
@@ -501,6 +504,21 @@ v3.0 之前的老行仍存在 `reviews.next_actions` 列里，报告接口读取
 
 长度上限不是审美问题：没有上限时模型会把 `summary` 写成三段文档，
 前端卡片放不下，`reviews` 的 JSON 也会持续膨胀。
+
+`concise_evidence` 是 2026-11-03 新增的，专供项目详情页「本次审查」卡片：
+它不承担点击溯源（那是 `evidence` 的职责，带 `source_id` 和事实 / 推断分类），
+只是一段“纯事实摘要”，类似高管周报的精简正文。契约：
+
+- 单段字符串，50 字以内。
+- 必须是一段连贯正文，用句号或分号隔开；禁止「第一、第二」这类分条列表。
+- 选择性融合本周期最核心的事实变化：完成的任务、代码活动量、
+  完成率变化、严重逾期或停滞。
+- 只写事实，禁止「可能延期」「建议关注」这类推断、风险预警或建议动作——
+  这些交给 `summary` 和 `risks`。
+- 参考：「任务 #24 已由用户确认完成。本周期有 2 次提交；#25 尚未验收，
+  完成率以计划记录为准。」
+- 2026-11-03 起已落库到 `reviews.concise_evidence`（`db.ts` 补列），
+  报告接口原样返回；老报告该列为 NULL，前端回退到 `summary`。
 
 ### 3.4 Zod 管不到的部分
 

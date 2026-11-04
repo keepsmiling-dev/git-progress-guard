@@ -72,12 +72,12 @@ function ensurePromptVersion(version: string, content: string): void {
 const insertReview = db.prepare(`
   INSERT INTO reviews (
     project_id, snapshot_id, plan_snapshot, trigger_type, parent_review_id,
-    ai_status, title, summary, evidence, risks,
+    ai_status, title, summary, concise_evidence, evidence, risks,
     summary_advice, action_items, confidence,
     model_id, rule_version, data_scope, error_message
   ) VALUES (
     @projectId, @snapshotId, @planSnapshot, @triggerType, @parentReviewId,
-    @aiStatus, @title, @summary, @evidence, @risks,
+    @aiStatus, @title, @summary, @conciseEvidence, @evidence, @risks,
     @summaryAdvice, @actionItems, @confidence,
     @modelId, @ruleVersion, @dataScope, @errorMessage
   )
@@ -92,6 +92,7 @@ interface ReviewInsert {
   aiStatus: string
   title: string | null
   summary: string | null
+  conciseEvidence: string | null
   evidence: string | null
   risks: string | null
   summaryAdvice: string | null
@@ -150,6 +151,7 @@ function recordSuccess(
     // JSON 字段写入前 stringify（CLAUDE.md 第五节）
     title: evaluation.title,
     summary: evaluation.summary,
+    conciseEvidence: evaluation.concise_evidence,
     evidence: JSON.stringify(evaluation.evidence),
     risks: JSON.stringify(evaluation.risks),
     summaryAdvice: evaluation.summary_advice,
@@ -171,6 +173,7 @@ function recordFailure(
     aiStatus: '评估不可用',
     title: null,
     summary: null,
+    conciseEvidence: null,
     evidence: null,
     risks: null,
     summaryAdvice: null,

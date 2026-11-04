@@ -87,6 +87,9 @@ export interface Review {
   /* 报告页的大字标题，模型给的一句话结论；老库里的行没有这个值 */
   title: string | null
   summary: string | null
+  /* 项目详情页「本次审查」卡片的纯事实摘要，一段连贯正文。
+     2026-11-03 之前生成的报告没有这一列，读出来是 null，前端回退到 summary */
+  concise_evidence: string | null
   evidence: ReviewEvidence[] | null
   risks: ReviewRisk[] | null
   summary_advice: string | null

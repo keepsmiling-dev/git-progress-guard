@@ -76,6 +76,8 @@ interface ReviewRow {
   ai_status: string | null
   title: string | null
   summary: string | null
+  /* 项目详情页「本次审查」卡片的一段纯事实摘要；老行为 NULL */
+  concise_evidence: string | null
   evidence: string | null
   risks: string | null
   summary_advice: string | null
@@ -176,7 +178,8 @@ const selectSnapshotInProject = db.prepare(
 const REVIEW_COLUMNS = `
   SELECT r.id, r.project_id, r.snapshot_id, r.trigger_type,
          r.parent_review_id, p.snapshot_id AS parent_snapshot_id,
-         r.ai_status, r.title, r.summary, r.evidence, r.risks,
+         r.ai_status, r.title, r.summary, r.concise_evidence,
+         r.evidence, r.risks,
          r.summary_advice, r.action_items, r.next_actions,
          r.confidence, r.model_id, r.rule_version, r.data_scope,
          r.error_message, r.created_at
