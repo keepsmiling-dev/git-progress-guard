@@ -8,6 +8,11 @@ triggers:
     include:
       - main
 
+  pr:
+    branches:
+    include:
+      - main
+
 stages:
  - stage:
     name: backend-check
