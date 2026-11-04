@@ -3,12 +3,10 @@ name: ci
 displayName: GitProgressGuard CI
 
 triggers:
- push:
-   - matchType: PRECISE
-     branch: main
- pr:
-   - matchType: PRECISE
-     branch: main
+  push:
+    - matchType: PRECISE
+      branch: main
+      commitMessage: ''
 
 stages:
  - stage:
