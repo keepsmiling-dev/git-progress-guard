@@ -5,25 +5,25 @@ displayName: GitProgressGuard CI
 triggers:
   push:
     branches:
-      include:
-        - main
+    include:
+      - main
 
 stages:
-  - stage:
-      name: backend-check
-      displayName: 后端检查
-      strategy: naturally
-      trigger: auto
-      steps:
-        - step: npmbuild@1
-          name: backend-typecheck
-          displayName: 后端 TypeScript 类型检查
-          inputs:
-            nodeVersion: '20'
-            goals: |
-              set -e
-              npm ci
-              npx tsc --noEmit
+ - stage:
+    name: backend-check
+    displayName: 后端检查
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: npmbuild@1
+        name: backend-typecheck
+        displayName: 后端 TypeScript 类型检查
+        inputs:
+          nodeVersion: '20'
+          goals: |
+            set -e
+            npm ci
+            npx tsc --noEmit
 
   - stage:
       name: client-check
