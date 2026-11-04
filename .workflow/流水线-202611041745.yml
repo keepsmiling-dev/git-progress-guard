@@ -1,0 +1,33 @@
+version: "1.0"
+name: 流水线-202611041745
+displayName: 流水线-202611041745
+stages:
+- name: 未命名
+  displayName: 未命名
+  strategy: naturally
+  trigger: auto
+  steps:
+  - step: shell@agent
+    name: 237407e4-c321-4763-a917-d3bb8e337e31
+    displayName: Shell 脚本执行
+    schedulerType: DISTRIBUTED
+    scriptType: SH
+    script: |-
+      # 请在此输入您想执行的脚本
+      echo 'Hello Gitee!'
+    gitClone: "false"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+triggers:
+  trigger: auto
+  push:
+    branches:
+      prefix:
+      - ""
+      precise: []
+      include: []
+notify: []
