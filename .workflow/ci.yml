@@ -4,14 +4,11 @@ displayName: GitProgressGuard CI
 
 triggers:
   push:
-    branches:
-    include:
-      - main
-
+    - matchType: PRECISE
+      branch: main
   pr:
-    branches:
-    include:
-      - main
+    - matchType: PRECISE
+      branch: main
 
 stages:
  - stage:
