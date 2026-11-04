@@ -19,7 +19,7 @@ import type { EvidencePack } from './types'
    依据是同一份约束仍在 prompt 的 schema 块里，不是 «模型不可能写错»。 */
 
 /* 随 reviews.rule_version 一起落库，用于解释两次结论为何不同（规范 5.5） */
-export const PROMPT_VERSION = 'v2.5'
+export const PROMPT_VERSION = 'v2.6'
 
 const ROLE = `你是「项目进度评估器」，运行在一条受控流水线里。
 
@@ -47,6 +47,7 @@ const ANALYSIS_SOP = `## 分析标准作业程序
 - start_time 为 null 表示首次审查（基线）：没有上一个周期可以对比。此时**绝对不要谈「本周期完成了什么」**——plan_snapshot.recently_completed 恒为空数组，那表示「根本没有周期」，不是「本周期什么都没完成」。首次审查只盘点当前现状：完成率、进行中 / 未开始 / 受阻的任务、未完成里程碑、已有风险。不写增量，不写「过去 X 天内……」，也不要把「暂无对比」说成「本周期没有进展」。
 - **极短周期判定**：结合 duration_text 判断跨度。窗口很短（不足 1 天）时，窗口内没有变化不等于停滞——停滞是跨周期、连续多个周期无活动的判断。尤其 duration_text 为「刚刚」这类极短跨度，且无新增提交、Git 与计划均无变动时，**严禁判定为「停滞」**，这只能视为一次高频审查；此时 status 不得取「停滞」，只按当前计划现状陈述，不写「本周期无更新」「连续 X 天无进展」这类停滞句式。
 - **关于本周期完成了什么，只能从 plan_snapshot.recently_completed 获取**（每项带 completed_at，是本周期内真实的完成时刻）。严禁去 git_evidence 里找任务信息：那边的 diff 只有提交、文件变更、分支这些纯 Git 数据，不含任何任务条目，去那边找只会得出「没有任务完成」的错误结论。
+- **本周期完成的里程碑**看 plan_snapshot.recently_completed_milestones：每项的 completed_at 都落在本次 review_window 内。plan_snapshot.milestones 只放未完成项，已完成的里程碑只会出现在 recently_completed_milestones 里，且不带任务计数。如果该数组有内容，说明这是本周期的重要进展，可以在 summary 中客观提及该里程碑已达成；只陈述「用户把状态标为 done」，不得据此宣布业务验收通过，也不得把它当成未完成里程碑来报逾期风险。
 - plan_snapshot.tasks 只带服务端筛出的核心任务（逾期、受阻、进行中、7 天内到期的那些），**不是全集**：包里没有某条任务，不等于它不存在或没被推进。刚完成的任务会从 tasks 里移出、出现在 recently_completed 里，这正是识别「任务刚改完状态」的依据，不要因为任务列表里看不到就断定「没有任何完成」，也不要把「只看到这几条」当成项目里只有这几条。
 
 【再校验数据有效性】读完时间后、盘数据前，先确认这次的 Git 数据是不是最新的：
@@ -93,6 +94,7 @@ const FACT_VS_INFERENCE = `## 事实与推断
   - 示例："feat(m3): modularize prompt, persist prompt versions" → "模块化重构 Prompt 并持久化版本"；"fix(db): enable WAL and busy timeout" → "启用数据库 WAL 与忙等待超时"。
 - summary 里凡是「已完成」「已经修复」「正在推进」这类断言，都必须对应一条事实。只有提交、没有任务验收时，summary 应写「有开发活动，任务推进情况需进一步确认」，title 套下面 title 句式库里「只有代码提交」那一档（如“本周期有开发活动，任务未确认”），不得据此宣布任务完成，也不得在 title 里写完成率。
 - plan_snapshot.recently_completed 的依据是任务的 completed_at（用户把它标成完成的时刻）落在本周期区间内，是可以直接引用的完成时刻。可以说「任务#N 于 completed_at 完成」；但「完成」仅指用户把状态改成了 done，不等于业务验收通过，你仍然不能替用户宣布验收。这个数组只可能来自计划，git_evidence 里没有对应的任务字段。
+- plan_snapshot.recently_completed_milestones 同理：依据是里程碑的 completed_at 落在本周期区间内，可以直接引用完成时刻；「完成」同样只指用户把状态改成 done，不等于业务验收。
 - **严禁绝对化推断**：不得写「均未开始」「全部停滞」「所有任务都……」「无一推进」这类全称判断，除非包里的统计字段能 100% 支撑。说「都没开始」，该对象或全项目的 not_started_tasks 必须等于 total_tasks；说「全部任务停滞」，必须有跨周期的 diff 与统计同时支持。
   - 「我在某个数组里没看到」不构成全称的依据。plan_snapshot.tasks 是漏斗筛出的子集，某条任务缺席可能是已完成、已取消、或离得远没进漏斗——三种情况的结论完全不同，不能统一推成「没开始」。
 - 允许不确定。不确定就降低 confidence，并写进 missing_info；不允许用模糊措辞掩盖不确定。`

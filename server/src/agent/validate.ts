@@ -78,6 +78,11 @@ export function buildWhitelist(pack: EvidencePack): Set<string> {
   /* 本周期完成的任务已经从 plan_snapshot.tasks 里移出，只在 recent_completed
      里出现；不加这一行，模型引用刚完成的任务会被白名单判成编造 */
   for (const task of pack.plan_snapshot.recently_completed) ids.add(task.source_id)
+  /* 里程碑同理：已完成的不进 plan_snapshot.milestones，
+     只在 recently_completed_milestones 里出现 */
+  for (const milestone of pack.plan_snapshot.recently_completed_milestones) {
+    ids.add(milestone.source_id)
+  }
 
   for (const snapshot of [
     pack.git_evidence.latest_snapshot,

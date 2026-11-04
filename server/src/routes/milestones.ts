@@ -34,6 +34,10 @@ interface Milestone {
   due_date: string | null
   status: MilestoneStatus
   done_criteria: string | null
+  /* 改成 done 的时刻（UTC），口径同 tasks.completed_at：
+     只有「not done → done」这一次状态迁移会写它，撤回完成时清回 NULL。
+     M3 的 Evidence Pack 靠它精确取「本周期完成了哪些里程碑」 */
+  completed_at: string | null
   created_at: string
   updated_at: string
 }
@@ -44,9 +48,14 @@ const selectByProject = db.prepare(
   'SELECT * FROM milestones WHERE project_id = ? ORDER BY id ASC',
 )
 const selectMilestoneById = db.prepare('SELECT * FROM milestones WHERE id = ?')
+/* 一建出来就是 done 的里程碑，完成时刻就是这一刻，和 tasks 的写法一致：
+   不写 completed_at 的话，它永远不会出现在 Evidence Pack 的「本周期完成」
+   里，而它明明刚被标成 done。用 SQL 的 CASE 而不是在 JS 里算，
+   是为了和 PUT 用同一个时间源（datetime('now')） */
 const insertMilestone = db.prepare(`
-  INSERT INTO milestones (project_id, title, due_date, status, done_criteria)
-  VALUES (@projectId, @title, @dueDate, @status, @doneCriteria)
+  INSERT INTO milestones (project_id, title, due_date, status, done_criteria, completed_at)
+  VALUES (@projectId, @title, @dueDate, @status, @doneCriteria,
+          CASE WHEN @status = 'done' THEN datetime('now') ELSE NULL END)
 `)
 const deleteMilestone = db.prepare('DELETE FROM milestones WHERE id = ?')
 
@@ -160,6 +169,20 @@ router.put('/milestones/:id', (req, res) => {
     patch.done_criteria = toNullableText(body.doneCriteria)
   }
 
+  /* completed_at 跟着 status 的迁移走，两件事必须在同一条 UPDATE 里：
+     分两次写的话，中间崩了就会留下「done 但没有完成时刻」（那次完成
+     永远查不到）或者「不是 done 却还留着完成时刻」（下次改回 done 时
+     被当成旧值）两种自相矛盾的行。
+
+     只认「状态真的变了」这一种判定：done → done 是 no-op，不会每保存
+     一次就刷新完成时间。completed_at 不是用户能直接填的字段，
+     所以不经过 patch，由下面拼 SQL 时单独带上 */
+  const becameDone = patch.status === 'done' && existing.status !== 'done'
+  const leftDone =
+    patch.status !== undefined &&
+    patch.status !== 'done' &&
+    existing.status === 'done'
+
   /* project_id 不在可改字段里，请求体里传了也读不到、不会进 patch，静默忽略。
      里程碑不能换项目：它的 project_id 是 tasks.milestone_id 判断归属的基准，
      挪走之后原项目里挂着它的任务就变成「A 项目的任务指向 B 项目的里程碑」，
@@ -181,6 +204,10 @@ router.put('/milestones/:id', (req, res) => {
      只在 INSERT 时生效，UPDATE 不碰它——不赋值的话它会一直停在创建时间 */
   const assignments = [
     ...columns.map((column) => `${column} = @${column}`),
+    /* 完成时刻不经过 patch，单独拼进来。这两句都不含外部输入，
+       拼进 SQL 是安全的 */
+    ...(becameDone ? ["completed_at = datetime('now')"] : []),
+    ...(leftDone ? ['completed_at = NULL'] : []),
     "updated_at = datetime('now')",
   ].join(', ')
 

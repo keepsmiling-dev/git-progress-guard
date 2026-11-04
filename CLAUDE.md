@@ -157,6 +157,8 @@ GitProgressGuard/
 - tasks 的 `completed_at`：`not done → done` 时写 `datetime('now')`，撤回完成清 NULL；
   判断「本周期完成了哪些任务」只认这一列（左开右闭），不用 `updated_at`——
   改标题也会刷新它，会把早就完成的任务重复算成完成
+- milestones 的 `completed_at`：口径与 tasks 完全一致，同一条 UPDATE 里跟着状态迁移写 / 清；
+  已完成的里程碑不进 `plan_snapshot.milestones`，只进 `plan_snapshot.recently_completed_milestones`
 - 快照状态：`success / failed`
 - snapshots 的 `completion_rate`：成功快照落库时写 `calcCompletionRate` 的结果（0-100 整数），
   失败快照与老库历史行是 NULL。Evidence Pack 的 `completion_rate.previous` 只读这一列，

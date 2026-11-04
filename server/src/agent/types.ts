@@ -76,6 +76,10 @@ export interface EvidencePack {
     /* 本周期完成的任务。这是**唯一**的完成清单，git_evidence 里不再有
        一份副本：两处各放一份，模型会当两条证据重复统计。首次审查恒为空数组 */
     recently_completed: CompletedTaskEvidence[]
+    /* 本周期完成的里程碑。和 recently_completed 同一口径：completed_at
+       落在 review_window 内（左开右闭），首次审查恒为空数组。
+       下面 milestones 数组只放未完成项，完成的里程碑只在这里出现 */
+    recently_completed_milestones: CompletedMilestoneEvidence[]
     milestones: PlanMilestone[] // 只放未完成的
     /* 漏斗筛出的核心任务（逾期 / 受阻 / 进行中 / 7 天内到期），**不是全集**。
        没进这个数组不代表任务不存在，全量口径看 stats */
@@ -124,6 +128,11 @@ export interface PlanMilestone {
   due_date: string | null // 'YYYY-MM-DD'
   days_left: number | null // 相对 local_now，负数为已逾期
   done_criteria: string | null
+  /* 完成时刻，项目时区本地时间。这个数组只装未完成里程碑，所以正常恒为 null；
+     完成的里程碑看 plan_snapshot.recently_completed_milestones。
+     保留这个字段是为了「同一条里程碑换了数组也不换形状」，模型不用分辨
+     两种里程碑对象 */
+  completed_at: string | null
   updated_at: string // 项目时区本地时间
 
   /* 该里程碑下**全部有效任务**的计数（不含 cancelled，口径同 PlanStats），
@@ -196,6 +205,15 @@ export interface SnapshotDiffEvidence {
     completed_at 已转成项目时区本地时间，和包里其余时间同一坐标 */
 export interface CompletedTaskEvidence {
   source_id: SourceId // task:<id>
+  title: string
+  completed_at: string
+}
+
+/** 本周期完成的里程碑。口径同 CompletedTaskEvidence：
+    milestones.completed_at 落在 review_window 内（左开右闭），
+    已转成项目时区本地时间。首次审查恒为空数组 */
+export interface CompletedMilestoneEvidence {
+  source_id: SourceId // milestone:<id>
   title: string
   completed_at: string
 }

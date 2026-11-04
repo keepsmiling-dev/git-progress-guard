@@ -20,6 +20,7 @@ import type { SnapshotRow } from '../utils/response'
 import type { ReviewTrigger } from '../utils/review'
 import type {
   CommitEvidence,
+  CompletedMilestoneEvidence,
   CompletedTaskEvidence,
   CorrectionEvidence,
   DataScope,
@@ -82,6 +83,7 @@ interface MilestoneRow {
   status: string
   due_date: string | null
   done_criteria: string | null
+  completed_at: string | null
   updated_at: string
 }
 
@@ -112,11 +114,24 @@ const selectProject = db.prepare(`
    同一种排序：没日期谈不上「最近」，不能盖过有日期的）。
    id ASC 兜底同一天的多条（CLAUDE.md 第八节） */
 const selectPendingMilestones = db.prepare(`
-  SELECT id, title, status, due_date, done_criteria, updated_at
+  SELECT id, title, status, due_date, done_criteria, completed_at, updated_at
   FROM milestones
   WHERE project_id = ? AND status <> 'done'
   ORDER BY due_date IS NULL, due_date ASC, id ASC
   LIMIT ?
+`)
+
+/* 区间内完成的里程碑。口径和 selectCompletedTasks（utils/diffs.ts）一致：
+   当前状态为 done 且 completed_at 落在左开右闭区间内。
+   completed_at 为 NULL 的老数据永远进不来——那些里程碑的完成时刻
+   已经无从得知，不能拿 updated_at 顶替 */
+const selectCompletedMilestones = db.prepare(`
+  SELECT id, title, completed_at FROM milestones
+  WHERE project_id = ?
+    AND status = 'done'
+    AND completed_at > ?
+    AND completed_at <= ?
+  ORDER BY completed_at ASC, id ASC
 `)
 
 const countPendingMilestones = db.prepare(`
@@ -324,6 +339,12 @@ function toPlanMilestones(
       days_left:
         row.due_date === null ? null : daysUntil(today, row.due_date),
       done_criteria: row.done_criteria,
+      /* 这个数组只装未完成里程碑，正常是 null；万一库里状态被手工改过
+         而完成时刻没清，也照实转成本地时间，不丢数据 */
+      completed_at:
+        row.completed_at === null
+          ? null
+          : toLocalIn(timezone, row.completed_at),
       updated_at: toLocalIn(timezone, row.updated_at),
       ...counts,
     }
@@ -585,8 +606,11 @@ function deriveDataScope(pack: EvidencePack): DataScope[] {
     pack.plan_snapshot.milestones.length > 0 ||
     pack.plan_snapshot.tasks.length > 0 ||
     /* 任务全部完成的项目 pending 两个数组都是空的，但 recently_completed
-       里带着任务标题——那也是计划数据，漏掉它报告页会显示「未读取计划」 */
-    pack.plan_snapshot.recently_completed.length > 0
+       里带着任务标题——那也是计划数据，漏掉它报告页会显示「未读取计划」。
+       里程碑同理：全部里程碑都已完成时 milestones 为空，
+       本周期完成的那些只在 recently_completed_milestones 里 */
+    pack.plan_snapshot.recently_completed.length > 0 ||
+    pack.plan_snapshot.recently_completed_milestones.length > 0
   ) {
     scope.push('plan')
   }
@@ -756,6 +780,30 @@ function toCompletedTasks(
   )
 }
 
+/* 本周期完成的里程碑。和 toCompletedTasks 同一段区间、同一套空值规则：
+   首次审查（startUtc 为 null）没有上一个周期，「本周期完成了什么」
+   本身不成立，返回空数组；不是「这轮什么都没完成」 */
+function toCompletedMilestones(
+  projectId: number,
+  startUtc: string | null,
+  endUtc: string | null,
+  timezone: string | null
+): CompletedMilestoneEvidence[] {
+  if (startUtc === null || endUtc === null) return []
+
+  const rows = selectCompletedMilestones.all(
+    projectId,
+    startUtc,
+    endUtc
+  ) as { id: number; title: string; completed_at: string }[]
+
+  return rows.map((row) => ({
+    source_id: `milestone:${row.id}`,
+    title: row.title,
+    completed_at: toLocalIn(timezone, row.completed_at),
+  }))
+}
+
 /* 正常审查的窗口：有两次成功快照时和 git_evidence.diff 覆盖同一段，
    只有一次（或一次都没有）时按首次审查处理，终点取最近一次快照（成功失败都算） */
 function deriveWindow(
@@ -870,6 +918,12 @@ export async function buildEvidencePack(
     windowResult.endUtc,
     timezone
   )
+  const completedMilestones = toCompletedMilestones(
+    projectId,
+    windowResult.startUtc,
+    windowResult.endUtc,
+    timezone
+  )
 
   /* 计划只查一次库：大盘统计和核心任务漏斗从同一份任务行算出来。
      拆成两次查，统计里的「进行中 12 个」和列表里数出来的 11 个会对不上，
@@ -909,6 +963,7 @@ export async function buildEvidencePack(
         previous: previousCompletionRate(windowResult.startSnapshotId),
       },
       recently_completed: completedTasks,
+      recently_completed_milestones: completedMilestones,
       milestones: toPlanMilestones(
         projectId,
         today,

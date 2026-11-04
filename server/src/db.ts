@@ -67,6 +67,10 @@ db.exec(`
     due_date TEXT,
     status TEXT NOT NULL DEFAULT 'not_started',
     done_criteria TEXT,
+    /* 里程碑被改成 done 的那一刻（UTC）。口径和 tasks.completed_at 完全一致：
+       只在 not done → done 这一次迁移里写，撤回完成时清 NULL。
+       Evidence Pack 的「本周期完成的里程碑」只认这一列 */
+    completed_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -232,6 +236,25 @@ for (const column of projectColumnMigrations) {
   if (projectColumns.has(column.name)) continue
   db.exec(`ALTER TABLE projects ADD COLUMN ${column.name} ${column.definition}`)
   console.log(`[DB] projects 表补列：${column.name}`)
+}
+
+/* milestones 的补列。completed_at 是 2026-11-04 加的：里程碑改成 done 的
+   时刻，口径同 tasks.completed_at。老库里已经 done 的里程碑读出来是 NULL，
+   不回填——手上的 updated_at 可能被改标题刷新过，拿它当完成时间正是
+   tasks 那边修掉的误差。这些历史里程碑不会出现在「本周期完成」里，
+   要等它们下一次 done → 其他 → done 之后才开始有记录 */
+const milestoneColumns = new Set(
+  (db.prepare('PRAGMA table_info(milestones)').all() as { name: string }[]).map(
+    (column) => column.name
+  )
+)
+
+const milestoneColumnMigrations = [{ name: 'completed_at', definition: 'TEXT' }] as const
+
+for (const column of milestoneColumnMigrations) {
+  if (milestoneColumns.has(column.name)) continue
+  db.exec(`ALTER TABLE milestones ADD COLUMN ${column.name} ${column.definition}`)
+  console.log(`[DB] milestones 表补列：${column.name}`)
 }
 
 /* reviews 的补列同理。title 是 2026-10-22 加的（Agent设计规范 3.1）：
