@@ -1,10 +1,6 @@
 version: "1.0"
 name: 流水线-202611041722
 displayName: 流水线-202611041722
-triggers:
-  push:
-    - matchType : PRECISE
-      branch:main
 stages:
  - stage:
      name:s1
