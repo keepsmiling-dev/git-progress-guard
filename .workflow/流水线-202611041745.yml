@@ -14,8 +14,8 @@ stages:
     scriptType: BAT
     script: |-
       echo === 开始后端检查 ===
-      npm ci || exit /b 1
-      npx tsc --noEmit || exit /b 1
+      call npm ci || exit /b 1
+      call npx tsc --noEmit || exit /b 1
       echo === 后端检查通过 ===
     gitClone: "true"
     hostGroupID:
