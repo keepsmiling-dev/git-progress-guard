@@ -2,7 +2,7 @@ version: "1.0"
 name: ci-pipeline
 displayName: GitProgressGuard CI
 stages:
-- name: backend-check
+- name: 后端检查
   displayName: 后端检查
   strategy: naturally
   trigger: auto
@@ -14,7 +14,6 @@ stages:
     scriptType: BAT
     script: |-
       echo === 开始后端检查 ===
-      cd server
       npm ci || exit /b 1
       npx tsc --noEmit || exit /b 1
       echo === 后端检查通过 ===
