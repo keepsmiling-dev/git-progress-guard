@@ -66,7 +66,7 @@
 
 <script setup lang="ts">
 const testError: number = "我是字符串"; 
-const test:test
+const test:test = 'dkf'
 
 
 import { ref } from 'vue'
