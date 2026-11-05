@@ -76,7 +76,7 @@ import Step3Review from '@/components/AddProject/Step3Review.vue'
 import Step4Done from '@/components/AddProject/Step4Done.vue'
 import { DEFAULT_BRANCH, type ProjectForm } from '@/components/AddProject/form'
 import { useProjectStore } from '@/stores/project'
-import type test from 'node:test';
+// import type test from 'node:test';
 
 const projectStore = useProjectStore()
 
