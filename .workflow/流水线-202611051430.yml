@@ -7,11 +7,14 @@ stages:
   strategy: naturally
   trigger: auto
   steps:
-  - step: execute@docker
+  - step: build@nodejs
     name: ""
     displayName: 后端检查
-    image: node:20.10.0-bookworm
+    nodeVersion: 20.10.0
     commands:
+    - sudo apt-get update
+    - sudo apt-get install -y python3 build-essential
+    - ""
     - "# 设置NPM源，提升安装速度"
     - npm config set registry https://registry.npmmirror.com
     - ""
