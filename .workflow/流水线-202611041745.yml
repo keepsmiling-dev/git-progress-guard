@@ -35,11 +35,13 @@ stages:
     schedulerType: DISTRIBUTED
     scriptType: BAT
     script: |-
+      echo === 开始前端构建 ===
       cd client
-      npm ci
-      npm run type-check
-      npm run test:unit -- --run
-      npm run build
+      call npm ci || exit /b 1
+      call npm run type-check || exit /b 1
+      call npm run test:unit -- --run || exit /b 1
+      call npm run build || exit /b 1
+      echo === 前端构建通过 ===
     gitClone: "true"
     hostGroupID:
       ID: test-host
@@ -48,5 +50,5 @@ stages:
     strategy:
       retry: "0"
 triggers:
-  trigger: auto
+  trigger: manual
 notify: []
