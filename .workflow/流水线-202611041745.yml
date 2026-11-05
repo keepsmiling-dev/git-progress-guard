@@ -1,0 +1,56 @@
+version: "1.0"
+name: 流水线-202611041745
+displayName: 流水线-202611041745
+stages:
+- name: 未命名
+  displayName: 未命名
+  strategy: naturally
+  trigger: auto
+  steps:
+  - step: shell@agent
+    name: 237407e4-c321-4763-a917-d3bb8e337e31
+    displayName: 后端检查
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      npm ci
+      npx tsc --noEmit
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+- name: 未命名
+  displayName: 未命名
+  strategy: naturally
+  trigger: auto
+  steps:
+  - step: shell@agent
+    name: c3041d0e-2457-4c34-819e-63ea40d45688
+    displayName: 前端构建
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      cd client
+      npm ci
+      npm run type-check
+      npm run test:unit -- --run
+      npm run build
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+triggers:
+  trigger: auto
+  push:
+    branches:
+      prefix:
+      - ""
+      precise: []
+      include: []
+notify: []
