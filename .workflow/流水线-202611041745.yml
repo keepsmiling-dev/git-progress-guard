@@ -14,9 +14,12 @@ stages:
     scriptType: SH
     script: |-
       set -e
+      $ErrorActionPreference = 'Stop'
       cd server
       npm ci
+      if ($LASTEXITCODE -ne 0) { exit 1 }
       npx tsc --noEmit
+      if ($LASTEXITCODE -ne 0) { exit 1 }
     gitClone: "true"
     hostGroupID:
       ID: test-host
