@@ -48,5 +48,5 @@ stages:
     strategy:
       retry: "0"
 triggers:
-  trigger: manual
+  trigger: auto
 notify: []
