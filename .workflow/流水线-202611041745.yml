@@ -12,10 +12,10 @@ stages:
     displayName: 后端检查
     schedulerType: DISTRIBUTED
     scriptType: BAT
-    script: |
+    script: |-
       cd server
-      npm ci
-      npx tsc --noEmit
+      npm ci || exit /b 1
+      npx tsc --noEmit || exit /b 1
     gitClone: "true"
     hostGroupID:
       ID: test-host
