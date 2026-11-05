@@ -17,7 +17,7 @@ stages:
     - ""
     - "# 设置NPM源，提升安装速度"
     - npm config set registry https://registry.npmmirror.com
-    - ""
+    - export PYTHON=$(which python3)
     - cd server
     - npm ci || exit 1
     - npx tsc --noEmit || exit 1
