@@ -50,5 +50,11 @@ stages:
     strategy:
       retry: "0"
 triggers:
-  trigger: manual
+  trigger: auto
+  pr:
+    branches:
+      prefix:
+      - ""
+      precise: []
+      include: []
 notify: []
