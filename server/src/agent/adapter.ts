@@ -7,6 +7,9 @@
    Ollama 适配器将来并列放这里（规范五节的目录安排），共用同一个签名，
    evaluate.ts 换实现不用改调用点 */
 
+const a:number = 'string'
+
+
 const ENDPOINT = 'https://api.deepseek.com/chat/completions'
 const TIMEOUT_MS = 30_000
 
