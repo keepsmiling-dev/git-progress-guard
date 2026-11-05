@@ -8,6 +8,7 @@
     "test:prompt": "tsx server/src/scripts/test-prompt.ts",
     "test:pipeline": "tsx server/src/scripts/test-pipeline.ts",
     "test:feedback": "tsx server/src/scripts/test-feedback.ts",
+    "test:server": "vitest run --dir server/src",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
@@ -28,7 +29,8 @@
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.5",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
   },
   "allowScripts": {
     "better-sqlite3@12.10.1": true

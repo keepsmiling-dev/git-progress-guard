@@ -9,13 +9,14 @@ stages:
   steps:
   - step: shell@agent
     name: backend-typecheck
-    displayName: 后端 TypeScript 类型检查
+    displayName: 后端 TypeScript 类型检查与单元测试
     schedulerType: DISTRIBUTED
     scriptType: BAT
     script: |-
       echo === 开始后端检查 ===
       call npm ci || exit /b 1
       call npx tsc --noEmit || exit /b 1
+      call npm run test:server || exit /b 1
       echo === 后端检查通过 ===
     gitClone: "true"
     hostGroupID:

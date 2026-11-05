@@ -417,7 +417,7 @@ function computePlanStats(rows: TaskWithDays[]): PlanStats {
    补到 FOCUS_FALLBACK_TARGET 条，让模型有素材可盘，而不是对着 stats 编。
    没有 due_date 的不补：没有期限谈不上「最近到期」，补进来只是随机的几条，
    反而给了模型一个假重点 */
-function selectFocusTasks(
+export function selectFocusTasks(
   rows: TaskWithDays[],
   projectId: number
 ): TaskWithDays[] {
