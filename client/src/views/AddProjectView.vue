@@ -65,11 +65,6 @@
 </template>
 
 <script setup lang="ts">
-const testError: number = "我是字符串"; 
-const test:test = 'dkf'
-const  a 
-
-
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Icon as VanIcon } from 'vant'
