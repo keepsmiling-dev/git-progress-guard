@@ -50,7 +50,7 @@ triggers:
   push:
     branches:
       prefix:
-      - ""
+      - main
       precise: []
       include: []
 notify: []
