@@ -16,8 +16,8 @@ stages:
     - npm config set registry https://registry.npmmirror.com
     - ""
     - cd server
-    - npm ci
-    - npx tsc --noEmit
+    - npm ci || exit 1
+    - npx tsc --noEmit || exit 1
     artifacts: []
     caches:
     - "~/.npm"
