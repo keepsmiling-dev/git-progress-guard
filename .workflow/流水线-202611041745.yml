@@ -1,21 +1,22 @@
 version: "1.0"
-name: 流水线-202611041745
-displayName: 流水线-202611041745
+name: ci-pipeline
+displayName: GitProgressGuard CI
 stages:
-- name: 未命名
-  displayName: 未命名
+- name: 后端检查
+  displayName: 后端检查
   strategy: naturally
   trigger: auto
   steps:
   - step: shell@agent
-    name: 237407e4-c321-4763-a917-d3bb8e337e31
-    displayName: 后端检查
+    name: backend-typecheck
+    displayName: 后端 TypeScript 类型检查
     schedulerType: DISTRIBUTED
     scriptType: BAT
     script: |-
-      cd server
-      npm ci || exit /b 1
-      npx tsc --noEmit || exit /b 1
+      echo === 开始后端检查 ===
+      call npm ci || exit /b 1
+      call npx tsc --noEmit || exit /b 1
+      echo === 后端检查通过 ===
     gitClone: "true"
     hostGroupID:
       ID: test-host

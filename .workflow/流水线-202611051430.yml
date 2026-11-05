@@ -12,9 +12,12 @@ stages:
     displayName: 后端检查
     nodeVersion: 20.10.0
     commands:
+    - sudo apt-get update
+    - sudo apt-get install -y python3 build-essential
+    - sudo ln -sf $(which python3) /usr/local/bin/python
+    - ""
     - "# 设置NPM源，提升安装速度"
     - npm config set registry https://registry.npmmirror.com
-    - ""
     - cd server
     - npm ci || exit 1
     - npx tsc --noEmit || exit 1
