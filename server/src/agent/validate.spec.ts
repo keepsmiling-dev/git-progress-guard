@@ -23,7 +23,7 @@ describe('mergeDuplicateEvidence', () => {
     // 合并后的条目留在首次出现的位置，证据顺序不打乱
     expect(merged[0]).toEqual({
       source_id: 'task:16',
-      type: 'inference',
+      type: 'fact',
       content: '任务状态为进行中。完成标准已补充。',
     })
 
