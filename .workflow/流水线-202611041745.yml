@@ -13,6 +13,7 @@ stages:
     schedulerType: DISTRIBUTED
     scriptType: BAT
     script: |-
+      chcp 65001 >nul
       echo === 开始后端检查 ===
       call npm ci || exit /b 1
       call npx tsc --noEmit || exit /b 1
@@ -36,6 +37,7 @@ stages:
     schedulerType: DISTRIBUTED
     scriptType: BAT
     script: |-
+      chcp 65001 >nul
       echo === 开始前端构建 ===
       cd client
       call npm ci || exit /b 1
@@ -59,3 +61,6 @@ triggers:
       precise: []
       include: []
 notify: []
+ref_variable:
+- LANG
+- LC_ALL
