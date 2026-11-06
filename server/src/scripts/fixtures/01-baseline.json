@@ -1,0 +1,124 @@
+{
+  "meta": {
+    "pack_version": "1.0",
+    "generated_at": "2026-11-06 10:00:00",
+    "data_scope": ["plan", "git_meta"],
+    "review_window": {
+      "start_time": null,
+      "end_time": "2026-11-06 09:55:00",
+      "duration_text": null,
+      "trigger_type": "manual"
+    }
+  },
+  "project_info": {
+    "project_id": 1,
+    "name": "项目进度与git定时审查系统",
+    "branch": "main",
+    "timezone": "Asia/Shanghai",
+    "local_now": "2026-11-06 10:00"
+  },
+  "plan_snapshot": {
+    "stats": {
+      "total_tasks": 5,
+      "completed_tasks": 1,
+      "overdue_tasks": 0,
+      "in_progress_tasks": 1,
+      "not_started_tasks": 3
+    },
+    "completion_rate": {
+      "current": 20,
+      "previous": null
+    },
+    "recently_completed": [],
+    "recently_completed_milestones": [],
+    "milestones": [
+      {
+        "source_id": "milestone:1",
+        "title": "M1 可观测",
+        "status": "in_progress",
+        "due_date": "2026-11-20",
+        "days_left": 14,
+        "done_criteria": "添加仓库、维护计划、手动审查跑通",
+        "completed_at": null,
+        "updated_at": "2026-11-06 09:00:00",
+        "total_tasks": 5,
+        "completed_tasks": 1,
+        "not_started_tasks": 3,
+        "in_progress_tasks": 1
+      }
+    ],
+    "tasks": [
+      {
+        "source_id": "task:2",
+        "milestone_id": "milestone:1",
+        "title": "数据模型设计",
+        "status": "in_progress",
+        "weight": 2,
+        "due_date": "2026-11-12",
+        "days_left": 6,
+        "done_criteria": "七张表字段与约束定稿",
+        "assignee": "王五",
+        "updated_at": "2026-11-06 09:00:00"
+      },
+      {
+        "source_id": "task:3",
+        "milestone_id": "milestone:1",
+        "title": "接口清单",
+        "status": "not_started",
+        "weight": 3,
+        "due_date": "2026-11-18",
+        "days_left": 12,
+        "done_criteria": "所有接口路径和方法可查",
+        "assignee": "刘六",
+        "updated_at": "2026-11-05 17:00:00"
+      },
+      {
+        "source_id": "task:4",
+        "milestone_id": "milestone:1",
+        "title": "前端骨架",
+        "status": "not_started",
+        "weight": 2,
+        "due_date": "2026-11-20",
+        "days_left": 14,
+        "done_criteria": "路由、布局、导航可用",
+        "assignee": "王五",
+        "updated_at": "2026-11-05 17:00:00"
+      }
+    ]
+  },
+  "git_evidence": {
+    "latest_snapshot": {
+      "source_id": "snapshot:1",
+      "status": "success",
+      "captured_at": "2026-11-06 09:55:00",
+      "branch": "main",
+      "head": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+      "commits": [],
+      "changed_files_count": 0,
+      "untracked_count": 0,
+      "error_message": null
+    },
+    "last_success_snapshot": null,
+    "diff": {
+      "status": "baseline",
+      "from": {
+        "source_id": null,
+        "captured_at": null
+      },
+      "to": {
+        "source_id": "snapshot:1",
+        "captured_at": "2026-11-06 09:55:00"
+      },
+      "commits_added": [],
+      "commits_added_count": 0,
+      "changed_files_added_count": 0,
+      "changed_files_removed_count": 0,
+      "branch_changed": false,
+      "old_branch": null,
+      "new_branch": "main",
+      "tasks_added_count": 0
+    }
+  },
+  "system_reminders": [],
+  "user_corrections": []
+}

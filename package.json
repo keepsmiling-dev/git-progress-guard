@@ -8,7 +8,8 @@
     "test:prompt": "tsx server/src/scripts/test-prompt.ts",
     "test:pipeline": "tsx server/src/scripts/test-pipeline.ts",
     "test:feedback": "tsx server/src/scripts/test-feedback.ts",
-    "test:server": "vitest run --dir server/src --reporter=dot",
+    "test:eval": "node server/src/scripts/run-eval.mjs",
+    "test:server": "vitest run --dir server/src --reporter=dot --exclude=**/scripts/eval.spec.ts",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

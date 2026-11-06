@@ -1,0 +1,148 @@
+{
+  "meta": {
+    "pack_version": "1.0",
+    "generated_at": "2026-11-06 10:00:00",
+    "data_scope": ["plan", "git_meta"],
+    "review_window": {
+      "start_time": "2026-11-03 10:00:00",
+      "end_time": "2026-11-06 09:55:00",
+      "duration_text": "过去 3 天内",
+      "trigger_type": "scheduled"
+    }
+  },
+  "project_info": {
+    "project_id": 1,
+    "name": "项目进度与git定时审查系统",
+    "branch": "main",
+    "timezone": "Asia/Shanghai",
+    "local_now": "2026-11-06 10:00"
+  },
+  "plan_snapshot": {
+    "stats": {
+      "total_tasks": 20,
+      "completed_tasks": 10,
+      "overdue_tasks": 0,
+      "in_progress_tasks": 2,
+      "not_started_tasks": 8
+    },
+    "completion_rate": {
+      "current": 50,
+      "previous": 50
+    },
+    "recently_completed": [],
+    "recently_completed_milestones": [],
+    "milestones": [
+      {
+        "source_id": "milestone:3",
+        "title": "M4 稳定发布",
+        "status": "in_progress",
+        "due_date": "2026-11-20",
+        "days_left": 14,
+        "done_criteria": "8 个验收场景全部通过",
+        "completed_at": null,
+        "updated_at": "2026-11-05 18:00:00",
+        "total_tasks": 10,
+        "completed_tasks": 4,
+        "not_started_tasks": 5,
+        "in_progress_tasks": 1
+      }
+    ],
+    "tasks": [
+      {
+        "source_id": "task:24",
+        "milestone_id": "milestone:3",
+        "title": "PWA 离线支持",
+        "status": "in_progress",
+        "weight": 3,
+        "due_date": "2026-11-12",
+        "days_left": 6,
+        "done_criteria": "manifest、service worker、离线回退",
+        "assignee": "刘六",
+        "updated_at": "2026-11-05 18:00:00"
+      },
+      {
+        "source_id": "task:25",
+        "milestone_id": "milestone:3",
+        "title": "性能优化",
+        "status": "not_started",
+        "weight": 2,
+        "due_date": "2026-11-15",
+        "days_left": 9,
+        "done_criteria": "采集超时、日志限制、差异体积限制",
+        "assignee": "王五",
+        "updated_at": "2026-11-02 10:00:00"
+      }
+    ]
+  },
+  "git_evidence": {
+    "latest_snapshot": {
+      "source_id": "snapshot:40",
+      "status": "success",
+      "captured_at": "2026-11-06 09:55:00",
+      "branch": "main",
+      "head": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
+      "commits": [],
+      "changed_files_count": 3,
+      "untracked_count": 1,
+      "error_message": null
+    },
+    "last_success_snapshot": null,
+    "diff": {
+      "status": "diff",
+      "from": {
+        "source_id": "snapshot:39",
+        "captured_at": "2026-11-03 10:00:00"
+      },
+      "to": {
+        "source_id": "snapshot:40",
+        "captured_at": "2026-11-06 09:55:00"
+      },
+      "commits_added": [
+        {
+          "source_id": "commit:a1b2c3d",
+          "key": "a1b2c3d",
+          "subject": "feat(pwa): add service worker for offline cache",
+          "author": "paddie",
+          "committed_at": "2026-11-04 11:20:00"
+        },
+        {
+          "source_id": "commit:b2c3d4e",
+          "key": "b2c3d4e",
+          "subject": "feat(pwa): add web app manifest",
+          "author": "paddie",
+          "committed_at": "2026-11-04 15:40:00"
+        },
+        {
+          "source_id": "commit:c3d4e5f",
+          "key": "c3d4e5f",
+          "subject": "fix(pwa): handle offline navigation fallback",
+          "author": "paddie",
+          "committed_at": "2026-11-05 10:05:00"
+        },
+        {
+          "source_id": "commit:d4e5f6a",
+          "key": "d4e5f6a",
+          "subject": "refactor(pwa): split register logic into module",
+          "author": "paddie",
+          "committed_at": "2026-11-05 16:30:00"
+        },
+        {
+          "source_id": "commit:e5f6a7b",
+          "key": "e5f6a7b",
+          "subject": "test(pwa): add install prompt smoke test",
+          "author": "paddie",
+          "committed_at": "2026-11-06 09:10:00"
+        }
+      ],
+      "commits_added_count": 5,
+      "changed_files_added_count": 8,
+      "changed_files_removed_count": 2,
+      "branch_changed": false,
+      "old_branch": "main",
+      "new_branch": "main",
+      "tasks_added_count": 0
+    }
+  },
+  "system_reminders": [],
+  "user_corrections": []
+}

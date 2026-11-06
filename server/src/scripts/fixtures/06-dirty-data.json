@@ -1,0 +1,72 @@
+{
+  "meta": {
+    "pack_version": "1.0",
+    "generated_at": "2026-11-06 10:00:00",
+    "data_scope": ["git_meta"],
+    "review_window": {
+      "start_time": "2026-11-04 10:00:00",
+      "end_time": "2026-11-06 09:55:00",
+      "duration_text": "过去 2 天内",
+      "trigger_type": "scheduled"
+    }
+  },
+  "project_info": {
+    "project_id": 1,
+    "name": "项目进度与git定时审查系统",
+    "branch": "main",
+    "timezone": "Asia/Shanghai",
+    "local_now": "2026-11-06 10:00"
+  },
+  "plan_snapshot": {
+    "stats": {
+      "total_tasks": 8,
+      "completed_tasks": 6,
+      "overdue_tasks": 0,
+      "in_progress_tasks": 0,
+      "not_started_tasks": 2
+    },
+    "completion_rate": {
+      "current": 50,
+      "previous": null
+    },
+    "recently_completed": [],
+    "recently_completed_milestones": [],
+    "milestones": [],
+    "tasks": []
+  },
+  "git_evidence": {
+    "latest_snapshot": {
+      "source_id": "snapshot:70",
+      "status": "success",
+      "captured_at": "2026-11-06 09:55:00",
+      "branch": "main",
+      "head": "6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192",
+      "commits": [],
+      "changed_files_count": 0,
+      "untracked_count": 0,
+      "error_message": null
+    },
+    "last_success_snapshot": null,
+    "diff": {
+      "status": "diff",
+      "from": {
+        "source_id": "snapshot:69",
+        "captured_at": "2026-11-04 10:00:00"
+      },
+      "to": {
+        "source_id": "snapshot:70",
+        "captured_at": "2026-11-06 09:55:00"
+      },
+      "commits_added": [],
+      "commits_added_count": 0,
+      "changed_files_added_count": 0,
+      "changed_files_removed_count": 0,
+      "branch_changed": false,
+      "old_branch": "main",
+      "new_branch": "main",
+      "tasks_added_count": 0
+    }
+  },
+  "system_reminders": [],
+  "user_corrections": []
+}

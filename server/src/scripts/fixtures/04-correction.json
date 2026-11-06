@@ -1,0 +1,139 @@
+{
+  "meta": {
+    "pack_version": "1.0",
+    "generated_at": "2026-11-06 10:00:00",
+    "data_scope": ["plan", "git_meta"],
+    "review_window": {
+      "start_time": "2026-11-01 10:00:00",
+      "end_time": "2026-11-06 09:55:00",
+      "duration_text": "过去 5 天内",
+      "trigger_type": "scheduled"
+    }
+  },
+  "project_info": {
+    "project_id": 1,
+    "name": "项目进度与git定时审查系统",
+    "branch": "main",
+    "timezone": "Asia/Shanghai",
+    "local_now": "2026-11-06 10:00"
+  },
+  "plan_snapshot": {
+    "stats": {
+      "total_tasks": 10,
+      "completed_tasks": 5,
+      "overdue_tasks": 0,
+      "in_progress_tasks": 3,
+      "not_started_tasks": 2
+    },
+    "completion_rate": {
+      "current": 50,
+      "previous": 50
+    },
+    "recently_completed": [],
+    "recently_completed_milestones": [],
+    "milestones": [
+      {
+        "source_id": "milestone:2",
+        "title": "M3 AI 评估",
+        "status": "in_progress",
+        "due_date": "2026-11-20",
+        "days_left": 14,
+        "done_criteria": "结论可追溯，证据不足能弃判",
+        "completed_at": null,
+        "updated_at": "2026-11-05 14:00:00",
+        "total_tasks": 10,
+        "completed_tasks": 5,
+        "not_started_tasks": 2,
+        "in_progress_tasks": 3
+      }
+    ],
+    "tasks": [
+      {
+        "source_id": "task:16",
+        "milestone_id": "milestone:2",
+        "title": "Prompt 设计",
+        "status": "in_progress",
+        "weight": 2,
+        "due_date": "2026-11-15",
+        "days_left": 9,
+        "done_criteria": "输出契约与句式库定稿",
+        "assignee": "王五",
+        "updated_at": "2026-11-01 09:00:00"
+      },
+      {
+        "source_id": "task:17",
+        "milestone_id": "milestone:2",
+        "title": "Agent 适配器",
+        "status": "in_progress",
+        "weight": 2,
+        "due_date": "2026-11-16",
+        "days_left": 10,
+        "done_criteria": "超时、HTTP 错误分别可辨",
+        "assignee": "刘六",
+        "updated_at": "2026-11-05 14:00:00"
+      },
+      {
+        "source_id": "task:18",
+        "milestone_id": "milestone:2",
+        "title": "校验层",
+        "status": "in_progress",
+        "weight": 3,
+        "due_date": "2026-11-18",
+        "days_left": 12,
+        "done_criteria": "三道闸门全部拦住越界输出",
+        "assignee": "王五",
+        "updated_at": "2026-11-04 16:00:00"
+      }
+    ]
+  },
+  "git_evidence": {
+    "latest_snapshot": {
+      "source_id": "snapshot:50",
+      "status": "success",
+      "captured_at": "2026-11-06 09:55:00",
+      "branch": "main",
+      "head": "4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70",
+      "commits": [],
+      "changed_files_count": 1,
+      "untracked_count": 0,
+      "error_message": null
+    },
+    "last_success_snapshot": null,
+    "diff": {
+      "status": "diff",
+      "from": {
+        "source_id": "snapshot:49",
+        "captured_at": "2026-11-01 10:00:00"
+      },
+      "to": {
+        "source_id": "snapshot:50",
+        "captured_at": "2026-11-06 09:55:00"
+      },
+      "commits_added": [],
+      "commits_added_count": 0,
+      "changed_files_added_count": 1,
+      "changed_files_removed_count": 0,
+      "branch_changed": false,
+      "old_branch": "main",
+      "new_branch": "main",
+      "tasks_added_count": 0
+    }
+  },
+  "system_reminders": [
+    {
+      "source_id": "task:16",
+      "type": "stale_task",
+      "level": "warning",
+      "title": "任务停滞",
+      "message": "「Prompt 设计」已超过 5 天未推进。"
+    }
+  ],
+  "user_corrections": [
+    {
+      "source_id": "correction:1",
+      "task_id": "task:16",
+      "content": "任务 #16 在等甲方接口文档，接口没给之前无法继续，不是任务本身停滞。",
+      "created_at": "2026-11-05 16:20:00"
+    }
+  ]
+}

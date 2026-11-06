@@ -1,0 +1,112 @@
+{
+  "meta": {
+    "pack_version": "1.0",
+    "generated_at": "2026-11-06 10:00:00",
+    "data_scope": ["plan", "git_meta"],
+    "review_window": {
+      "start_time": "2026-11-06 09:58:00",
+      "end_time": "2026-11-06 09:59:30",
+      "duration_text": "刚刚",
+      "trigger_type": "manual"
+    }
+  },
+  "project_info": {
+    "project_id": 1,
+    "name": "项目进度与git定时审查系统",
+    "branch": "main",
+    "timezone": "Asia/Shanghai",
+    "local_now": "2026-11-06 10:00"
+  },
+  "plan_snapshot": {
+    "stats": {
+      "total_tasks": 20,
+      "completed_tasks": 12,
+      "overdue_tasks": 0,
+      "in_progress_tasks": 1,
+      "not_started_tasks": 7
+    },
+    "completion_rate": {
+      "current": 60,
+      "previous": 60
+    },
+    "recently_completed": [],
+    "recently_completed_milestones": [],
+    "milestones": [
+      {
+        "source_id": "milestone:3",
+        "title": "M4 稳定发布",
+        "status": "in_progress",
+        "due_date": "2026-11-20",
+        "days_left": 14,
+        "done_criteria": "8 个验收场景全部通过",
+        "completed_at": null,
+        "updated_at": "2026-11-05 17:00:00",
+        "total_tasks": 10,
+        "completed_tasks": 4,
+        "not_started_tasks": 5,
+        "in_progress_tasks": 1
+      }
+    ],
+    "tasks": [
+      {
+        "source_id": "task:24",
+        "milestone_id": "milestone:3",
+        "title": "PWA 离线支持",
+        "status": "in_progress",
+        "weight": 3,
+        "due_date": "2026-11-12",
+        "days_left": 6,
+        "done_criteria": "manifest、service worker、离线回退",
+        "assignee": "刘六",
+        "updated_at": "2026-11-06 09:30:00"
+      },
+      {
+        "source_id": "task:25",
+        "milestone_id": "milestone:3",
+        "title": "性能优化",
+        "status": "not_started",
+        "weight": 2,
+        "due_date": "2026-11-15",
+        "days_left": 9,
+        "done_criteria": "采集超时、日志限制、差异体积限制",
+        "assignee": "王五",
+        "updated_at": "2026-11-05 17:00:00"
+      }
+    ]
+  },
+  "git_evidence": {
+    "latest_snapshot": {
+      "source_id": "snapshot:60",
+      "status": "success",
+      "captured_at": "2026-11-06 09:59:30",
+      "branch": "main",
+      "head": "5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081",
+      "commits": [],
+      "changed_files_count": 0,
+      "untracked_count": 0,
+      "error_message": null
+    },
+    "last_success_snapshot": null,
+    "diff": {
+      "status": "diff",
+      "from": {
+        "source_id": "snapshot:59",
+        "captured_at": "2026-11-06 09:58:00"
+      },
+      "to": {
+        "source_id": "snapshot:60",
+        "captured_at": "2026-11-06 09:59:30"
+      },
+      "commits_added": [],
+      "commits_added_count": 0,
+      "changed_files_added_count": 0,
+      "changed_files_removed_count": 0,
+      "branch_changed": false,
+      "old_branch": "main",
+      "new_branch": "main",
+      "tasks_added_count": 0
+    }
+  },
+  "system_reminders": [],
+  "user_corrections": []
+}
