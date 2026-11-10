@@ -1,9 +1,9 @@
 <template>
-  <!-- 添加任务的弹窗。外壳（遮罩、标题栏、底部按钮区、移动端底部弹出）
-       都在 BaseDialog 里，这里只留表单本身。
+  <!-- 任务弹窗：添加和编辑共用。外壳（遮罩、标题栏、底部按钮区、
+       移动端底部弹出）都在 BaseDialog 里，这里只留表单本身。
        由容器用 v-if 挂上卸下，所以每次打开都是全新的一份表单，
-       不用写「关闭时重置」 -->
-  <BaseDialog v-model="show" title="添加任务">
+       不用写「关闭时重置」；编辑时容器通过 initial 把原值带进来 -->
+  <BaseDialog v-model="show" :title="props.title ?? '添加任务'">
     <div class="field">
       <label class="field-label" for="task-title">
         标题<span class="field-required">*</span>
@@ -58,6 +58,15 @@ import { nextTick, onMounted, ref, watch } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { createTaskForm, parseWeight, type NewTask, type TaskForm } from './plan'
 
+const props = defineProps<{
+  /* 编辑已有任务时带进来的原值；新增时不传。
+     只在挂载那一刻读一次（容器用 v-if 每次重挂），
+     所以它变了也不该覆盖用户正在写的内容 */
+  initial?: NewTask
+  /* 标题栏文案。新增 / 编辑两种，由容器按状态给 */
+  title?: string
+}>()
+
 const emit = defineEmits<{
   /* 保存这一条。带出去的是已经解析好的数字权重——
      解析只做一次，做在「离开这个弹窗」这个唯一的口子上 */
@@ -74,7 +83,19 @@ watch(show, (value) => {
   if (!value) emit('cancel')
 })
 
-const form = ref<TaskForm>(createTaskForm())
+/* 编辑时用原值铺满表单；新增时是一份空表单（权重默认 1）。
+   weight 从 number 转回字符串：表单里这一格始终是字符串，
+   解析统一在 handleSave 那一下做（见 plan.ts 的 TaskForm） */
+const form = ref<TaskForm>(
+  props.initial
+    ? {
+        title: props.initial.title,
+        weight: String(props.initial.weight),
+        dueDate: props.initial.dueDate,
+        doneCriteria: props.initial.doneCriteria,
+      }
+    : createTaskForm(),
+)
 
 /* 两个字段各一条提示，空串表示通过。按字段存而不是存一个字符串数组：
    错误要显示在各自的输入框下面，数组只有一个顺序、对不回字段上去 */

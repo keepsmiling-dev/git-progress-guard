@@ -16,17 +16,35 @@ vi.mock('@/api/projects', () => ({
   createProject: vi.fn().mockResolvedValue({ id: 7, name: '测试项目' }),
 }))
 
-/* 第 2 步提交时要用的两个接口。id 给不同的值，好认出
-   「任务的 milestoneId 是不是拿到了里程碑的真实 id」 */
+/* 第 2 步提交时要用的接口。id 给不同的值，好认出
+   「任务的 milestoneId 是不是拿到了里程碑的真实 id」。
+   第 2 步挂载时会先读回已存的计划，所以 get* 也要给（空列表：
+   这两个用例从新项目起步，库里本来就没有东西） */
 const { mocks } = vi.hoisted(() => ({
   mocks: {
     createMilestone: vi.fn(),
     createTask: vi.fn(),
+    getMilestones: vi.fn(),
+    getTasks: vi.fn(),
+    updateMilestone: vi.fn(),
+    deleteMilestone: vi.fn(),
+    updateTask: vi.fn(),
+    deleteTask: vi.fn(),
   },
 }))
 
-vi.mock('@/api/milestones', () => ({ createMilestone: mocks.createMilestone }))
-vi.mock('@/api/tasks', () => ({ createTask: mocks.createTask }))
+vi.mock('@/api/milestones', () => ({
+  createMilestone: mocks.createMilestone,
+  getMilestones: mocks.getMilestones.mockResolvedValue([]),
+  updateMilestone: mocks.updateMilestone,
+  deleteMilestone: mocks.deleteMilestone,
+}))
+vi.mock('@/api/tasks', () => ({
+  createTask: mocks.createTask,
+  getTasks: mocks.getTasks.mockResolvedValue([]),
+  updateTask: mocks.updateTask,
+  deleteTask: mocks.deleteTask,
+}))
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -150,7 +168,6 @@ describe('临时验证：第 2 步建立计划', () => {
     await finish!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('里程碑 2')
-    expect(wrapper.text()).toContain('待提交预览')
     expect(wrapper.text()).toContain('第一阶段')
     expect(wrapper.text()).toContain('目标 2026-11-01')
     expect(wrapper.text()).toContain('1 个任务')

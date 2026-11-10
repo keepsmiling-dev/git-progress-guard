@@ -2,14 +2,17 @@
   <!-- 第 2 步的左栏：当前这一个里程碑的名称 / 目标日期 / 验收标准，
       下面挂它已添加的任务，底部一个「完成」把这一条收进 localMilestones。
 
+       编辑已存的里程碑时这一栏复用同一套表单：由容器把内容填进来、
+       editing 置 true，标题改成「编辑里程碑」，按钮变成「取消 / 保存修改」。
+
        表单内容和任务列表都存在容器里（走 v-model 拿那边的一份）：
        点完「完成」容器会把它俩整体清空，重置的是同一份数据，
        两边各存一份的话就会有一边没清干净 -->
   <section class="panel">
     <div class="panel-header">
-      <!-- 「里程碑 N」里的 N 由容器给。不在这里自己 +1：
-           序号只在「完成」那一下变，而那个动作归容器管 -->
-      <h2 class="panel-title">里程碑 {{ index }}</h2>
+      <!-- 序号由容器给。不在这里自己 +1：新建时是列表长度 + 1、
+           编辑时是那条在列表里的位置，两种口径都归容器算 -->
+      <h2 class="panel-title">{{ editing ? '编辑里程碑' : '里程碑' }} {{ index }}</h2>
     </div>
 
     <div class="panel-body">
@@ -66,6 +69,16 @@
             <span class="task-dot"></span>
             <span class="task-title">{{ task.title }}</span>
             <span class="task-weight">权重 {{ task.weight }}</span>
+            <!-- 改标题 / 权重 / 日期 / 验收标准都走同一个弹窗，
+                 这里只负责说一声改哪个（tempId） -->
+            <button
+              type="button"
+              class="task-edit"
+              :aria-label="`编辑任务 ${task.title}`"
+              @click="emit('edit-task', task.tempId)"
+            >
+              编辑
+            </button>
             <!-- × 用文本而不是 van-icon：省一次按需引入，
                  而这个符号的形状在两种字体下都一样。
                  aria-label 是给读屏的——「×」念出来是「乘号」，
@@ -83,8 +96,13 @@
         <p v-else class="task-empty">还没有任务</p>
       </div>
 
-      <!-- 卡片底部。按钮靠右，和 Step1Connect 的 .panel-actions 同一套 -->
+      <!-- 卡片底部。按钮靠右，和 Step1Connect 的 .panel-actions 同一套。
+           编辑时多一个「取消」：改到一半不想存了，得有条路退回新建状态 -->
       <div class="panel-actions">
+        <button v-if="editing" type="button" class="btn btn--ghost" @click="emit('cancel')">
+          取消
+        </button>
+
         <!-- 名称空着就禁用。这里不显示错误提示：按钮灰着的时候
              用户一眼能看到上面那个框是空的，再补一行红字是废话。
              判的是 trim 之后空不空——只有空格的名字不算填了
@@ -95,7 +113,7 @@
           :disabled="!form.title.trim()"
           @click="emit('finish')"
         >
-          完成
+          {{ editing ? '保存修改' : '完成' }}
         </button>
       </div>
     </div>
@@ -108,15 +126,23 @@ import type { DraftTask, MilestoneForm } from './plan'
 defineProps<{
   /* 当前是第几个里程碑，从 1 数起 */
   index: number
+  /* 这一栏是在改已存的那一条，还是在新建下一条。
+     决定标题文案和底部按钮的文字，不决定数据往哪走——
+     数据由容器决定（见 Step2Plan 的 handleFinishMilestone） */
+  editing?: boolean
 }>()
 
 const emit = defineEmits<{
   /* 打开任务弹窗。弹窗挂在容器上（遮罩要盖整页，写在卡片里
      会被 .panel 的 overflow: hidden 裁掉），所以这里只负责说一声 */
   'add-task': []
-  /* 把当前这条收进 localMilestones。存进去和清空都得同时动
-     表单、任务、序号三样，交给容器一处做 */
+  /* 打开任务弹窗，改 currentTasks 里的某一个（带 tempId）。
+     和 add-task 分开：容器要据此决定保存时是改任务还是加任务 */
+  'edit-task': [tempId: number]
+  /* 把当前这条收进 localMilestones（编辑时写回那一条）。 */
   finish: []
+  /* 放弃这次编辑，退回新建状态 */
+  cancel: []
 }>()
 
 const form = defineModel<MilestoneForm>('form', { required: true })
@@ -182,6 +208,8 @@ $task-dot-size: 5px;
 .panel-actions {
   display: flex;
   justify-content: flex-end;
+  /* 编辑时有两个按钮（取消 / 保存修改） */
+  gap: 8px;
   /* 和上面任务区之间隔开一档：它是「整张卡片」的动作，
      不属于任务区 */
   margin-top: 10px;
@@ -317,6 +345,26 @@ $task-dot-size: 5px;
   color: $color-text-secondary;
 }
 
+/* 编辑任务。文字按钮，和删除按钮并排但不抢注意力：
+   改是常规动作，删是不可逆动作，后者悬停时才转红 */
+.task-edit {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 12px;
+  color: $color-primary;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    background: $color-primary-light;
+  }
+}
+
 /* 删除按钮。做成一个方块而不是给 × 加 padding：
    点击区域由宽高给出，看得见的东西只有那个符号 */
 .task-remove {
@@ -415,11 +463,16 @@ $task-dot-size: 5px;
     min-height: 44px;
   }
 
-  /* 删除按钮单独给：它 24px 是画给自己的方块，撑到 44px 会把
-     36px 的行撑高——行高这时也已经是 44px 了，正好放得下 */
+  /* 删除和编辑两个小按钮单独给：它们的基础尺寸是 24px，
+     撑到 44px 会把 36px 的行撑高——行高这时也已经是 44px 了，正好放得下 */
   .task-remove {
     width: 44px;
     height: 44px;
+  }
+
+  .task-edit {
+    height: 44px;
+    padding: 0 10px;
   }
 
   /* 收起滚动上限：手机上本来就是一屏一屏往下翻，

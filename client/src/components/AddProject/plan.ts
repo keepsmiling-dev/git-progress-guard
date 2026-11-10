@@ -43,6 +43,9 @@ export interface DraftTask {
      列表 v-for、失败重试时认哪条已经建过（见 Step2Plan 的 createdIds）。
      真正落库的 id 由后端返回，是另一个数，两者不要混 */
   tempId: number
+  /* 库里那条任务的真实 id。新加的（还没 POST）是 null；
+     从库里读回来的有值，提交时走 PUT 而不是再建一份 */
+  id: number | null
   title: string
   /* 已经解析过的权重，一定是数字 */
   weight: number
@@ -50,19 +53,22 @@ export interface DraftTask {
   doneCriteria: string
 }
 
-/* 已保存、还没提交给后端的里程碑。提交成功后这个数组就没用了——
-   第 2 步会被卸掉，下次进来是空的 */
+/* 第 2 步手里这一份计划：库里原有的 + 本次新加的。
+   两者混在一张表里，用 id 区分——null 是新的（提交时 POST），
+   有值是库里那条（提交时 PUT / 不动）。 */
 export interface DraftMilestone {
   tempId: number
+  /* 同 DraftTask.id：null 表示还没落库 */
+  id: number | null
   title: string
   dueDate: string
   doneCriteria: string
   tasks: DraftTask[]
 }
 
-/* 弹窗交出去的那份任务数据：tempId 由容器补（见 Step2Plan 的 handleTaskSaved），
-   弹窗自己不认识这个号，也就不会编出两个一样的 */
-export type NewTask = Omit<DraftTask, 'tempId'>
+/* 弹窗交出去的那份任务数据：tempId 和新记录的 id 都由容器补
+   （见 Step2Plan 的 handleTaskSaved），弹窗自己不认识这两个号 */
+export type NewTask = Omit<DraftTask, 'tempId' | 'id'>
 
 /* 空表单。写成函数而不是导出一个常量对象：常量对象被两个地方拿到手时
    是同一份引用，一处改了另一处跟着变；函数每次都新建一个 */

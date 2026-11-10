@@ -42,12 +42,15 @@
     <!-- 加载中和失败各占一条，高度和上面那个 StatsCard 一样（见 style），
          换上去时下面的内容不会跳一下。
          这四个数分属三个接口：完成率和当前节点来自 /stats，
-         仓库来自最近一条快照，本次判断是 AI 评估（M3），恒为破折号 -->
+         仓库来自最近一条快照，本次判断来自最新一份 AI 报告 -->
+
     <div v-if="statsLoading" class="section-state">加载中...</div>
     <div v-else-if="statsError" class="section-state section-state--error">{{ statsError }}</div>
 
-    <!-- 和项目计划页（TasksMilestonesTab）/ Git 审查页共用 StatsCard -->
-    <StatsCard v-else :items="stats" />
+    <!-- 和项目计划页（TasksMilestonesTab）/ Git 审查页共用 StatsCard。
+         第四格的颜色 / 空状态靠 class 透传到它的根元素上，样式在 <style> 里
+         穿进去（review-tone--* / review-empty） -->
+    <StatsCard v-else :items="stats" :class="reviewToneClass" />
 
     <!-- 快照那条线自己的提示。统计方块本身还在——完成率和当前节点不依赖快照，
          只有「仓库」那一格跟着变成破折号。失败和「还没有记录」分开说：
@@ -788,9 +791,66 @@ const activeTabLabel = computed(
 )
 
 /* ---------- 统计方块 ---------- */
+/* 第四格「本次判断」。它整格跟着 review 那一路的三态走，和上面三格无关：
+   - 加载中：一句话占位，不给结论，也不说没有（那一秒还不知道有没有）
+   - 请求失败 / 一条报告都没有 / 后端没给 ai_status：都显示「暂无评估」。
+     接口失败的原因不写在这一格——它只有一行的位置，详细信息
+     「本次审查」卡片里原样显示，不会丢
+   - 有结论：大字是 ai_status 原值，小字是置信度 */
+const reviewStat = computed<StatsItem>(() => {
+  const label = '本次判断'
+
+  if (reviewLoading.value) {
+    return { label, value: '加载中...' }
+  }
+
+  const report = review.value
+  if (reviewError.value !== '' || report === null || report.ai_status === null) {
+    return { label, value: '暂无评估' }
+  }
+
+  return {
+    label,
+    value: report.ai_status,
+    /* 老报告 / 评估不可用的报告没有 confidence。用破折号顶位而不是省掉这一行：
+       这一格的高度是定死的，少一行字会和旁边三格对不齐 */
+    sub: `证据完整度：${report.confidence?.level ?? '—'}`,
+    compact: true,
+  }
+})
+
+/* AI 结论 → 颜色修饰类。键是后端 ai_status 的原值（api/reviews.ts 里那六种），
+   不拿「按计划」这类展示文案当条件：文案一改，映射就静默失效。
+
+   「推进中」就是需求里说的「按计划」；两种「没有结论」——
+   证据不足和评估不可用——都走灰，它们不是判断结果，是判断不了。
+   认不出的状态不查表、不给颜色：那是后端新加的档位，
+   前端不替它猜严重程度，原样显示成黑字（同 statusLabel 的处理） */
+const REVIEW_TONE_CLASSES: Record<string, string> = {
+  推进中: 'review-tone--success',
+  存在风险: 'review-tone--danger',
+  停滞: 'review-tone--danger',
+  已完成: 'review-tone--primary',
+  证据不足: 'review-tone--muted',
+  评估不可用: 'review-tone--muted',
+}
+
+/* 这个类挂在 StatsCard 的根元素上（:class 透传），样式在 <style> 里
+   穿进第四格。StatsCard 是三个页面共用的组件，不为这一页加接口。
+
+   空 / 加载中也走同一个口子：这一格只放一句灰字，居中显示 */
+const reviewToneClass = computed<string | undefined>(() => {
+  if (reviewLoading.value || reviewError.value !== '') return 'review-empty'
+
+  const status = review.value?.ai_status
+  if (review.value === null || status == null) return 'review-empty'
+
+  return REVIEW_TONE_CLASSES[status]
+})
+
 /* 四个数分属三个来源，各自缺了都回破折号，谁也不顶替谁。
-   计划完成率和当前节点来自 /stats，仓库来自最近一条快照；
-   「本次判断」是 AI 评估，M1 没有，恒为破折号 */
+   计划完成率和当前节点来自 /stats，仓库来自最近一条快照，
+   本次判断来自最新一份 AI 报告（见 reviewStat） */
 const stats = computed<StatsItem[]>(() => {
   const data = projectStats.value
   const snapshot = latest.value
@@ -834,14 +894,7 @@ const stats = computed<StatsItem[]>(() => {
       sub: collected ? `${branch ?? '—'} · 工作区 ${changed?.length ?? 0} 处变更` : '—',
       compact: true,
     },
-    {
-      label: '本次判断',
-      /* AI 评估（六字段里的 status）M3 才接。这里不给「按计划」这类兜底值：
-         那是个具体判断，没有证据就不该替系统表态（铁律 7） */
-      value: '—',
-      sub: '—',
-      compact: true,
-    },
+    reviewStat.value,
   ]
 })
 
@@ -1181,6 +1234,44 @@ const gitRows = computed<GitRow[]>(() => {
   &--error {
     color: $color-danger;
   }
+}
+
+/* ---------- 统计方块：第四格「本次判断」 ---------- */
+/* StatsCard 是三个页面共用的组件，不为这一页加字段：颜色和空状态用修饰类
+   挂在它的根元素上（见模板的 :class="reviewToneClass"），这里穿进去只改
+   最后一格。:last-child 就是「本次判断」——四项的顺序由本页的 stats 定死 */
+.review-tone--success :deep(.stat:last-child .stat-value) {
+  color: $color-success;
+}
+
+.review-tone--danger :deep(.stat:last-child .stat-value) {
+  color: $color-danger;
+}
+
+.review-tone--primary :deep(.stat:last-child .stat-value) {
+  color: $color-primary;
+}
+
+.review-tone--muted :deep(.stat:last-child .stat-value) {
+  color: $color-text-secondary;
+}
+
+/* 没有报告 / 接口失败 / 还在加载：这一格只放一句话，灰字、居中。
+   第四格改成纵向 flex，标签留在顶部，文字占掉剩下的高度再居中 */
+.review-empty :deep(.stat:last-child) {
+  display: flex;
+  flex-direction: column;
+}
+
+.review-empty :deep(.stat:last-child .stat-value) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  color: $color-text-secondary;
 }
 
 /* ---------- 提示行 ---------- */
