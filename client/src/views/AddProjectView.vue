@@ -59,8 +59,19 @@
       @back="currentStep = 1"
       @next="currentStep = 3"
     />
-    <Step3Review v-else-if="currentStep === 3" />
-    <Step4Done v-else />
+    <Step3Review
+      v-else-if="currentStep === 3"
+      :project-id="createdProjectId"
+      @back="currentStep = 2"
+      @next="finishWizard"
+    />
+    <Step4Done
+      v-else
+      :project-id="createdProjectId"
+      :project-name="finishedProject.name"
+      :repo-path="finishedProject.repoPath"
+      :branch="finishedProject.branch"
+    />
   </div>
 </template>
 
@@ -90,16 +101,45 @@ const steps = ['连接仓库', '建立计划', '审查计划', '完成']
 const currentStep = ref(1)
 
 /* ---------- 跨步骤的数据 ---------- */
+/* 空表单。写成函数而不是一个常量对象：常量被两处拿到手时是同一份引用，
+   一处改了另一处跟着变；函数每次都新建一个 */
+function createEmptyForm(): ProjectForm {
+  return {
+    name: '',
+    repoPath: '',
+    /* 默认分支走常量而不是再写一遍 'main'：Step1Connect 的分支下拉列表里
+       也有它，两处是同一个值 */
+    branch: DEFAULT_BRANCH,
+    description: '',
+  }
+}
+
 /* 表单内容存在容器里、不放 Step1Connect：从第 2 步点「上一步」回来时，
    Step1Connect 是被 v-if 卸掉重建的，存它自己身上会被清空 */
-const form = ref<ProjectForm>({
+const form = ref<ProjectForm>(createEmptyForm())
+
+/* 走完向导时要摆在第 4 步上的那三项配置。单独抄一份而不是让第 4 步读 form：
+   进第 4 步的同时 form 会被清空（见 finishWizard），
+   直接绑 form 的话成功页上的项目名和路径会跟着一起变空 */
+const finishedProject = ref({
   name: '',
   repoPath: '',
-  /* 默认分支走常量而不是再写一遍 'main'：Step1Connect 的分支下拉列表里
-     也有它，两处是同一个值 */
   branch: DEFAULT_BRANCH,
-  description: '',
 })
+
+/* 第 3 步点「下一步」：向导结束，进成功页。
+   先把要展示的值抄下来，再清空表单——「已落库的配置」和「填表过程中的
+   临时数据」是两份东西，前者给成功页看，后者到这里就没人用了，
+   留着只会让下次进这个页面时（组件重建）多一份说不清来源的值 */
+function finishWizard(): void {
+  finishedProject.value = {
+    name: form.value.name.trim(),
+    repoPath: form.value.repoPath.trim(),
+    branch: form.value.branch,
+  }
+  form.value = createEmptyForm()
+  currentStep.value = 4
+}
 
 /* 第 1 步建出来的项目 id，第 2 步要往这个项目上挂里程碑和任务。
    它同时是「第 1 步的表单能不能改」的开关：有值就说明已经在库里了，
