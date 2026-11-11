@@ -1,0 +1,126 @@
+{
+  "meta": {
+    "pack_version": "1.0",
+    "generated_at": "2026-11-06 10:00:00",
+    "data_scope": ["plan", "git_meta"],
+    "review_window": {
+      "start_time": "2026-11-06 09:58:00",
+      "end_time": "2026-11-06 10:00:00",
+      "duration_text": "刚刚",
+      "trigger_type": "manual"
+    }
+  },
+  "project_info": {
+    "project_id": 1,
+    "name": "项目进度与git定时审查系统",
+    "branch": "main",
+    "timezone": "Asia/Shanghai",
+    "local_now": "2026-11-06 10:00"
+  },
+  "plan_snapshot": {
+    "stats": {
+      "total_tasks": 26,
+      "completed_tasks": 20,
+      "overdue_tasks": 0,
+      "in_progress_tasks": 1,
+      "not_started_tasks": 5
+    },
+    "completion_rate": {
+      "current": 79,
+      "previous": 79
+    },
+    "recently_completed": [],
+    "recently_completed_milestones": [],
+    "milestones": [
+      {
+        "source_id": "milestone:3",
+        "title": "M3 AI 评估",
+        "status": "in_progress",
+        "due_date": "2026-11-12",
+        "days_left": 6,
+        "done_criteria": "结论可追溯，证据不足能弃判",
+        "completed_at": null,
+        "updated_at": "2026-11-06 09:40:00",
+        "total_tasks": 8,
+        "completed_tasks": 7,
+        "not_started_tasks": 0,
+        "in_progress_tasks": 1
+      },
+      {
+        "source_id": "milestone:4",
+        "title": "M4 稳定发布",
+        "status": "not_started",
+        "due_date": "2026-11-20",
+        "days_left": 14,
+        "done_criteria": "8 个验收场景全部通过",
+        "completed_at": null,
+        "updated_at": "2026-11-05 17:00:00",
+        "total_tasks": 4,
+        "completed_tasks": 0,
+        "not_started_tasks": 4,
+        "in_progress_tasks": 0
+      }
+    ],
+    "tasks": [
+      {
+        "source_id": "task:22",
+        "milestone_id": "milestone:3",
+        "title": "前端 AI 展示",
+        "status": "in_progress",
+        "weight": 2,
+        "due_date": "2026-11-12",
+        "days_left": 6,
+        "done_criteria": "结论、证据、风险、置信度",
+        "assignee": "王五",
+        "updated_at": "2026-11-06 09:40:00"
+      },
+      {
+        "source_id": "task:26",
+        "milestone_id": "milestone:4",
+        "title": "8 个验收场景",
+        "status": "not_started",
+        "weight": 3,
+        "due_date": "2026-11-13",
+        "days_left": 7,
+        "done_criteria": "需求文档第 8 节全部通过",
+        "assignee": "刘六",
+        "updated_at": "2026-11-05 17:00:00"
+      }
+    ]
+  },
+  "git_evidence": {
+    "latest_snapshot": {
+      "source_id": "snapshot:154",
+      "status": "success",
+      "captured_at": "2026-11-06 09:59:30",
+      "branch": "main",
+      "head": "eceec85050600199c9f7216c63b077529df9b95f",
+      "commits": [],
+      "changed_files_count": 0,
+      "untracked_count": 0,
+      "error_message": null
+    },
+    "last_success_snapshot": null,
+    "diff": {
+      "status": "diff",
+      "from": {
+        "source_id": "snapshot:153",
+        "captured_at": "2026-11-06 09:58:00"
+      },
+      "to": {
+        "source_id": "snapshot:154",
+        "captured_at": "2026-11-06 09:59:30"
+      },
+      "commits_added": [],
+      "commits_added_count": 0,
+      "changed_files_added_count": 0,
+      "changed_files_removed_count": 0,
+      "branch_changed": false,
+      "old_branch": "main",
+      "new_branch": "main",
+      "tasks_added_count": 0
+    }
+  },
+  "system_reminders": [],
+  "user_corrections": []
+}

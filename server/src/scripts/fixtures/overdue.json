@@ -1,0 +1,205 @@
+{
+  "meta": {
+    "pack_version": "1.0",
+    "generated_at": "2026-11-06 14:29:07",
+    "data_scope": ["plan", "git_meta"],
+    "review_window": {
+      "start_time": "2026-11-04 15:02:36",
+      "end_time": "2026-11-04 15:21:23",
+      "duration_text": "过去 18 分钟内",
+      "trigger_type": "manual"
+    }
+  },
+  "project_info": {
+    "project_id": 1,
+    "name": "项目进度与git定时审查系统",
+    "branch": "main",
+    "timezone": "Asia/Shanghai",
+    "local_now": "2026-11-06 14:29"
+  },
+  "plan_snapshot": {
+    "stats": {
+      "total_tasks": 26,
+      "completed_tasks": 20,
+      "overdue_tasks": 4,
+      "in_progress_tasks": 1,
+      "not_started_tasks": 5
+    },
+    "completion_rate": {
+      "current": 79,
+      "previous": 82
+    },
+    "recently_completed": [],
+    "recently_completed_milestones": [],
+    "milestones": [
+      {
+        "source_id": "milestone:3",
+        "title": "M3 AI 评估",
+        "status": "in_progress",
+        "due_date": "2026-11-06",
+        "days_left": 0,
+        "done_criteria": "结论可追溯，证据不足能弃判",
+        "completed_at": null,
+        "updated_at": "2026-11-04 15:21:19",
+        "total_tasks": 8,
+        "completed_tasks": 7,
+        "not_started_tasks": 0,
+        "in_progress_tasks": 1
+      },
+      {
+        "source_id": "milestone:4",
+        "title": "M4 稳定发布",
+        "status": "not_started",
+        "due_date": "2026-11-15",
+        "days_left": 9,
+        "done_criteria": "8 个验收场景全部通过",
+        "completed_at": null,
+        "updated_at": "2026-11-04 15:21:14",
+        "total_tasks": 4,
+        "completed_tasks": 0,
+        "not_started_tasks": 4,
+        "in_progress_tasks": 0
+      }
+    ],
+    "tasks": [
+      {
+        "source_id": "task:22",
+        "milestone_id": "milestone:3",
+        "title": "前端 AI 展示",
+        "status": "in_progress",
+        "weight": 2,
+        "due_date": "2026-10-29",
+        "days_left": -8,
+        "done_criteria": "结论、证据、风险、置信度",
+        "assignee": "王五",
+        "updated_at": "2026-11-04 15:45:15"
+      },
+      {
+        "source_id": "task:23",
+        "milestone_id": "milestone:4",
+        "title": "移动端打磨",
+        "status": "not_started",
+        "weight": 2,
+        "due_date": "2026-10-29",
+        "days_left": -8,
+        "done_criteria": "44px 触控、安全区、暗色模式",
+        "assignee": "刘六",
+        "updated_at": "2026-11-04 11:32:25"
+      },
+      {
+        "source_id": "task:24",
+        "milestone_id": "milestone:4",
+        "title": "PWA",
+        "status": "not_started",
+        "weight": 2,
+        "due_date": "2026-11-03",
+        "days_left": -3,
+        "done_criteria": "manifest、service worker",
+        "assignee": "刘六",
+        "updated_at": "2026-11-04 11:32:33"
+      },
+      {
+        "source_id": "task:25",
+        "milestone_id": "milestone:4",
+        "title": "性能优化",
+        "status": "not_started",
+        "weight": 2,
+        "due_date": "2026-11-04",
+        "days_left": -2,
+        "done_criteria": "采集超时、日志限制、差异体积限制",
+        "assignee": "刘六",
+        "updated_at": "2026-10-30 17:44:37"
+      },
+      {
+        "source_id": "task:26",
+        "milestone_id": "milestone:4",
+        "title": "8 个验收场景",
+        "status": "not_started",
+        "weight": 3,
+        "due_date": "2026-11-06",
+        "days_left": 0,
+        "done_criteria": "需求文档第 8 节全部通过",
+        "assignee": "刘六",
+        "updated_at": "2026-10-30 17:44:47"
+      }
+    ]
+  },
+  "git_evidence": {
+    "latest_snapshot": {
+      "source_id": "snapshot:154",
+      "status": "success",
+      "captured_at": "2026-11-04 15:21:23",
+      "branch": "main",
+      "head": "eceec85050600199c9f7216c63b077529df9b95f",
+      "commits": [],
+      "changed_files_count": 1,
+      "untracked_count": 4,
+      "error_message": null
+    },
+    "last_success_snapshot": null,
+    "diff": {
+      "status": "diff",
+      "from": {
+        "source_id": "snapshot:153",
+        "captured_at": "2026-11-04 15:02:36"
+      },
+      "to": {
+        "source_id": "snapshot:154",
+        "captured_at": "2026-11-04 15:21:23"
+      },
+      "commits_added": [],
+      "commits_added_count": 0,
+      "changed_files_added_count": 1,
+      "changed_files_removed_count": 0,
+      "branch_changed": false,
+      "old_branch": "main",
+      "new_branch": "main",
+      "tasks_added_count": 0
+    }
+  },
+  "system_reminders": [
+    {
+      "source_id": "milestone:3",
+      "type": "milestone_due_soon",
+      "level": "danger",
+      "title": "里程碑临期",
+      "message": "「M3 AI 评估」今天到期。"
+    },
+    {
+      "source_id": "task:22",
+      "type": "overdue_task",
+      "level": "danger",
+      "title": "任务逾期",
+      "message": "「前端 AI 展示」已逾期，目标日期 2026-10-29。"
+    },
+    {
+      "source_id": "task:23",
+      "type": "overdue_task",
+      "level": "danger",
+      "title": "任务逾期",
+      "message": "「移动端打磨」已逾期，目标日期 2026-10-29。"
+    },
+    {
+      "source_id": "task:24",
+      "type": "overdue_task",
+      "level": "danger",
+      "title": "任务逾期",
+      "message": "「PWA」已逾期，目标日期 2026-11-03。"
+    },
+    {
+      "source_id": "task:25",
+      "type": "overdue_task",
+      "level": "danger",
+      "title": "任务逾期",
+      "message": "「性能优化」已逾期，目标日期 2026-11-04。"
+    },
+    {
+      "source_id": "task:22",
+      "type": "stale_task",
+      "level": "warning",
+      "title": "任务停滞",
+      "message": "「前端 AI 展示」已超过 1 天未推进。"
+    }
+  ],
+  "user_corrections": []
+}

@@ -1,0 +1,171 @@
+{
+  "meta": {
+    "pack_version": "1.0",
+    "generated_at": "2026-11-06 10:00:00",
+    "data_scope": ["plan", "git_meta"],
+    "review_window": {
+      "start_time": "2026-11-04 10:00:00",
+      "end_time": "2026-11-06 10:00:00",
+      "duration_text": "过去 2 天内",
+      "trigger_type": "scheduled"
+    }
+  },
+  "project_info": {
+    "project_id": 1,
+    "name": "项目进度与git定时审查系统",
+    "branch": "main",
+    "timezone": "Asia/Shanghai",
+    "local_now": "2026-11-06 10:00"
+  },
+  "plan_snapshot": {
+    "stats": {
+      "total_tasks": 26,
+      "completed_tasks": 22,
+      "overdue_tasks": 0,
+      "in_progress_tasks": 1,
+      "not_started_tasks": 3
+    },
+    "completion_rate": {
+      "current": 87,
+      "previous": 76
+    },
+    "recently_completed": [
+      {
+        "source_id": "task:23",
+        "title": "移动端打磨",
+        "completed_at": "2026-11-05 16:20:00"
+      },
+      {
+        "source_id": "task:24",
+        "title": "PWA",
+        "completed_at": "2026-11-06 09:10:00"
+      }
+    ],
+    "recently_completed_milestones": [],
+    "milestones": [
+      {
+        "source_id": "milestone:3",
+        "title": "M3 AI 评估",
+        "status": "in_progress",
+        "due_date": "2026-11-10",
+        "days_left": 4,
+        "done_criteria": "结论可追溯，证据不足能弃判",
+        "completed_at": null,
+        "updated_at": "2026-11-06 09:30:00",
+        "total_tasks": 8,
+        "completed_tasks": 7,
+        "not_started_tasks": 0,
+        "in_progress_tasks": 1
+      },
+      {
+        "source_id": "milestone:4",
+        "title": "M4 稳定发布",
+        "status": "not_started",
+        "due_date": "2026-11-20",
+        "days_left": 10,
+        "done_criteria": "8 个验收场景全部通过",
+        "completed_at": null,
+        "updated_at": "2026-11-06 09:00:00",
+        "total_tasks": 4,
+        "completed_tasks": 2,
+        "not_started_tasks": 2,
+        "in_progress_tasks": 0
+      }
+    ],
+    "tasks": [
+      {
+        "source_id": "task:22",
+        "milestone_id": "milestone:3",
+        "title": "前端 AI 展示",
+        "status": "in_progress",
+        "weight": 2,
+        "due_date": "2026-11-08",
+        "days_left": 2,
+        "done_criteria": "结论、证据、风险、置信度",
+        "assignee": "王五",
+        "updated_at": "2026-11-06 09:25:00"
+      },
+      {
+        "source_id": "task:25",
+        "milestone_id": "milestone:4",
+        "title": "性能优化",
+        "status": "not_started",
+        "weight": 2,
+        "due_date": "2026-11-08",
+        "days_left": 2,
+        "done_criteria": "采集超时、日志限制、差异体积限制",
+        "assignee": "刘六",
+        "updated_at": "2026-11-05 17:00:00"
+      },
+      {
+        "source_id": "task:26",
+        "milestone_id": "milestone:4",
+        "title": "8 个验收场景",
+        "status": "not_started",
+        "weight": 3,
+        "due_date": "2026-11-12",
+        "days_left": 6,
+        "done_criteria": "需求文档第 8 节全部通过",
+        "assignee": "刘六",
+        "updated_at": "2026-11-05 17:00:00"
+      }
+    ]
+  },
+  "git_evidence": {
+    "latest_snapshot": {
+      "source_id": "snapshot:154",
+      "status": "success",
+      "captured_at": "2026-11-06 09:55:00",
+      "branch": "main",
+      "head": "eceec85050600199c9f7216c63b077529df9b95f",
+      "commits": [],
+      "changed_files_count": 2,
+      "untracked_count": 1,
+      "error_message": null
+    },
+    "last_success_snapshot": null,
+    "diff": {
+      "status": "diff",
+      "from": {
+        "source_id": "snapshot:153",
+        "captured_at": "2026-11-04 10:00:00"
+      },
+      "to": {
+        "source_id": "snapshot:154",
+        "captured_at": "2026-11-06 09:55:00"
+      },
+      "commits_added": [
+        {
+          "source_id": "commit:5560fa1",
+          "key": "5560fa1",
+          "subject": "添加单元测试",
+          "author": "paddie",
+          "committed_at": "2026-11-05 17:50:09"
+        },
+        {
+          "source_id": "commit:42afe0e",
+          "key": "42afe0e",
+          "subject": "正确提交",
+          "author": "paddie",
+          "committed_at": "2026-11-05 16:45:25"
+        },
+        {
+          "source_id": "commit:4a89ef9",
+          "key": "4a89ef9",
+          "subject": "pr正确代码测试",
+          "author": "paddie",
+          "committed_at": "2026-11-05 16:39:19"
+        }
+      ],
+      "commits_added_count": 3,
+      "changed_files_added_count": 5,
+      "changed_files_removed_count": 1,
+      "branch_changed": false,
+      "old_branch": "main",
+      "new_branch": "main",
+      "tasks_added_count": 0
+    }
+  },
+  "system_reminders": [],
+  "user_corrections": []
+}
