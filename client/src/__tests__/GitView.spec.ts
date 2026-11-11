@@ -3,16 +3,22 @@ import { createPinia } from 'pinia'
 import { defineComponent } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { mount, flushPromises } from '@vue/test-utils'
-import { getSnapshots, runReview } from '@/api/snapshots'
+import { getSnapshots, runReview, type Snapshot } from '@/api/snapshots'
+import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
 import { ApiError } from '@/api/error'
 import GitView from '@/views/GitView.vue'
 
-/* 挡掉真实请求：GitView 在 onMounted 里取快照和差异，点「立即审查」调 runReview。
-   不 mock 的话测试会去打 localhost:3000，结果取决于后端有没有起 */
+/* 挡掉真实请求：GitView 在 onMounted 里取快照、差异和报告列表，
+   点「立即审查」调 runReview。不 mock 的话测试会去打 localhost:3000，
+   结果取决于后端有没有起 */
 vi.mock('@/api/snapshots', () => ({
   getSnapshots: vi.fn(),
   getDiff: vi.fn(),
   runReview: vi.fn(),
+}))
+
+vi.mock('@/api/reviews', () => ({
+  getProjectReviews: vi.fn(),
 }))
 
 /* Vant 的两个 Toast 换掉、其余照旧（模板里要用真的 Icon 组件）。
@@ -43,17 +49,26 @@ vi.mock('vant', async (importOriginal) => {
 })
 
 const mockGetSnapshots = vi.mocked(getSnapshots)
+const mockGetProjectReviews = vi.mocked(getProjectReviews)
 const mockRunReview = vi.mocked(runReview)
 
-/* 一条快照都没有的初始形态：够把页面渲染起来，用例只关心按钮那条路径 */
-async function mountGit() {
-  mockGetSnapshots.mockResolvedValue([])
+/* 默认一条快照、一份报告都没有：够把页面渲染起来，
+   需要数据的用例自己传 */
+async function mountGit(
+  data: { snapshots?: Snapshot[]; reviews?: ReviewListItem[] } = {},
+) {
+  mockGetSnapshots.mockResolvedValue(data.snapshots ?? [])
+  mockGetProjectReviews.mockResolvedValue(data.reviews ?? [])
 
-  /* 页面从地址的 /projects/:id 取项目，没有路由时 useRoute 拿不到参数 */
+  /* 页面从地址的 /projects/:id 取项目，没有路由时 useRoute 拿不到参数。
+     报告详情那条路由是给审查历史里的评估链接解析 href 用的 */
   const blank = defineComponent({ render: () => null })
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/projects/:id/git', name: 'git', component: blank }],
+    routes: [
+      { path: '/projects/:id/git', name: 'git', component: blank },
+      { path: '/report/:id', name: 'report-detail', component: blank },
+    ],
   })
   await router.push('/projects/1/git')
   await router.isReady()
@@ -156,5 +171,59 @@ describe('立即审查：真错误', () => {
     expect(wrapper.get('.note-line--danger').text()).toBe('审查失败')
     expect(vantMocks.showToast).not.toHaveBeenCalled()
     expect(vantMocks.timeline).toContain('close')
+  })
+})
+
+/* 审查历史卡片的一行 = 一条快照，「触发」「评估」取这条快照上最新的一份报告 */
+const SNAPSHOT: Snapshot = {
+  id: 21,
+  project_id: 1,
+  status: 'success',
+  branch: 'main',
+  head: 'abcdef1234567890abcdef1234567890abcdef12',
+  recent_commits: [],
+  changed_files: [],
+  untracked_count: 0,
+  error_message: null,
+  created_at: '2026-11-11 03:00:00',
+}
+
+const FEEDBACK_REVIEW: ReviewListItem = {
+  id: 7,
+  project_id: 1,
+  snapshot_id: 21,
+  parent_review_id: 6,
+  trigger_type: 'feedback',
+  ai_status: '存在风险',
+  snapshot_status: 'success',
+  branch: 'main',
+  created_at: '2026-11-11 03:09:25',
+}
+
+describe('审查历史：触发与评估', () => {
+  it('触发映射成中文，评估按结论着色并链到报告页', async () => {
+    const wrapper = await mountGit({
+      snapshots: [SNAPSHOT],
+      reviews: [FEEDBACK_REVIEW],
+    })
+
+    const row = wrapper.get('.history-table-row')
+    expect(row.text()).toContain('重评')
+    expect(row.text()).toContain('存在风险')
+
+    const link = row.get('.history-verdict')
+    expect(link.classes()).toContain('history-verdict--danger')
+    expect(link.attributes('href')).toBe('/report/21?review=7')
+  })
+
+  it('没有报告的老快照，触发与评估都显示破折号且不可点', async () => {
+    const wrapper = await mountGit({ snapshots: [SNAPSHOT] })
+
+    const row = wrapper.get('.history-table-row')
+    expect(row.find('.history-verdict').exists()).toBe(false)
+    expect(row.findAll('.history-empty').map((cell) => cell.text())).toEqual([
+      '—',
+      '—',
+    ])
   })
 })

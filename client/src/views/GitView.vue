@@ -1,7 +1,8 @@
 <template>
-  <!-- Git 审查页。数据来自 client/src/api/snapshots.ts：
+  <!-- Git 审查页。数据来自 client/src/api/snapshots.ts 和 api/reviews.ts：
        统计方块 / 工作区文件 / 最近提交取最近一条快照（GET limit=1），
-       审查历史取快照列表（GET limit=10），「立即审查」触发 POST review。
+       审查历史取快照列表（GET limit=10），触发与评估两列按 snapshot_id
+       关联 reviews 列表里该快照最新的一份报告，「立即审查」触发 POST review。
        近 14 天提交活动没有对应接口，仍然是 script 里的假数据 -->
 
   <div class="git">
@@ -110,14 +111,15 @@
         <section class="block history-card">
           <header class="card-header">
             <h2 class="card-title">审查历史</h2>
-            <!-- M1 未接后端，暂不绑定点击事件 -->
+            <!-- 完整的报告列表在 /report，这张卡片只放最近 10 条，暂不绑事件 -->
             <button type="button" class="card-action">最近报告</button>
           </header>
 
           <div class="card-body">
             <!-- 每行对应 snapshots 表的一条快照（列含义和取值见 script 的 reviewRows）。
-                 「触发」和「评估」两列现在恒为破折号：
-                 触发方式后端没存，评估来自 reviews 表而这阶段还没写入 -->
+                 「触发」和「评估」取这条快照上最新的一份报告：
+                 反馈重评不采新快照，会在同一快照上追加报告，这一行因此显示
+                 「重评」和重评后的结论；没有报告的老快照两列都是破折号 -->
             <div class="history-table">
               <div class="history-table-head">
                 <div>执行时间</div>
@@ -129,7 +131,7 @@
 
               <div
                 v-for="review in reviewRows"
-                :key="review.id"
+                :key="review.snapshotId"
                 class="history-table-row"
               >
                 <div>{{ review.time }}</div>
@@ -142,10 +144,24 @@
                     {{ review.collectText }}
                   </span>
                 </div>
-                <!-- 采集失败的那条不会有评估（后端根本没跑那条路径），
-                     所以这一列和 HEAD 一样可能没有值，统一显示破折号 -->
-                <div :class="{ 'history-empty': review.verdict === null }">
-                  {{ review.verdict ?? '—' }}
+                <!-- 有报告时这一格链到 /report/:snapshotId?review=：
+                     报告页按快照定位，?review= 指定打开列表里显示的这份
+                     （同一快照上可能有旧版本，不带参数只会打开最新一份）。
+                     没有报告的老快照（M2 只落快照、没跑 AI）显示破折号 -->
+                <div>
+                  <RouterLink
+                    v-if="review.reviewId !== null"
+                    :to="{
+                      name: 'report-detail',
+                      params: { id: review.snapshotId },
+                      query: { review: String(review.reviewId) },
+                    }"
+                    class="history-verdict"
+                    :class="review.tone === null ? undefined : `history-verdict--${review.tone}`"
+                  >
+                    {{ review.verdict ?? '—' }}
+                  </RouterLink>
+                  <span v-else class="history-empty">—</span>
                 </div>
                 <div :class="{ 'history-empty': review.head === null }">
                   {{ review.head ?? '—' }}
@@ -269,13 +285,17 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { Icon as VanIcon, showLoadingToast, showToast } from 'vant'
 import 'vant/es/icon/style/index'
 /* Loading Toast 的样式按需引入。外观覆盖在文件末尾那段非 scoped 的 style 里
    （Toast 是 teleport 到 body 上的，scoped 选择器够不着它） */
 import 'vant/es/toast/style/index'
 import { ApiError } from '@/api/error'
+import {
+  getProjectReviews,
+  type ReviewListItem,
+} from '@/api/reviews'
 import {
   getDiff,
   getSnapshots,
@@ -308,6 +328,12 @@ const repoName = computed(
 const latest = ref<Snapshot | null>(null)
 /* 审查历史。10 条够这一屏用，也留了点余量给「上次成功审查」往回找 */
 const snapshots = ref<Snapshot[]>([])
+
+/* 审查历史卡片里「触发」「评估」两列的数据源。一行快照取它上面最新的一份
+   报告（同一条快照被反馈重评过就会有多份）。取接口上限 100：10 条快照里
+   只要有一条被反复反馈过，默认的 50 条就可能盖不到最早那条快照的报告 */
+const REVIEW_LIST_LIMIT = 100
+const reviews = ref<ReviewListItem[]>([])
 
 /* 底部说明里的本次变化摘要。null = 还没拿到（加载中） */
 const diff = ref<DiffResult | null>(null)
@@ -357,16 +383,20 @@ const failureReason = computed(() => latest.value?.error_message ?? '原因未�
 async function load(): Promise<void> {
   loading.value = true
   try {
-    /* 两个请求并发。最新一条和列表分开取、各自独立赋值——
-       两个响应哪个先回来都不影响结果 */
-    const [newest, list] = await Promise.all([
+    /* 三个请求并发。最新一条和列表分开取、各自独立赋值——
+       响应谁先回来都不影响结果。报告列表只服务审查历史卡片的触发和评估两列，
+       但和快照同属「这一页的审查数据」：拿不到时整页报错，
+       而不是把两列静默画成破折号（那看起来像「这些快照没评估过」） */
+    const [newest, list, reportList] = await Promise.all([
       getSnapshots(projectId.value, 1),
       getSnapshots(projectId.value, 10),
+      getProjectReviews(projectId.value, REVIEW_LIST_LIMIT),
     ])
     /* 一条快照都没有时返回的是空数组，不是 404：项目存在但还没审查过，
        和「项目不存在」（404，会抛出进 catch）是两回事 */
     latest.value = newest[0] ?? null
     snapshots.value = list
+    reviews.value = reportList
     error.value = ''
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 request 抛 ApiError（中文原文），
@@ -714,21 +744,58 @@ const collectText: Record<string, string> = {
 
 type CollectLevel = 'success' | 'failed'
 
+/* 触发方式。reviews.trigger_type 是英文枚举，界面映射中文（CLAUDE.md 铁律 10）。
+   用 Record 而不是联合类型：后端说它是 string，出现第四种取值时原样显示，
+   不硬兜成「手动」。这一页的「立即审查」产生 manual，调度器产生 scheduled，
+   报告页反馈重评产生 feedback */
+const triggerText: Record<string, string> = {
+  manual: '手动',
+  scheduled: '定时',
+  feedback: '重评',
+}
+
+/* 评估结论的四档颜色。ai_status 落库和接口返回都是中文
+   （Agent设计规范 3.1），直接按字面量分组：
+   推进中=绿，存在风险 / 停滞=红，已完成=蓝（主色），证据不足 / 评估不可用=灰。
+   认不出的状态不染色，继承这一行的灰色，至少不会把一个没见过的值读成风险 */
+type VerdictTone = 'success' | 'danger' | 'info' | 'muted'
+
+const verdictTone: Record<string, VerdictTone> = {
+  推进中: 'success',
+  存在风险: 'danger',
+  停滞: 'danger',
+  已完成: 'info',
+  证据不足: 'muted',
+  评估不可用: 'muted',
+}
+
+/* 每条快照上最新的一份报告。reviews 列表按 id DESC 返回（插入先后即业务先后），
+   同一个 snapshot_id 第一次遇到的就是最新那份。
+   反馈重评不采新快照、只追加报告，所以它挂在最近那条快照上：
+   列表里这条快照的「触发」会变成「重评」，评估显示重评后的结论 */
+const latestReviewBySnapshot = computed(() => {
+  const map = new Map<number, ReviewListItem>()
+  for (const review of reviews.value) {
+    if (!map.has(review.snapshot_id)) map.set(review.snapshot_id, review)
+  }
+  return map
+})
+
 interface ReviewRow {
-  /* 快照主键，用来当 v-for 的 key。时间可能重复（同一秒内连点两次审查），
-     不能拿它当标识 */
-  id: number
+  /* 快照主键：既是 v-for 的 key（时间可能重复，同一秒内连点两次审查），
+     也是报告页地址 /report/:id 里的 id */
+  snapshotId: number
   time: string
-  /* 触发方式。快照表里没有这一列，reviews 表的 trigger_type 这一阶段也还没
-     写入，所以是 null。这里不能填「定时」：这一页的「立即审查」按钮产生的
-     记录就是手动触发的，填「定时」会和用户刚做的事当场矛盾 */
+  /* 触发方式的中文。这条快照没有报告（M2 只落快照、没跑 AI）时是 null */
   trigger: string | null
   collect: CollectLevel
   collectText: string
-  /* 评估来自 reviews 表，这一阶段没有写入，恒为 null。保留成可空字段而不是
-     写死文案：等审查记录接上时只换数据源，模板不用动
-     （那一列本来就按「有没有值」决定要不要置灰） */
+  /* 最新报告 ai_status 的中文值；没有报告或报告没结论时为 null */
   verdict: string | null
+  /* 评估那一列的颜色修饰，取值为 null 时不染色 */
+  tone: VerdictTone | null
+  /* 最新报告的 reviews.id，用来拼 /report/:id?review=；没有报告时为 null */
+  reviewId: number | null
   /* 后端存的是完整 SHA，展示时截前 7 位；采集失败的那条是 null，
      给 null 而不是空串——「没有提交号」和「提交号是空的」是两回事 */
   head: string | null
@@ -736,14 +803,23 @@ interface ReviewRow {
 
 const reviewRows = computed<ReviewRow[]>(() =>
   snapshots.value.map((snapshot) => {
-    const at = parseUtc(snapshot.created_at)
+    const report = latestReviewBySnapshot.value.get(snapshot.id) ?? null
+    /* 有报告时用报告的时间：反馈重评发生在采集之后，这一行既然代表
+       「这条快照的最新结论」，执行时间也该是这份报告产生的时刻。
+       没有报告的老快照退回采集时间 */
+    const at = parseUtc(report?.created_at ?? snapshot.created_at)
     return {
-      id: snapshot.id,
+      snapshotId: snapshot.id,
       time: at === null ? '—' : formatMoment(at),
-      trigger: null,
+      trigger:
+        report === null
+          ? null
+          : triggerText[report.trigger_type] ?? report.trigger_type,
       collect: snapshot.status === 'success' ? 'success' : 'failed',
       collectText: collectText[snapshot.status] ?? snapshot.status,
-      verdict: null,
+      verdict: report?.ai_status ?? null,
+      tone: report?.ai_status == null ? null : verdictTone[report.ai_status] ?? null,
+      reviewId: report?.id ?? null,
       head: snapshot.head === null ? null : snapshot.head.slice(0, 7),
     }
   })
@@ -1307,6 +1383,32 @@ const activityFrom = '9月15日'
    用 $color-text-disabled，不另配色值 */
 .history-empty {
   color: $color-text-disabled;
+}
+
+/* 「评估」那一格的结论文字，同时是报告页的入口。
+   默认去掉链接下划线：设计稿上它就是一行普通文字，不是蓝色链接；
+   颜色由 --success / --danger / --info / --muted 四档决定，
+   认不出的状态不加修饰类，继承整行的灰色 */
+.history-verdict {
+  color: inherit;
+  text-decoration: none;
+
+  &--success {
+    color: $color-success;
+  }
+
+  &--danger {
+    color: $color-danger;
+  }
+
+  /* 已完成用主色（蓝），和平稳推进的绿区分开 */
+  &--info {
+    color: $color-primary;
+  }
+
+  &--muted {
+    color: $color-info;
+  }
 }
 
 /* 圆点 + 文字标签：和 OverviewView 的 .collect 同一套几何。
