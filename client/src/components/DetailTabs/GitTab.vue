@@ -1,27 +1,39 @@
 <template>
   <!-- 项目详情页的「Git 状态」Tab：2×2 卡片。
-       提交趋势已接真实接口（GET /api/projects/:projectId/trends），
-       分支列表、未推送 / 未拉取数量、提交活动仍没有接口，那三块是 Mock：
-       字段形状照将来接口该有的样子取名，接口就绪时只换 script 里
-       那几组常量的来源，模板和样式不用动。 -->
+       提交趋势走 GET /api/projects/:projectId/trends；
+       分支、仓库状态、近期活动走同一个聚合接口
+       GET /api/projects/:projectId/git-dashboard（一次请求拿三块）。 -->
   <div class="git-tab">
     <!-- ---------- 分支概览 ---------- -->
-    <!-- 只列分支和最近提交时间：与远程同步状态、下拉箭头设计稿里有，
-         但这次明确不做，等有真实数据再说 -->
+    <!-- 分支来自请求时现采的 git for-each-ref，当前分支由后端判定：
+         detached HEAD 时没有「当前分支」，这里也就不显示标记 -->
     <section class="block">
       <header class="card-header">
         <h2 class="card-title">分支概览</h2>
       </header>
 
       <div class="card-body">
-        <div v-for="branch in branches" :key="branch.name" class="branch-row">
-          <span class="branch-dot" :class="{ 'branch-dot--current': branch.current }"></span>
-          <span class="branch-name" :class="{ 'branch-name--current': branch.current }">
-            {{ branch.name }}
-          </span>
-          <span v-if="branch.current" class="branch-tag">当前分支</span>
-          <span class="branch-latest">最新提交：{{ branch.latest }}</span>
+        <div v-if="dashboardLoading && !dashboard" class="card-state">加载中...</div>
+        <!-- 采集失败和「确实没有分支」对界面是同一个结果：没东西可列。
+             后端已经回 500 区分了这两件事，这里不必再编两套文案 -->
+        <div
+          v-else-if="!dashboard || branches.length === 0"
+          class="card-state"
+          :title="dashboardError || undefined"
+        >
+          暂无数据
         </div>
+
+        <template v-else>
+          <div v-for="branch in branches" :key="branch.name" class="branch-row">
+            <span class="branch-dot" :class="{ 'branch-dot--current': branch.is_current }"></span>
+            <span class="branch-name" :class="{ 'branch-name--current': branch.is_current }">
+              {{ branch.name }}
+            </span>
+            <span v-if="branch.is_current" class="branch-tag">当前分支</span>
+            <span class="branch-latest">最新提交：{{ latestCommitText(branch.last_commit_time) }}</span>
+          </div>
+        </template>
       </div>
     </section>
 
@@ -60,21 +72,35 @@
     </section>
 
     <!-- ---------- 仓库状态 ---------- -->
-    <!-- 「未推送 / 未拉取」本地只读采集拿不到：要查远端引用，
-         而采集脚本不联远程（铁律 5：仓库只读）。等 M2.5 接远程仓库后再补 -->
+    <!-- 未提交变更数读最新快照；未推送 / 未拉取由后端跑
+         git rev-list 对比上游引用（只读）。没配远程时后两项按 0 计 -->
     <section class="block">
       <header class="card-header">
         <h2 class="card-title">仓库状态</h2>
       </header>
 
       <div class="card-body">
-        <div v-for="item in repoStats" :key="item.label" class="repo-row">
-          <span class="repo-icon">
-            <van-icon :name="item.icon" aria-hidden="true" />
-          </span>
-          <span class="repo-label">{{ item.label }}</span>
-          <span class="repo-value">{{ item.value }}</span>
+        <div v-if="dashboardLoading && !dashboard" class="card-state">加载中...</div>
+        <div
+          v-else-if="!dashboard"
+          class="card-state"
+          :title="dashboardError || undefined"
+        >
+          暂无数据
         </div>
+
+        <template v-else>
+          <div v-for="item in repoStats" :key="item.label" class="repo-row">
+            <span class="repo-icon">
+              <van-icon :name="item.icon" aria-hidden="true" />
+            </span>
+            <span class="repo-label">{{ item.label }}</span>
+            <span
+              class="repo-value"
+              :class="{ 'repo-value--active': item.active }"
+            >{{ item.value }}</span>
+          </div>
+        </template>
       </div>
     </section>
 
@@ -86,14 +112,24 @@
       </header>
 
       <div class="card-body">
+        <div v-if="dashboardLoading && !dashboard" class="card-state">加载中...</div>
+        <div
+          v-else-if="!dashboard || activities.length === 0"
+          class="card-state"
+          :title="dashboardError || undefined"
+        >
+          暂无数据
+        </div>
+
         <!-- 时间线：圆点绝对定位在左边，竖线画在每条记录的 ::before 上，
              最后一条不画，免得线条拖出列表之外 -->
-        <div class="timeline">
-          <div v-for="item in activities" :key="item.message" class="timeline-item">
+        <div v-else class="timeline">
+          <!-- hash 天然唯一，同一天同标题的两条提交也不会撞 key -->
+          <div v-for="item in activities" :key="item.hash" class="timeline-item">
             <span class="timeline-dot"></span>
 
             <div class="activity-body">
-              <span class="activity-time">{{ item.time }}</span>
+              <span class="activity-time">{{ relativeTime(item.time) }}</span>
               <div class="activity-text">
                 <span class="activity-message">{{ item.message }}</span>
                 <span class="activity-author">由 {{ item.author }} 提交</span>
@@ -110,6 +146,7 @@
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 /* 模板里写 <van-icon>，Vue 会把短横线形式解析到这个 PascalCase 导入 */
 import { Icon as VanIcon } from 'vant'
+import { getGitDashboard, type GitDashboard } from '@/api/gitDashboard'
 import { getCommitTrend, type TrendDays } from '@/api/trends'
 
 /* ECharts 体积不小（按需引入后仍约 500KB）。只有切到本 Tab 才需要，
@@ -121,22 +158,70 @@ const CommitTrendChart = defineAsyncComponent(
 /* 项目 id 由详情页从路由里取，和别的 Tab 一样由父组件传下来 */
 const props = defineProps<{ projectId: number }>()
 
-/* ---------- Mock 数据 ---------- */
+/* ---------- Git 状态聚合数据（分支 / 仓库状态 / 近期活动） ----------
+   三块卡片共用一次请求：后端一次采完同一个仓库，分开请求会出现
+   「分支是新的、提交列表还是旧的」这种彼此矛盾的组合 */
+const dashboard = ref<GitDashboard | null>(null)
+const dashboardLoading = ref(false)
+const dashboardError = ref('')
 
-interface BranchRow {
-  name: string
-  current: boolean
-  /* 已格式化的相对时间。真实接口给的是 UTC 时刻，展示时要按项目时区
-     算差值（铁律 9），这里先直接写文案 */
-  latest: string
+const branches = computed(() => dashboard.value?.branches ?? [])
+const activities = computed(() => dashboard.value?.recent_activities ?? [])
+
+/* 请求序号：和趋势那边同理。项目切得快时先发的请求可能后回来，
+   只认最后一次，否则卡片会停在上一个项目的数据上 */
+let dashboardSeq = 0
+
+async function loadDashboard(): Promise<void> {
+  const seq = (dashboardSeq += 1)
+  dashboardLoading.value = true
+  /* 先清掉旧项目的数据：留着会让新项目的卡片在加载期间显示别人的
+     分支和提交，比空着更误导 */
+  dashboard.value = null
+
+  try {
+    const data = await getGitDashboard(props.projectId)
+    if (seq !== dashboardSeq) return
+
+    dashboard.value = data
+    dashboardError.value = ''
+  } catch (err) {
+    if (seq !== dashboardSeq) return
+    dashboardError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    if (seq === dashboardSeq) dashboardLoading.value = false
+  }
 }
 
-const branches: BranchRow[] = [
-  { name: 'main', current: true, latest: '2小时前' },
-  { name: 'develop', current: false, latest: '1天前' },
-  { name: 'feature/ai-review', current: false, latest: '3天前' },
-  { name: 'feature/bugfix', current: false, latest: '3天前' },
-]
+/* ---------- 时间显示 ---------- */
+/* 后端发的是 UTC 文本 'YYYY-MM-DD HH:mm:ss'（铁律 9），这里先按 UTC 解析。
+   相对时间只用两个绝对时刻的差，和项目时区无关，所以不需要 timezone。
+   格式不对时退回 '—'，不让一条坏数据把整张卡片打崩 */
+function parseUtc(text: string | null): Date | null {
+  if (text === null) return null
+  const ms = Date.parse(`${text.replace(' ', 'T')}Z`)
+  return Number.isNaN(ms) ? null : new Date(ms)
+}
+
+function relativeTime(text: string | null): string {
+  const at = parseUtc(text)
+  if (at === null) return '—'
+
+  /* 负数说明本机时钟比提交时间还早，按「刚刚」兜住 */
+  const minutes = Math.floor((Date.now() - at.getTime()) / 60_000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes}分钟前`
+
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}小时前`
+
+  return `${Math.floor(hours / 24)}天前`
+}
+
+/* 分支还没有提交时，说「暂无提交」比显示一个破折号清楚 */
+function latestCommitText(text: string | null): string {
+  return text === null ? '暂无提交' : relativeTime(text)
+}
 
 /* ---------- 提交趋势 ---------- */
 /* 下拉选中的窗口。默认 7 天，选项来自 :value 的数字绑定 */
@@ -190,58 +275,60 @@ watch(
   () => props.projectId,
   () => {
     void loadTrend()
+    void loadDashboard()
   },
 )
 
 onMounted(() => {
   void loadTrend()
+  void loadDashboard()
 })
 
+/* ---------- 卡片 3：仓库状态 ---------- */
 interface RepoStat {
   /* Vant 图标名。三种状态分别用文档 / 上行箭头 / 下行箭头 */
   icon: string
   label: string
   value: string
+  /* true 用主色（数量大于 0），false 用灰色（0 或未知） */
+  active: boolean
 }
 
-const repoStats: RepoStat[] = [
-  { icon: 'records-o', label: '未提交的更改', value: '2 个文件' },
-  { icon: 'arrow-up', label: '未推送的提交', value: '3 次提交' },
-  { icon: 'arrow-down', label: '未拉取的远程更新', value: '0 个' },
-]
-
-interface ActivityRow {
-  time: string
-  message: string
-  author: string
+function countStat(
+  icon: string,
+  label: string,
+  count: number | null,
+  unit: string
+): RepoStat {
+  /* 未知（最新快照采集失败 / 还没审查过）时不写成 0：
+     0 是在说「工作区是干净的」，而那时根本没读到数据 */
+  if (count === null) {
+    return { icon, label, value: '暂无数据', active: false }
+  }
+  return { icon, label, value: `${count} ${unit}`, active: count > 0 }
 }
 
-/* 按时间倒序：最近的在最上面。凑够 10 条，超出卡片高度的部分
-   在卡内滚动（.card-body 已经是滚动容器，见样式） */
-const activities: ActivityRow[] = [
-  { time: '2 小时前', message: 'feat: 优化数据加载逻辑', author: 'Alex' },
-  { time: '1 天前', message: 'fix: 修复列表渲染问题', author: 'Alex' },
-  { time: '3 天前', message: 'chore: 更新依赖版本', author: 'Alex' },
-  { time: '4 天前', message: 'test: 补充审查规则单元测试', author: '小林' },
-  { time: '5 天前', message: 'feat: 接入审查报告接口', author: 'Alex' },
-  { time: '6 天前', message: 'docs: 更新接口清单', author: '小林' },
-  { time: '8 天前', message: 'fix: 修正完成率计算口径', author: 'Alex' },
-  { time: '10 天前', message: 'feat: 添加审查历史列表', author: '小林' },
-  { time: '12 天前', message: 'style: 统一移动端断点变量', author: 'Alex' },
-  { time: '14 天前', message: 'chore: 初始化 Git 采集模块', author: 'Alex' },
-]
+const repoStats = computed<RepoStat[]>(() => {
+  const status = dashboard.value?.status
+  return [
+    countStat('records-o', '未提交的更改', status?.uncommitted ?? null, '个文件'),
+    countStat('arrow-up', '未推送的提交', status?.unpushed ?? null, '次提交'),
+    countStat('arrow-down', '未拉取的远程更新', status?.unpulled ?? null, '个'),
+  ]
+})
 </script>
 
 <style scoped lang="scss">
 @use '@/styles/variables' as *;
 
-/* 2×2。第一行高度由内容决定（分支 4 行 / 图表 200px），
-   第二行吃掉剩余高度——四张卡的下沿和栅格对齐，不留一条空白。
+/* 2×2，四张卡等宽等高：两行按 1fr 平分剩余高度，不跟着内容
+   长短变形（分支少的时候第一行不会被压扁）。minmax(0, 1fr)
+   允许行内收缩，卡片内容超了走 card-body 自己的滚动。
    和 PlanTab 一样，Tab 内容占满 Tab 栏之外的全部高度 */
 .git-tab {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 16px;
   flex: 1;
   min-height: 0;
@@ -299,6 +386,15 @@ const activities: ActivityRow[] = [
   font-size: 13px;
   color: $color-text-secondary;
   overflow-y: auto;
+}
+
+/* 加载 / 空状态。内边距只给纵向：横向由 .card-body 统一提供，
+   两边都加会变成双倍缩进（同 PlanTab 的 .card-state） */
+.card-state {
+  padding: 16px 0;
+  font-size: 13px;
+  color: $color-text-secondary;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- 卡片 1：分支概览 ---------- */
@@ -460,12 +556,18 @@ const activities: ActivityRow[] = [
   color: $color-text-primary;
 }
 
+/* 0 和未知用灰色：那是「没事」的状态，不该抢注意力；
+   大于 0 才用主色提醒 */
 .repo-value {
   flex: 0 0 auto;
   margin-left: auto;
   padding-left: 12px;
   font-weight: 600;
-  color: $color-text-primary;
+  color: $color-text-secondary;
+
+  &--active {
+    color: $color-primary;
+  }
 }
 
 /* ---------- 卡片 4：近期活动 ---------- */
