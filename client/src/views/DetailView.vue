@@ -111,10 +111,13 @@
       :tasks-error="tasksError"
     />
 
-    <!-- 提交趋势按项目查仓库，GitTab 需要项目 id；其余三块仍是 Mock -->
+    <!-- GitTab 自己拉两个接口：提交趋势（trends）和
+         分支 / 仓库状态 / 近期活动（git-dashboard） -->
     <GitTab v-else-if="activeTab === 'git'" :project-id="projectId" />
 
-    <ReportTab v-else />
+    <!-- ReportTab 自己拉报告列表和选中报告的完整内容；任务 / 里程碑沿用
+         这一层已经拉过的数据，用来把证据里的 source_id 落成真实记录名 -->
+    <ReportTab v-else :project-id="projectId" :tasks="tasks" :milestones="milestones" />
   </div>
 </template>
 
