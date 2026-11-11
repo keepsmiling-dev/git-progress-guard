@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { parseGitDate } from './commitLine'
 
 /* Git 采集器。读一个本地仓库，返回一批可落库的事实。
 
@@ -31,6 +32,41 @@ export interface GitSnapshotResult {
   errorMessage: string | null
 }
 
+/* 详情页「Git 状态」的一次采集结果。和 GitSnapshotResult 分开：
+   快照要落库、形状受 docs/数据模型.md 约束；这里是请求时现采现发，
+   不落表，字段按界面需要取。混成一个类型会让两边都不好改 */
+export interface GitBranchSummary {
+  name: string
+  /* 当前分支由 symbolic-ref 单独判。detached HEAD 时所有分支都是 false
+     ——那时「当前」没有名字，编一个出来反而会误导 */
+  is_current: boolean
+  /* UTC 文本 'YYYY-MM-DD HH:mm:ss'，和库里其余时间同一口径（铁律 9）。
+     空分支没有提交时间，给 null */
+  last_commit_time: string | null
+}
+
+export interface GitActivitySummary {
+  hash: string
+  author: string
+  /* 同上，UTC 文本；格式解析不了时为 null */
+  time: string | null
+  message: string
+}
+
+export interface GitDashboardResult {
+  /* false 表示这个路径读不了（路径不在、不是仓库、git 没装、超时）。
+     调用方不能把这份空数据当成「仓库里什么都没有」 */
+  ok: boolean
+  branches: GitBranchSummary[]
+  /* 与上游的差距。没配远程 / 上游分支时 git 会直接失败，
+     这里按 0 计（见 getGitDashboardData 里的说明）。
+     它区分不了「真的没有差异」和「没有上游可对比」，界面标注要留余地 */
+  unpushed: number
+  unpulled: number
+  activities: GitActivitySummary[]
+  error: string | null
+}
+
 /* 单条命令的超时 */
 const COMMAND_TIMEOUT_MS = 10_000
 
@@ -40,8 +76,16 @@ const RECENT_COMMIT_LIMIT = 20
 
 /* 允许的子命令白名单（CLAUDE.md 铁律 5：仓库只读）。
    联合类型，防止添加修改仓库命令 add / commit / push /
-   reset / checkout等 */
-type ReadOnlySubcommand = 'rev-parse' | 'log' | 'status' | 'ls-files' | 'symbolic-ref'
+   reset / checkout等。
+   for-each-ref / rev-list 只读引用和提交图，不碰工作区 */
+type ReadOnlySubcommand =
+  | 'rev-parse'
+  | 'log'
+  | 'status'
+  | 'ls-files'
+  | 'symbolic-ref'
+  | 'for-each-ref'
+  | 'rev-list'
 
 /* 导出给 check.ts 用：那边要跑 rev-parse 但不需要一份采集结果，
    与其把 spawn／超时／utf8 解码那套再抄一遍，不如共用这一个执行器。
@@ -95,6 +139,43 @@ const COMMANDS: Record<
   untracked: {
     subcommand: 'ls-files',
     args: ['--others', '--exclude-standard', '-z'],
+  },
+}
+
+/* 详情页 Git 状态要的命令。和上面那张快照表分开摆：
+   它们不参与落库，改这些命令不会影响任何历史快照的字段 */
+const DASHBOARD_COMMANDS: Record<
+  'branches' | 'current' | 'unpushed' | 'unpulled' | 'activities',
+  GitCommand
+> = {
+  /* 本地分支，按最近提交时间倒序。
+     iso-strict 给 '2026-11-03T11:50:13+08:00'，带偏移的绝对时刻，
+     解析在 commitLine.ts 的 parseGitDate（和快照里的提交时间共用一份规则）。
+     不用 %(committerdate:relative)：「2 小时前」这类文案会随时间过期，
+     存进响应里过几分钟就不准了，相对时间应该由展示层按当前时刻算 */
+  branches: {
+    subcommand: 'for-each-ref',
+    args: [
+      '--sort=-committerdate',
+      'refs/heads/',
+      '--format=%(refname:short)|%(committerdate:iso-strict)',
+    ],
+  },
+  /* 当前分支。不用 rev-parse --abbrev-ref：detached HEAD 时它返回字符串
+     "HEAD"，会被当成一个真叫 HEAD 的分支。symbolic-ref 在游离状态直接失败，
+     这里正好把「没有当前分支」如实报成 null */
+  current: { subcommand: 'symbolic-ref', args: ['--short', 'HEAD'] },
+  /* 未推送到上游的本地提交数。@{u} 是「当前分支的上游」的简写，
+     没配远程或没设上游时这条命令失败——调用方按 0 计 */
+  unpushed: { subcommand: 'rev-list', args: ['--count', '@{u}..HEAD'] },
+  /* 上游有、本地还没有的提交数（未拉取） */
+  unpulled: { subcommand: 'rev-list', args: ['--count', 'HEAD..@{u}'] },
+  /* 最近 10 条提交：短 hash、作者、提交时刻、标题。
+     --date=iso 的格式由 parseGitDate 解析；%s 放最后，
+     标题里万一有 '|' 只会多出后面的段，不会挤掉前三段 */
+  activities: {
+    subcommand: 'log',
+    args: ['-n', '10', '--date=iso', '--pretty=format:%h|%an|%cd|%s'],
   },
 }
 
@@ -335,5 +416,148 @@ export async function collectSnapshot(
     changedFiles: parsePorcelain(statusOut.stdout),
     untrackedCount: untrackedOut.ok ? splitNul(untrackedOut.stdout).length : null,
     errorMessage: null,
+  }
+}
+
+/* ---------------- 详情页 Git 状态 ---------------- */
+
+function failedDashboard(errorMessage: string): GitDashboardResult {
+  return {
+    ok: false,
+    branches: [],
+    unpushed: 0,
+    unpulled: 0,
+    activities: [],
+    error: errorMessage,
+  }
+}
+
+/* 分支列表的一行：`分支名|时间`。
+   分支名里允许出现 '|'（git 只禁了空白、~ ^ : ? * [ \ 等少数几个字符），
+   时间不会带 '|'，所以从最后一个分隔符切，前面全部归分支名 */
+function parseBranches(raw: string, current: string | null): GitBranchSummary[] {
+  const branches: GitBranchSummary[] = []
+
+  for (const line of raw.split(/\r?\n/)) {
+    if (line === '') continue
+
+    const separator = line.lastIndexOf('|')
+    if (separator === -1) continue
+
+    const name = line.slice(0, separator)
+    if (name === '') continue
+
+    branches.push({
+      name,
+      is_current: name === current,
+      last_commit_time: parseGitDate(line.slice(separator + 1)),
+    })
+  }
+
+  return branches
+}
+
+/* 一条提交：`短 hash|作者|提交时刻|标题`。前三段位置固定，标题是剩下的全部——
+   标题里出现 '|' 只会在第四段之后多几段，不会把 hash 和作者挤歪 */
+function parseActivities(raw: string): GitActivitySummary[] {
+  const activities: GitActivitySummary[] = []
+
+  for (const line of raw.split(/\r?\n/)) {
+    if (line === '') continue
+
+    const [hash = '', author = '', date = '', ...rest] = line.split('|')
+    if (hash === '') continue
+
+    activities.push({
+      hash,
+      author,
+      time: parseGitDate(date),
+      message: rest.join('|'),
+    })
+  }
+
+  return activities
+}
+
+/* rev-list --count 的输出是一个非负整数。失败（没配上游）按 0 计，
+   这是接口约定；成功但输出不是整数说明 git 行为变了，同样按 0 兜住，
+   不让一个异常字符串变成 NaN 发出去 */
+function parseCount(outcome: CommandOutcome): number {
+  if (!outcome.ok) return 0
+
+  const count = Number(outcome.stdout.trim())
+  return Number.isInteger(count) && count >= 0 ? count : 0
+}
+
+/* 详情页「Git 状态」的聚合采集：分支、与上游的差距、最近 10 条提交。
+   三样东西来自同一个仓库，一次请求一起采——拆成三个接口的话，
+   三次请求之间仓库可能已经变了，界面上会出现「分支是新的、
+   提交列表还是旧的」这种自相矛盾的组合。
+
+   和 collectSnapshot 一样，先问 toplevel 再基于根目录跑：
+   用户填的可能是仓库里的子目录，归一化之后所有命令看到的是同一个仓库。
+
+   失败口径：
+   - 路径读不了 / 分支列表读不到 → ok: false，调用方回 500，
+     不拿空数组冒充「这个仓库没有分支」；
+   - 未推送 / 未拉取读不到 → 0（没配远程时 git 本来就会失败，
+     这是接口约定；但它和「真的没有差异」在数据上分不开，界面上要留余地）；
+   - 最近提交读不到 → 当前分支还没有提交（空仓库 / 孤儿分支）时
+     log 本来就会失败，按「没有提交」报 []；当前分支有提交却读不到
+     log 属于异常，按 ok: false 上报，不静默吞掉 */
+export async function getGitDashboardData(
+  repoPath: string
+): Promise<GitDashboardResult> {
+  const target = typeof repoPath === 'string' ? repoPath.trim() : ''
+  if (!target) {
+    return failedDashboard('仓库路径为空')
+  }
+
+  const toplevel = await runGit(COMMANDS.toplevel, target)
+  if (!toplevel.ok) {
+    return failedDashboard(toplevel.error ?? '读取仓库根目录失败')
+  }
+  const root = toplevel.stdout.trim()
+  if (!root) {
+    return failedDashboard('无法确定仓库根目录')
+  }
+
+  const [branchesOut, currentOut, unpushedOut, unpulledOut, activitiesOut] =
+    await Promise.all([
+      runGit(DASHBOARD_COMMANDS.branches, root),
+      runGit(DASHBOARD_COMMANDS.current, root),
+      runGit(DASHBOARD_COMMANDS.unpushed, root),
+      runGit(DASHBOARD_COMMANDS.unpulled, root),
+      runGit(DASHBOARD_COMMANDS.activities, root),
+    ])
+
+  if (!branchesOut.ok) {
+    return failedDashboard(branchesOut.error ?? '读取分支列表失败')
+  }
+
+  /* detached HEAD 时 symbolic-ref 失败，current 是 null，
+     所有分支的 is_current 都是 false——这是如实的「没有当前分支」 */
+  const current = currentOut.ok ? currentOut.stdout.trim() || null : null
+  const branches = parseBranches(branchesOut.stdout, current)
+
+  /* log 失败时先分清是「当前分支还没有提交」还是真故障：
+     刚 git init 的空仓库、或者 checkout --orphan 建出来的孤儿分支，
+     HEAD 指向的分支名不在 refs/heads 里（没有提交就不会有引用），
+     这时 log 报 "does not have any commits yet" 是正常的，activities 报 []。
+     当前分支有提交却读不到 log，才是异常，按失败上报，不静默吞掉 */
+  const currentHasCommits =
+    current !== null && branches.some((item) => item.name === current)
+
+  if (!activitiesOut.ok && (current === null || currentHasCommits)) {
+    return failedDashboard(activitiesOut.error ?? '读取最近提交失败')
+  }
+
+  return {
+    ok: true,
+    branches,
+    unpushed: parseCount(unpushedOut),
+    unpulled: parseCount(unpulledOut),
+    activities: activitiesOut.ok ? parseActivities(activitiesOut.stdout) : [],
+    error: null,
   }
 }

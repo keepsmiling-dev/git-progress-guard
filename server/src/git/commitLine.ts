@@ -27,12 +27,17 @@ export interface ParsedCommitLine {
    显式拆字段再用 Date.UTC 组装，不交给 new Date() 的宽松解析：
    这个格式不是严格 ISO 8601，能不能认取决于 JS 引擎的兼容分支。
 
+   偏移里的小时和分钟之间允许带冒号：collector.ts 的 git-dashboard
+   用 for-each-ref 的 iso-strict，输出 '2026-11-03T11:50:13+08:00'，
+   和 --date=iso 只差这一个冒号。两种格式共用一个解析器，
+   分两套的话偏移正负号、夏令时这些规则迟早有一边漏改。
+
    偏移的含义是「本地时间 − UTC」，所以 UTC 毫秒数 = 按 UTC 组装出的
    毫秒数 − 偏移。例子：'14:23 +0800' 是 UTC 06:23，
    组装出 14:23Z 再减 8 小时就对了 */
-function parseGitDate(text: string): string | null {
+export function parseGitDate(text: string): string | null {
   const match =
-    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*([+-])(\d{2})(\d{2})$/.exec(
+    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*([+-])(\d{2}):?(\d{2})$/.exec(
       text.trim()
     )
   if (!match) return null

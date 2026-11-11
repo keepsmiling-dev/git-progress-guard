@@ -3,7 +3,9 @@ import cron from 'node-cron'
 import { evaluateProject } from '../agent/evaluate'
 import { buildEvidencePack } from '../agent/pack'
 import { db } from '../db'
+import { getGitDashboardData } from '../git/collector'
 import { initScheduler } from '../jobs/scheduler'
+import { toSnapshotResponse } from '../utils/response'
 import { getLatestSnapshot } from '../utils/snapshots'
 import {
   badRequest,
@@ -320,6 +322,62 @@ router.put('/:id', (req, res) => {
   }
 
   res.json(updated)
+})
+
+/* 最新快照里的未提交变更数：工作区 + 暂存区的变更（changed_files）
+   加上未跟踪文件（untracked_count）。界面上的「未提交的更改」两者都算，
+   只数 changed_files 会把新建但没 add 的文件漏掉。
+
+   最近一条快照是失败的、或者还没审查过时返回 null，不回 0：
+   0 是在陈述「工作区是干净的」，而那一刻根本没读到数据（同 trends.ts
+   不拿一串 0 冒充「最近没有提交」） */
+function uncommittedCount(projectId: number): number | null {
+  const snapshot = getLatestSnapshot(projectId)
+  if (!snapshot || snapshot.status !== 'success') return null
+
+  const parsed = toSnapshotResponse(snapshot)
+  return (parsed.changed_files?.length ?? 0) + (parsed.untracked_count ?? 0)
+}
+
+/* GET /api/projects/:projectId/git-dashboard
+   详情页「Git 状态」Tab 的聚合数据：分支列表、未提交 / 未推送 / 未拉取、
+   最近 10 条提交。
+
+   分支和提交是请求时现采的（仓库只读，铁律 5），不读快照：
+   快照只在审查时落，两次审查之间仓库可能已经动了很多。
+   未提交变更数反过来只读最新快照——它要跑 git status 才能现算，
+   而审查时已经采过一次，再跑一遍既慢又可能和快照对不上。
+
+   仓库读不了时回 500，不拿空数组和 0 冒充一份看起来正常的仓库状态 */
+router.get('/:projectId/git-dashboard', async (req, res) => {
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
+
+  try {
+    const dashboard = await getGitDashboardData(project.repo_path)
+
+    if (!dashboard.ok) {
+      console.error(
+        `GET /api/projects/${project.id}/git-dashboard failed:`,
+        dashboard.error ?? '未知错误'
+      )
+      res.status(500).json({ error: '读取仓库信息失败' })
+      return
+    }
+
+    res.json({
+      branches: dashboard.branches,
+      status: {
+        uncommitted: uncommittedCount(project.id),
+        unpushed: dashboard.unpushed,
+        unpulled: dashboard.unpulled,
+      },
+      recent_activities: dashboard.activities,
+    })
+  } catch (err) {
+    console.error('GET /api/projects/:projectId/git-dashboard failed:', err)
+    res.status(500).json({ error: '读取仓库信息失败' })
+  }
 })
 
 /* 临时调试入口：把组装好的 Evidence Pack 原样吐出来，接模型之前用来
