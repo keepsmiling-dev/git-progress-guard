@@ -211,6 +211,7 @@ export interface SnapshotEvidence {
   head: string | null             // 完整 40 位
   commits: CommitEvidence[]       // 恒为空数组：历史提交不发，提交证据只走 diff.commits_added
   changed_files_count: number | null   // 工作区 + 暂存区变更数
+  changed_lines: { insertions: number; deletions: number } | null  // 增删行数合计，不含未跟踪；老快照为 null
   untracked_count: number | null
   error_message: string | null    // failed 时的原因
 }
@@ -309,7 +310,7 @@ export interface CorrectionEvidence {
 | `latest_snapshot.commits` | 0 | 恒为空数组：快照里的提交是跨周期的历史，发出去会被模型当成本周期证据。提交只走 `diff.commits_added` |
 | `diff.commits_added` | 5 | 同上，另给 `commits_added_count` 记完整数量 |
 | `user_corrections` | 3 | 最新 3 条 |
-| `changed_files` | 不传文件名 | 只传数量：FR-10 要求最小化采集，文件名属于敏感路径范畴 |
+| `changed_files` | 不传文件名 | 只传数量与增删行数合计（`changed_files_count` / `changed_lines`）：FR-10 要求最小化采集，文件名属于敏感路径范畴。逐文件的 `changed_files_stats` 只服务界面，不进 pack |
 
 任何一项超限都要在 `meta` 之外可诊断——M3 落地时把被截断的数量打进服务端日志，不塞进 pack。
 

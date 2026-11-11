@@ -183,6 +183,7 @@ const SNAPSHOT: Snapshot = {
   head: 'abcdef1234567890abcdef1234567890abcdef12',
   recent_commits: [],
   changed_files: [],
+  changed_files_stats: [],
   untracked_count: 0,
   error_message: null,
   created_at: '2026-11-11 03:00:00',

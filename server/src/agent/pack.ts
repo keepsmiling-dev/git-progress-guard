@@ -1,5 +1,6 @@
 import { db } from '../db'
 import { parseCommitLine } from '../git/commitLine'
+import type { ChangedFileStat } from '../git/collector'
 import { redactSensitiveData } from '../security/redact'
 import {
   computeSnapshotDiff,
@@ -221,6 +222,26 @@ function parseJsonLines(raw: string | null): string[] | null {
   return raw === null ? null : (JSON.parse(raw) as string[])
 }
 
+/* changed_files_stats 的合计。包里只给总数、不给文件名（规范 2.5：
+   文件名属于敏感路径，FR-10 要求最小化采集）。
+   逐文件的增删行数只服务界面，不发给模型。
+   老快照这一列是 NULL，返回 null 而不是 0——0 是在说「确实比上次提交
+   多了/少了 0 行」，和「当时没统计」不是一回事（规范 2.6） */
+function toChangedLines(
+  raw: string | null
+): { insertions: number; deletions: number } | null {
+  if (raw === null) return null
+
+  const stats = JSON.parse(raw) as ChangedFileStat[]
+  let insertions = 0
+  let deletions = 0
+  for (const item of stats) {
+    insertions += item.insertions
+    deletions += item.deletions
+  }
+  return { insertions, deletions }
+}
+
 /* 快照记录转成agent的证据对象。
    快照里的 recent_commits 是最近 20 条历史，跨多个周期，不是「本周期新增」。
    发出去会让模型把旧账当成本周期证据（出现过「本周期无新增提交」和
@@ -242,6 +263,7 @@ function toSnapshotEvidence(
     head: row.head,
     commits: [],
     changed_files_count: changedFiles === null ? null : changedFiles.length,
+    changed_lines: toChangedLines(row.changed_files_stats),
     untracked_count: row.untracked_count,
     error_message: row.error_message,
   }

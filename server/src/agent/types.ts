@@ -179,6 +179,10 @@ export interface SnapshotEvidence {
   head: string | null // 完整 40 位
   commits: CommitEvidence[] // 恒为空数组：历史提交不发，提交证据只走 diff.commits_added
   changed_files_count: number | null // 工作区 + 暂存区变更数
+  /* 跟踪文件的增删行数合计（工作区 + 暂存区，不含未跟踪）。
+     只给合计、不给文件名和逐文件明细：规范 2.5 要求最小化采集，
+     文件名属于敏感路径范畴。老快照没采过 numstat，为 null */
+  changed_lines: { insertions: number; deletions: number } | null
   untracked_count: number | null
   error_message: string | null // failed 时的原因
 }

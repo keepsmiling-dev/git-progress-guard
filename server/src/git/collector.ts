@@ -21,6 +21,17 @@ import { parseGitDate } from './commitLine'
    simple-git 本来就是 child_process 的封装，用它反而隔了一层看不到信号。
    定了 child_process 之后，simple-git 这个依赖已经从 package.json 移除了。 */
 
+/* 一个变更文件的行数统计。`git diff --numstat` 给的是跟踪文件相对 HEAD
+   的增删行数，二进制文件两项都是 '-'，解析时按 0 计（行数这个概念对二进制
+   没有意义，0 表示 numstat 没有可计的文本行） */
+export interface ChangedFileStat {
+  /* 和 changedFiles 里同一口径：相对仓库根的路径；
+     重命名 / 复制拼成 "旧 -> 新"（见 parseNumstat） */
+  path: string
+  insertions: number
+  deletions: number
+}
+
 /* git采集结果 */
 export interface GitSnapshotResult {
   status: 'success' | 'failed'
@@ -28,6 +39,10 @@ export interface GitSnapshotResult {
   head: string | null
   recentCommits: string[] | null
   changedFiles: string[] | null
+  /* changedFiles 的行数统计，按路径一一对应。
+     老快照没有这一列时为 null；采集成功但 numstat 读失败时同样是 null，
+     界面据此退回「—」，不拿空数组冒充「没有行数变化」 */
+  changedFilesStats: ChangedFileStat[] | null
   untrackedCount: number | null
   errorMessage: string | null
 }
@@ -86,6 +101,8 @@ type ReadOnlySubcommand =
   | 'symbolic-ref'
   | 'for-each-ref'
   | 'rev-list'
+  /* 只读：numstat 读的是文件行数差异，不碰工作区和索引 */
+  | 'diff'
 
 /* 导出给 check.ts 用：那边要跑 rev-parse 但不需要一份采集结果，
    与其把 spawn／超时／utf8 解码那套再抄一遍，不如共用这一个执行器。
@@ -100,7 +117,14 @@ export interface GitCommand {
    它们的输出和下面的返回字段一一对应，散在函数体里就看不出谁对应谁了。
    toplevel 是唯一一条不直接产出返回字段的：它是后面五条的输入 */
 const COMMANDS: Record<
-  'toplevel' | 'branch' | 'head' | 'commits' | 'status' | 'untracked',
+  | 'toplevel'
+  | 'branch'
+  | 'head'
+  | 'commits'
+  | 'status'
+  | 'untracked'
+  | 'numstat'
+  | 'numstatStaged',
   GitCommand
 > = {
   /* 仓库根目录。用户填的路径可能是仓库里的子目录，先归一化到根，
@@ -139,6 +163,18 @@ const COMMANDS: Record<
   untracked: {
     subcommand: 'ls-files',
     args: ['--others', '--exclude-standard', '-z'],
+  },
+  /* 行数统计同样用 -z：不加的话非 ASCII 路径会被转成八进制转义，
+     和上面 status 的路径对不上，统计就挂不到对应的文件上。
+     两条各管一半：numstat 是「暂存区 ↔ 工作区」，numstatStaged 是
+     「HEAD ↔ 暂存区」，两者相加才是文件相对上次提交的总变更。
+     不带 -M：让 rename 检测跟着 git 配置走，和 status 保持同一口径——
+     这里强制打开的话，配置关掉了重命名的仓库会出现
+     「status 报删+增、统计却是重命名」的错位 */
+  numstat: { subcommand: 'diff', args: ['--numstat', '-z'] },
+  numstatStaged: {
+    subcommand: 'diff',
+    args: ['--cached', '--numstat', '-z'],
   },
 }
 
@@ -306,6 +342,74 @@ function parsePorcelain(raw: string): string[] {
   return entries
 }
 
+/* numstat 的一项行数。二进制文件两项都是 '-'，Number('-') 是 NaN，
+   按 0 记：numstat 本身没给它计文本行，0 是这套口径下的真实值。
+   负数或非整数说明 git 输出变了，同样归 0，不让 NaN 落库 */
+function parseLineCount(value: string): number {
+  const count = Number(value)
+  return Number.isInteger(count) && count >= 0 ? count : 0
+}
+
+/* `git diff --numstat -z` 的输出。每条是 "增<TAB>删<TAB>路径\0"；
+   重命名 / 复制是 "增<TAB>删<TAB>\0旧路径\0新路径\0"——第三段是空的，
+   后面跟两个独立的 NUL 字段。路径拼成 "旧 -> 新"，
+   和 parsePorcelain 拼出来的 changedFiles 条目同一写法，前端才能按路径对上 */
+function parseNumstat(raw: string): ChangedFileStat[] {
+  const fields = splitNul(raw)
+  const stats: ChangedFileStat[] = []
+
+  for (let i = 0; i < fields.length; i += 1) {
+    const field = fields[i] ?? ''
+    const firstTab = field.indexOf('\t')
+    const secondTab = field.indexOf('\t', firstTab + 1)
+    /* 一行至少要有两个 Tab。少了说明输出被截断或格式变了，
+       跳过这一条，不让它变成一条路径是整行文字的假记录 */
+    if (firstTab === -1 || secondTab === -1) continue
+
+    const insertions = parseLineCount(field.slice(0, firstTab))
+    const deletions = parseLineCount(field.slice(firstTab + 1, secondTab))
+    const path = field.slice(secondTab + 1)
+
+    if (path !== '') {
+      stats.push({ path, insertions, deletions })
+      continue
+    }
+
+    /* 重命名：路径字段为空，后面两个字段是旧名、新名。
+       缺任何一个说明输出不完整，停下——后面的字段已经对不齐了 */
+    const from = fields[i + 1]
+    const to = fields[i + 2]
+    if (from === undefined || to === undefined) break
+    i += 2
+    stats.push({ path: `${from} -> ${to}`, insertions, deletions })
+  }
+
+  return stats
+}
+
+/* 工作区统计和暂存区统计按路径合并。
+   同一个文件可能两边都有（一部分改动 add 了、一部分还没有），
+   porcelain 只输出一条（XY 两位分别记暂存和工作区），这里也合并成一条，
+   否则界面上会出现同一个文件两行、行数各是总数的一半 */
+function mergeNumstat(
+  worktree: ChangedFileStat[],
+  staged: ChangedFileStat[]
+): ChangedFileStat[] {
+  const merged = new Map<string, ChangedFileStat>()
+
+  for (const item of [...worktree, ...staged]) {
+    const existing = merged.get(item.path)
+    if (existing === undefined) {
+      merged.set(item.path, { ...item })
+      continue
+    }
+    existing.insertions += item.insertions
+    existing.deletions += item.deletions
+  }
+
+  return [...merged.values()]
+}
+
 // 采集失败的返回对象
 function failed(errorMessage: string): GitSnapshotResult {
   return {
@@ -314,6 +418,7 @@ function failed(errorMessage: string): GitSnapshotResult {
     head: null,
     recentCommits: null,
     changedFiles: null,
+    changedFilesStats: null,
     untrackedCount: null,
     errorMessage,
   }
@@ -361,14 +466,23 @@ export async function collectSnapshot(
   /* 并发跑。五条都是只读、且加了 --no-optional-locks 不写索引，
      彼此不会抢锁；串行跑最坏情况要等 5 × 10 秒。
      加上前面那次 toplevel，最坏情况是两次超时串起来 */
-  const [branchOut, headOut, commitsOut, statusOut, untrackedOut] =
-    await Promise.all([
-      runGit(COMMANDS.branch, root),
-      runGit(COMMANDS.head, root),
-      runGit(COMMANDS.commits, root),
-      runGit(COMMANDS.status, root),
-      runGit(COMMANDS.untracked, root),
-    ])
+  const [
+    branchOut,
+    headOut,
+    commitsOut,
+    statusOut,
+    untrackedOut,
+    numstatOut,
+    numstatStagedOut,
+  ] = await Promise.all([
+    runGit(COMMANDS.branch, root),
+    runGit(COMMANDS.head, root),
+    runGit(COMMANDS.commits, root),
+    runGit(COMMANDS.status, root),
+    runGit(COMMANDS.untracked, root),
+    runGit(COMMANDS.numstat, root),
+    runGit(COMMANDS.numstatStaged, root),
+  ])
 
   /* toplevel 已经确认过这是个能用的工作区，正常到不了这里。
      留着是因为失败时 statusOut.stdout 是空串，解析出来是空数组——
@@ -414,6 +528,16 @@ export async function collectSnapshot(
     /* 路径相对于仓库根（上面已经归一化过），不含未跟踪文件——
        那些只由下面的 untrackedCount 交代 */
     changedFiles: parsePorcelain(statusOut.stdout),
+    /* 行数统计是附加信息：任何一条 numstat 读失败就给 null，
+       让界面退回「—」。只拿到一半（比如暂存区失败）就拼出来的数会少算，
+       比没有数字更容易被当真 */
+    changedFilesStats:
+      numstatOut.ok && numstatStagedOut.ok
+        ? mergeNumstat(
+            parseNumstat(numstatOut.stdout),
+            parseNumstat(numstatStagedOut.stdout)
+          )
+        : null,
     untrackedCount: untrackedOut.ok ? splitNul(untrackedOut.stdout).length : null,
     errorMessage: null,
   }

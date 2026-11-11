@@ -115,6 +115,10 @@ db.exec(`
     head TEXT,
     recent_commits TEXT,
     changed_files TEXT,
+    /* JSON，ChangedFileStat[]：工作区 + 暂存区各文件的增删行数
+       （git diff --numstat 与 --cached --numstat 按路径合并）。
+       失败快照与老库里的历史快照为 NULL，界面显示「—」 */
+    changed_files_stats TEXT,
     untracked_count INTEGER,
     error_message TEXT,
     /* 采集落库那一刻的计划完成率（0-100 整数，按任务权重算，口径同
@@ -387,6 +391,11 @@ const snapshotColumns = new Set(
 
 const snapshotColumnMigrations = [
   { name: 'completion_rate', definition: 'INTEGER' },
+  /* changed_files_stats 是 2026-11-11 加的：每个变更文件的增删行数。
+     老快照读出来是 NULL，不回填——当时没跑 numstat，按当前工作区反推
+     出来的是「今天」的统计，挂到一条旧快照上会让模型和时间对不上，
+     界面也显示「—」而不是一个看起来像当时事实的数字 */
+  { name: 'changed_files_stats', definition: 'TEXT' },
 ] as const
 
 for (const column of snapshotColumnMigrations) {

@@ -20,6 +20,14 @@ const BASE_URL = `${API_ORIGIN}/api/projects`
    先把数组隐式转成字符串再解析，直接抛 SyntaxError。
    前端也不留 RawSnapshot 那种中间类型——那不是「少一层翻译」，
    是照着库里的形状又抄了一份，库改列名时它不会跟着报错 */
+/* 一个变更文件的增删行数（git diff --numstat）。path 和 changed_files
+   里同一口径：相对仓库根；重命名是 "旧 -> 新" */
+export interface ChangedFileStat {
+  path: string
+  insertions: number
+  deletions: number
+}
+
 export interface Snapshot {
   id: number
   project_id: number
@@ -33,6 +41,9 @@ export interface Snapshot {
   head: string | null
   recent_commits: string[] | null
   changed_files: string[] | null
+  /* changed_files 的行数统计，按路径对应。老快照没有采集过这一列，
+     或采集时 numstat 读失败，都是 null，界面显示「—」 */
+  changed_files_stats: ChangedFileStat[] | null
   untracked_count: number | null
   error_message: string | null
   created_at: string

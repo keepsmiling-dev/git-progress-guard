@@ -1,6 +1,6 @@
 import { evaluateProject, type EvaluateProjectResult } from '../agent/evaluate'
 import { db } from '../db'
-import { collectSnapshot } from '../git/collector'
+import { collectSnapshot, type ChangedFileStat } from '../git/collector'
 import {
   toSnapshotResponse,
   type SnapshotResponse,
@@ -40,11 +40,13 @@ const selectProjectForReview = db.prepare(
 const insertSnapshot = db.prepare(`
   INSERT INTO snapshots (
     project_id, status, branch, head, recent_commits,
-    changed_files, untracked_count, error_message, completion_rate
+    changed_files, changed_files_stats, untracked_count, error_message,
+    completion_rate
   )
   VALUES (
     @projectId, @status, @branch, @head, @recentCommits,
-    @changedFiles, @untrackedCount, @errorMessage, @completionRate
+    @changedFiles, @changedFilesStats, @untrackedCount, @errorMessage,
+    @completionRate
   )
 `)
 
@@ -56,7 +58,9 @@ const selectSnapshotById = db.prepare('SELECT * FROM snapshots WHERE id = ?')
 /* JSON 列入参可能是 null。不能直接 JSON.stringify：
    JSON.stringify(null) 得到字符串 "null"，落库后是个有值的字符串，
    和「这列没数据」差得很远——快照表的这几列本来就用 NULL 表示没有 */
-function toJsonColumn(value: string[] | null): string | null {
+function toJsonColumn(
+  value: string[] | ChangedFileStat[] | null
+): string | null {
   return value === null ? null : JSON.stringify(value)
 }
 
@@ -89,6 +93,7 @@ export async function runReview(
     head: result.head,
     recentCommits: toJsonColumn(result.recentCommits),
     changedFiles: toJsonColumn(result.changedFiles),
+    changedFilesStats: toJsonColumn(result.changedFilesStats),
     untrackedCount: result.untrackedCount,
     errorMessage: result.errorMessage,
     completionRate,

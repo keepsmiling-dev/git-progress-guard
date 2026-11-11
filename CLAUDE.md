@@ -164,6 +164,10 @@ GitProgressGuard/
   `operator`（缺省 `当前用户`）和 `source`（缺省 `ui`），解析在 `utils/completion.ts` 共用；
   不要用 `assignee` 顶替 `completed_by`
 - 快照状态：`success / failed`
+- snapshots 的 `changed_files_stats`：JSON，工作区 + 暂存区各文件的增删行数
+  （`git diff --numstat` 与 `--cached --numstat` 按路径合并，重命名拼成 `旧 -> 新`），
+  失败快照和老快照为 NULL；Evidence Pack 只带合计 `changed_lines`，不带文件名
+  （敏感路径，见 `docs/Agent设计规范.md` 2.5）
 - snapshots 的 `completion_rate`：成功快照落库时写 `calcCompletionRate` 的结果（0-100 整数），
   失败快照与老库历史行是 NULL。Evidence Pack 的 `completion_rate.previous` 只读这一列，
   不得反查历史任务推算——`completed_at` 撤回后会清空、取消状态只有当前值，反推会偏

@@ -75,9 +75,16 @@
           </header>
 
           <div class="card-body">
+            <!-- 没有数据行时要分清三种情况：还没审查过 / 最近一次采集失败 /
+                 采集成功且工作区确实干净。文案见 script 的 fileEmptyText——
+                 前两种什么都没观测到，不能顺着「空数组」说成干净（铁律 7） -->
+            <div v-if="fileRows.length === 0" class="file-empty">
+              {{ fileEmptyText }}
+            </div>
+
             <!-- 数据源是最近一条快照的 changed_files，解析见 script 的 fileRows。
                  表头行和数据行套用同一个 --cols（见 style），三列才会上下对齐 -->
-            <div class="file-table">
+            <div v-else class="file-table">
               <div class="file-table-head">
                 <div>文件</div>
                 <div>状态</div>
@@ -98,10 +105,17 @@
                     {{ fileStatusText[file.status] }}
                   </span>
                 </div>
-                <!-- 增删行数后端没采集（git status --porcelain 里没有这个信息，
-                     要另外跑一次 git diff --numstat），这一列先统一给破折号。
-                     用空值单元格那个灰色，免得被读成一个真的数字 -->
-                <div class="file-change history-empty">—</div>
+                <!-- 增删行数来自快照的 changed_files_stats（git diff --numstat）。
+                     没有这一列的老快照、或统计里对不上这个路径时显示破折号 —
+                     用空值那个灰色，免得被读成一个真的数字 -->
+                <div class="file-change">
+                  <template v-if="file.stat !== null">
+                    <span class="file-change-add">+{{ file.stat.insertions }}</span>
+                    <span class="file-change-sep"> / </span>
+                    <span class="file-change-del">-{{ file.stat.deletions }}</span>
+                  </template>
+                  <span v-else class="history-empty">—</span>
+                </div>
               </div>
             </div>
           </div>
@@ -612,8 +626,16 @@ function formatMoment(date: Date): string {
 /* ---------- 变更类型 ---------- */
 /* 用英文枚举、界面映射中文（CLAUDE.md 铁律 10）。
    这几个名字对着 git status 的 M / A / D / R / ??，
-   键名同时用于 .file-status--<status> 的类名后缀 */
-type FileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked'
+   键名同时用于 .file-status--<status> 的类名后缀。
+   changed 是兜底档：冲突（UU）、类型变更之外的未知组合都归到这里，
+   不硬塞成「修改」——那会把一个没见过的状态说成一个确定的动作 */
+type FileStatus =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'renamed'
+  | 'untracked'
+  | 'changed'
 
 /* 键的先后顺序也是「工作区变更」那行小字里各项的排列顺序 */
 const fileStatusText: Record<FileStatus, string> = {
@@ -622,6 +644,7 @@ const fileStatusText: Record<FileStatus, string> = {
   deleted: '删除',
   renamed: '重命名',
   untracked: '未跟踪',
+  changed: '变更',
 }
 
 /* 两位状态码 → 变更类型。第一位是暂存区、第二位是工作区，
@@ -632,12 +655,14 @@ const fileStatusText: Record<FileStatus, string> = {
 function fileStatus(code: string): FileStatus {
   /* 未跟踪。后端不会把 ?? 放进 changed_files（collector.ts 的 parsePorcelain
      明确跳过它，未跟踪只由 untracked_count 交代数量），这一支留着是为了
-     把 git 的状态码配全，真实数据到不了这里 */
+     把 git 的状态码配全，标签样式也一并备着 */
   if (code === '??') return 'untracked'
   if (code.includes('R') || code.includes('C')) return 'renamed'
   if (code.includes('D')) return 'deleted'
   if (code.includes('A')) return 'added'
-  return 'modified'
+  if (code.includes('M') || code.includes('T')) return 'modified'
+  /* 剩下的（U 冲突、空串等）界面显示「变更」，不猜具体动作 */
+  return 'changed'
 }
 
 /* 「工作区变更」下面那行小字：「2 修改 · 1 新增」。
@@ -717,18 +742,64 @@ interface FileRow {
      拆成两列在别处也用不上 */
   path: string
   status: FileStatus
+  /* 这个文件的增删行数。老快照没有 changed_files_stats，
+     或统计里没有这个路径时为 null，界面显示「—」 */
+  stat: { insertions: number; deletions: number } | null
+}
+
+/* 一条 porcelain 记录 → 表格行。"XY 路径"：前两位是状态码，
+   紧随其后是一个分隔用的空格。这里按「取两位状态码、再去掉紧随其后的
+   一个空格」解析，而不是固定 slice(3)：
+   重命名那条是后端拼出来的（"R  旧 -> 新"），状态码和路径之间
+   万一多一个空格，slice(3) 会把路径首字符一起吃掉。
+   只去掉一个空格、不用 trimStart：文件名本身允许以空格开头 */
+function parseFileEntry(entry: string): Omit<FileRow, 'stat'> {
+  const rest = entry.slice(2)
+  return {
+    path: rest.startsWith(' ') ? rest.slice(1) : rest,
+    status: fileStatus(entry.slice(0, 2)),
+  }
 }
 
 /* 数据源是最近一条快照的 changed_files，不是所有快照：
-   这张表说的是「现在的工作区」，历史快照里的变更已经不属于现在了 */
-const fileRows = computed<FileRow[]>(() =>
-  (latest.value?.changed_files ?? []).map((entry) => ({
-    /* 前两位是状态码、第三位是分隔用的空格，路径从第 4 位起。
-       对重命名那条（"R  旧 -> 新"）也一样成立 */
-    path: entry.slice(3),
-    status: fileStatus(entry.slice(0, 2)),
-  }))
-)
+   这张表说的是「现在的工作区」，历史快照里的变更已经不属于现在了。
+
+   行仍然从 changed_files 出：状态码只在那份数据里，统计里没有。
+   changed_files_stats 提供行数，按路径并进来；
+   对不上的行（老快照没有统计、或两边的路径写法不一致）stat 为 null，
+   界面上那一格显示「—」，不按 0 算 */
+const fileRows = computed<FileRow[]>(() => {
+  const stats = new Map(
+    (latest.value?.changed_files_stats ?? []).map((item) => [item.path, item])
+  )
+
+  return (latest.value?.changed_files ?? []).map((entry) => {
+    const row = parseFileEntry(entry)
+    const stat = stats.get(row.path)
+    return {
+      ...row,
+      stat:
+        stat === undefined
+          ? null
+          : { insertions: stat.insertions, deletions: stat.deletions },
+    }
+  })
+})
+
+/* 空状态文案。三种「没有行」在数据上都是空列表，含义却不同：
+   还没审查过（latest 为 null）、最近一次采集失败（changed_files 为 null，
+   什么都没读到）、采集成功且确实没有变更。只有最后一种能说「干净」，
+   前两种顺着空数组说干净，等于把「没观测到」报成一个观测结果（铁律 7） */
+const fileEmptyText = computed<string>(() => {
+  const snapshot = latest.value
+  if (snapshot === null) return '还没有审查记录，暂无工作区数据'
+  /* changed_files 只在成功快照上有值；成功却是 null 说明数据异常，
+     同样归到「没读到」，不落进「干净」那一支 */
+  if (snapshot.status !== 'success' || snapshot.changed_files === null) {
+    return '本次采集失败，未读到工作区状态'
+  }
+  return '工作区无任何变更，非常干净'
+})
 
 /* ---------- 审查历史 ---------- */
 /* 采集结果用英文枚举、界面映射中文（CLAUDE.md 铁律 10），键名同时用于
@@ -1217,7 +1288,11 @@ const activityFrom = '9月15日'
    每一档都用 fr——按剩余空间分配，行里文字长短不改变列宽，
    表头和数据行才不会错开 */
 .file-table {
-  --cols: 6fr 2fr 2fr;
+  /* minmax(0, …) 不能省：fr 的默认最小值是 auto，单元格内容一长
+     （比如 +12345 / -6789）就会把这一列撑宽。每个数据行都是独立的网格，
+     被撑宽的那一行就和表头、和其他行错开了；
+     改成最小 0 之后列宽只由 fr 比例决定 */
+  --cols: minmax(0, 6fr) minmax(0, 2fr) minmax(0, 2fr);
 }
 
 .history-table {
@@ -1325,6 +1400,10 @@ const activityFrom = '9月15日'
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* 路径用等宽字体：斜杠、点、扩展名在等宽下更容易竖向对齐着扫读 */
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: 12px;
+  color: $color-text-primary;
 }
 
 /* 变更类型色块。各档底色都从已有的状态色派生（rgba 的 alpha 调淡），
@@ -1336,6 +1415,8 @@ const activityFrom = '9月15日'
   line-height: 16px;
   border-radius: 4px;
 
+  /* 修改用浅蓝。它是最常见的一档，用主色的淡底压住，
+     不让满屏的「修改」比新增/删除还抢眼 */
   &--modified {
     color: $color-primary;
     background: rgba($color-primary, 0.08);
@@ -1353,23 +1434,63 @@ const activityFrom = '9月15日'
     background: rgba($color-danger, 0.08);
   }
 
-  /* 重命名不是好也不是坏，给中性色：底色用和「未跟踪」同一个灰，
-     字色再深一档（$color-text-regular），和「未跟踪」区分开 */
+  /* 重命名用紫色：既不是增也不是删，和修改的蓝拉开距离。
+     色值在 variables.scss 的 $color-purple */
   &--renamed {
-    color: $color-text-regular;
-    background: $color-hover-bg;
+    color: $color-purple;
+    background: rgba($color-purple, 0.08);
   }
 
+  /* 未跟踪用警告黄。真实数据里到不了这一档（后端把 ?? 过滤掉了，
+     只留 untracked_count 计数），样式备着是为了接上后端时不用再改一遍 */
   &--untracked {
-    color: $color-text-secondary;
+    color: $color-warning;
+    background: rgba($color-warning, 0.1);
+  }
+
+  /* 兜底档：没认出具体动作（冲突 U、空状态码等）用中性灰，
+     不借任何一个状态色——说「变更」已经是结论的下限了 */
+  &--changed {
+    color: $color-text-regular;
     background: $color-hover-bg;
   }
 }
 
-/* 变更列。这一列现在恒为破折号（后端没采增删行数，见模板），
-   留这条是为了以后接上数字时默认不折行、不顶着列往外挤 */
+/* 工作区文件表的空状态。和表格一样占满卡片内容区、文字居中；
+   窄屏下卡片高度由内容撑开，padding 保证这一行不会被压成一条缝 */
+.file-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  padding: 24px 16px;
+  font-size: 13px;
+  color: $color-text-secondary;
+}
+
+/* 变更列：+X / -Y。等宽字体让数字宽度一致，多行并排时不会左右抖；
+   不折行，「+1234 / -567」被挤成两行就读不出一对了 */
 .file-change {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+
+  /* 新增绿、删除红，和状态标签用的是同一组状态色。
+     分隔符退成次色，不让斜杠和数字抢对比度 */
+  &-add {
+    color: $color-success;
+  }
+
+  &-del {
+    color: $color-danger;
+  }
+
+  &-sep {
+    color: $color-text-secondary;
+  }
 }
 
 /* 审查历史表：文字列整列灰色（只有「采集」自带颜色）。
