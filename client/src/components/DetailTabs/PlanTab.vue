@@ -102,8 +102,6 @@
           <p class="plan-placeholder-text">在项目计划中管理更详细的任务安排</p>
         </div>
 
-        <div class="plan-divider"></div>
-
         <!-- 下半：任务分布 -->
         <header class="card-header">
           <h2 class="card-title">任务分布</h2>
@@ -493,13 +491,20 @@ const legendItems = computed<LegendItem[]>(() =>
   color: $color-text-secondary;
 }
 
+/* 名称靠左、状态标签顶到行尾：和下面里程碑列表每行的排法一致，
+   标签竖着对齐，扫一眼就能顺着看状态 */
 .milestone-title-line {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .milestone-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
   font-weight: 600;
   color: $color-text-primary;
@@ -700,31 +705,34 @@ const legendItems = computed<LegendItem[]>(() =>
 }
 
 /* ---------- 卡片 4：项目计划 ---------- */
+/* 这张卡里的两个标题（项目计划 / 任务分布）都不画底线：
+   上下两段本来就没有分割线，标题再来一条会把卡片切成三块 */
+.plan-card .card-header {
+  border-bottom: none;
+}
+
 .plan-placeholder {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 24px 16px;
+  /* 下面紧接任务分布，不再有分割线；底部留 16px 和 .distribution-body 的
+     16px 内边距对齐，两段之间的空隙不至于叠成 40px */
+  padding: 16px;
   text-align: center;
 }
 
+/* 图标用主色：它是这个入口唯一的视觉重心，灰掉后整块像禁用态 */
 .plan-placeholder-icon {
   font-size: 32px;
-  color: $color-text-disabled;
+  color: $color-primary;
 }
 
 .plan-placeholder-text {
   margin: 0;
-  font-size: 12px;
+  font-size: 11px;
   color: $color-text-secondary;
-}
-
-/* 上半 / 下半之间的横线。贴卡片左右边缘，和内缩的分割线不是一回事 */
-.plan-divider {
-  height: 1px;
-  background: $color-border;
 }
 
 /* ---------- 卡片 4：任务分布 ---------- */
