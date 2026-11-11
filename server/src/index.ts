@@ -10,6 +10,7 @@ import heatmapRouter from './routes/heatmap'
 import reviewsRouter, { snapshotReportsRouter } from './routes/reviews'
 import snapshotsRouter from './routes/snapshots'
 import diffsRouter from './routes/diffs'
+import trendsRouter from './routes/trends'
 import remindersRouter from './routes/reminders'
 import correctionsRouter from './routes/corrections'
 import { initScheduler } from './jobs/scheduler'
@@ -35,6 +36,7 @@ app.use('/api/projects', reviewsRouter)
 app.use('/api/snapshots', snapshotReportsRouter)
 app.use('/api/projects', snapshotsRouter)
 app.use('/api/projects', diffsRouter)
+app.use('/api/projects', trendsRouter)
 app.use('/api/projects', remindersRouter)
 app.use('/api/projects', correctionsRouter)
 

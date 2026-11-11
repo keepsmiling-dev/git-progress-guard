@@ -111,7 +111,8 @@
       :tasks-error="tasksError"
     />
 
-    <GitTab v-else-if="activeTab === 'git'" />
+    <!-- 提交趋势按项目查仓库，GitTab 需要项目 id；其余三块仍是 Mock -->
+    <GitTab v-else-if="activeTab === 'git'" :project-id="projectId" />
 
     <ReportTab v-else />
   </div>

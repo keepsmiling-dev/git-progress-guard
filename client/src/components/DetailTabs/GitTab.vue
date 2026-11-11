@@ -1,10 +1,9 @@
 <template>
   <!-- 项目详情页的「Git 状态」Tab：2×2 卡片。
-       后端目前只采到当前分支、HEAD 和未提交文件数（server/src/git/collector.ts），
-       分支列表、提交趋势、未推送 / 未拉取数量、提交活动都还没有接口。
-       所以这里先按设计图把排版定下来，数据全是 Mock：字段形状照将来
-       接口该有的样子取名，接口就绪时只换 script 里那几组常量的来源，
-       模板和样式不用动。 -->
+       提交趋势已接真实接口（GET /api/projects/:projectId/trends），
+       分支列表、未推送 / 未拉取数量、提交活动仍没有接口，那三块是 Mock：
+       字段形状照将来接口该有的样子取名，接口就绪时只换 script 里
+       那几组常量的来源，模板和样式不用动。 -->
   <div class="git-tab">
     <!-- ---------- 分支概览 ---------- -->
     <!-- 只列分支和最近提交时间：与远程同步状态、下拉箭头设计稿里有，
@@ -27,27 +26,36 @@
     </section>
 
     <!-- ---------- 提交趋势 ---------- -->
-    <!-- 不引 ECharts（只为一张占位图加一个运行时依赖不划算）。
-         真实数据接进来之前放一个虚线框，把「这里还没有图」说清楚，
-         比画一条假折线好——后者会被当成真实趋势。 -->
+    <!-- 数据来自项目自己的仓库：后端跑一次只读的 git log，按项目时区
+         把作者时间归到每一天（server/src/routes/trends.ts）。
+         切换范围只换数据，图表实例一直是同一个（CommitTrendChart 内部
+         用 setOption 更新，不重建） -->
     <section class="block">
       <header class="card-header">
         <h2 class="card-title">提交趋势</h2>
 
         <div class="range-picker">
           <!-- 原生 select：一个三选项的小下拉，用不到 Vant 的弹层。
-               选中值现在只留在组件里，等图表接数据时拿它去查对应窗口 -->
-          <select v-model="trendRange" class="range-select" aria-label="提交趋势统计范围">
-            <option value="7">近7天</option>
-            <option value="30">近30天</option>
-            <option value="90">近90天</option>
+               v-model 绑定的是数字 7 / 14 / 30（值来自 :value 的绑定），
+               接口参数直接拿它用 -->
+          <select v-model="selectedDays" class="range-select" aria-label="提交趋势统计范围">
+            <option :value="7">近7天</option>
+            <option :value="14">近14天</option>
+            <option :value="30">近30天</option>
           </select>
           <van-icon name="arrow-down" class="range-caret" aria-hidden="true" />
         </div>
       </header>
 
-      <div class="card-body">
-        <div class="chart-placeholder">折线图区域（待接入真实数据）</div>
+      <div class="card-body chart-body">
+        <!-- 图表常驻，加载 / 失败只用一层覆盖文字，不卸载图表：
+             卸载后再挂载就得重新 init，动画和已经画好的坐标轴都会丢 -->
+        <CommitTrendChart :dates="trendDates" :counts="trendCounts" />
+
+        <div v-if="initialTrendLoading" class="chart-state">加载中...</div>
+        <div v-else-if="trendError" class="chart-state chart-state--error">
+          {{ trendError }}
+        </div>
       </div>
     </section>
 
@@ -99,9 +107,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 /* 模板里写 <van-icon>，Vue 会把短横线形式解析到这个 PascalCase 导入 */
 import { Icon as VanIcon } from 'vant'
+import { getCommitTrend, type TrendDays } from '@/api/trends'
+
+/* ECharts 体积不小（按需引入后仍约 500KB）。只有切到本 Tab 才需要，
+   异步加载把它拆成独立 chunk，详情页其他三个 Tab 不用付这份体积 */
+const CommitTrendChart = defineAsyncComponent(
+  () => import('@/components/CommitTrendChart.vue'),
+)
+
+/* 项目 id 由详情页从路由里取，和别的 Tab 一样由父组件传下来 */
+const props = defineProps<{ projectId: number }>()
 
 /* ---------- Mock 数据 ---------- */
 
@@ -120,9 +138,64 @@ const branches: BranchRow[] = [
   { name: 'feature/bugfix', current: false, latest: '3天前' },
 ]
 
-/* 下拉的范围值。图表还没接，先只保存选择状态：
-   等真实数据到了，用它去决定查哪一段窗口 */
-const trendRange = ref('7')
+/* ---------- 提交趋势 ---------- */
+/* 下拉选中的窗口。默认 7 天，选项来自 :value 的数字绑定 */
+const selectedDays = ref<TrendDays>(7)
+
+/* 图表数据。日期和计数分开存，形状和接口返回的 dates / counts 一致，
+   由 CommitTrendChart 直接画 */
+const trendDates = ref<string[]>([])
+const trendCounts = ref<number[]>([])
+const trendLoading = ref(false)
+const trendError = ref('')
+
+/* 第一次拿到数据之前显示「加载中」。之后切换 7 / 14 天时保留旧图，
+   只让新数据回来时平滑替换——每次都盖一层「加载中」会闪得很难看 */
+const initialTrendLoading = computed(
+  () => trendLoading.value && trendDates.value.length === 0,
+)
+
+/* 请求序号：连着切 7 → 14 → 7 时，先发的请求可能后回来。
+   只认最后一次请求的结果，否则图会停在中途某一档上，和下拉框对不上 */
+let trendSeq = 0
+
+async function loadTrend(): Promise<void> {
+  const seq = (trendSeq += 1)
+  trendLoading.value = true
+
+  try {
+    const trend = await getCommitTrend(props.projectId, selectedDays.value)
+    /* 过期的响应直接丢掉，连错误状态也不写：它对应的已经不是
+       用户当前选中的那一档了 */
+    if (seq !== trendSeq) return
+
+    trendDates.value = trend.dates
+    trendCounts.value = trend.counts
+    trendError.value = ''
+  } catch (err) {
+    if (seq !== trendSeq) return
+    trendError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    if (seq === trendSeq) trendLoading.value = false
+  }
+}
+
+/* 换范围只重新取数，图表实例跟着组件活着，内部走 setOption */
+watch(selectedDays, () => {
+  void loadTrend()
+})
+
+/* 详情页从项目 A 换到项目 B 时组件可能被复用，id 变了要重取 */
+watch(
+  () => props.projectId,
+  () => {
+    void loadTrend()
+  },
+)
+
+onMounted(() => {
+  void loadTrend()
+})
 
 interface RepoStat {
   /* Vant 图标名。三种状态分别用文档 / 上行箭头 / 下行箭头 */
@@ -288,7 +361,8 @@ const activities: ActivityRow[] = [
 
 /* ---------- 卡片 2：提交趋势 ---------- */
 /* 下拉：外观画在外层 select 上，箭头单独用 van-icon 定位。
-   appearance: none 去掉各浏览器原生箭头，换成一个和页面一致的 */
+   appearance: none 去掉各浏览器原生箭头，换成一个和页面一致的。
+   选中值变的是图表的查询窗口，不是本地过滤 */
 .range-picker {
   position: relative;
   flex: 0 0 auto;
@@ -323,16 +397,30 @@ const activities: ActivityRow[] = [
   }
 }
 
-/* 图表占位。高度对齐设计稿里折线图区的高度（约 200px） */
-.chart-placeholder {
+/* 图表区。高度对齐设计稿里折线图区的高度（约 200px）。
+   position: relative 给「加载中 / 失败」那层覆盖文字做定位参照 */
+.chart-body {
+  position: relative;
+  height: 200px;
+  /* 覆盖层贴着卡片内边距之内，不出到卡片外 */
+  overflow: hidden;
+}
+
+/* 加载 / 失败的文字盖在图上。半透明白底让底下的旧折线淡下去，
+   但又不至于把整块区域挖成一个洞 */
+.chart-state {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 200px;
   font-size: 12px;
   color: $color-text-secondary;
-  border: 1px dashed $color-border;
-  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.85);
+
+  &--error {
+    color: $color-danger;
+  }
 }
 
 /* ---------- 卡片 3：仓库状态 ---------- */
