@@ -214,7 +214,96 @@ db.exec(`
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL,
     FOREIGN KEY (review_id) REFERENCES reviews(id) ON DELETE SET NULL
   );
+
+  /* 提醒 / 工单表（2026-11-12 起替代 resolved_reminders）。
+     每条提醒是一行，有自己的生命周期：pending → resolved，撤销时回到
+     pending。不再每次请求现算，「搜索 / 筛选 / 批量操作」都在这张表上做。
+
+     source_id 指向触发它的实体（task:12 / milestone:3 / snapshot:57），
+     和 Evidence Pack 的引用命名空间一致（Agent设计规范 2.4）。
+     type 和 source_id 一起构成去重身份：同一个任务可能同时命中
+     stale_task 和 overdue_task（source_id 相同），只按 source_id 会吞掉一条。
+
+     condition_active（2026-11-12 补）记录「上一次同步时这个触发条件还在不在」：
+     - 待处理行：条件还在 → 更新文案；条件已解除 → 自动关闭（status=resolved）。
+     - 已处理行：条件持续存在 → 保持 resolved，不再反复生成新的待处理；
+       条件中途解除再复发 → condition_active 变 0，下次同步生成一条新的待处理。
+
+     没有这一列的话，用户处理过的提醒会在下一次审查后原样冒出来；
+     或者条件恢复后永远不再提醒，两种都错。
+
+     title / message / level 对 pending 行随同步更新（防状态变化），
+     对 resolved 行保持处理那一刻的文案（历史留痕）。
+     resolved_at 是 UTC（铁律 9），界面按项目时区显示。删项目级联删除。 */
+  CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    level TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    source_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    resolved_at TEXT,
+    condition_active INTEGER NOT NULL DEFAULT 1,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+
+  /* 同一项目、同一类型、同一对象只允许一条待处理记录。
+     部分索引：已处理的历史行不参与去重，所以条件解除后复发可以再生成一条。
+     （utils/reminders.ts 对里程碑临期 / 逾期做了同一规则族合并，
+     由它在更新时就地改 type，不需要这里放宽） */
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_reminders_pending_unique
+    ON reminders (project_id, type, source_id) WHERE status = 'pending';
+
+  /* 列表主查询：按项目 + 状态过滤，按创建时间倒序；同一秒内靠 id 兜底
+     （CLAUDE.md 第八节） */
+  CREATE INDEX IF NOT EXISTS idx_reminders_list
+    ON reminders (project_id, status, created_at DESC, id DESC);
+
+  /* 「已处理」按处理时间倒序分组 */
+  CREATE INDEX IF NOT EXISTS idx_reminders_resolved
+    ON reminders (project_id, resolved_at DESC, id DESC);
 `)
+
+/* 老库迁移：resolved_reminders 已废弃，先把历史行搬进 reminders，再删旧表。
+   搬过来的行视为 pending 之外的已处理历史，created_at 用当时的 resolved_at
+   （那是这张表里唯一已知的时间；没有更早的记录可回填）。
+   condition_active 先记 1，第一次 syncReminders 会把已经解除的条件置 0。
+
+   只在旧表存在时执行一次；搬完立刻 DROP，下次启动不会重复插入，
+   也不会因为表还在而继续走旧代码路径。 */
+const legacyRemindersTable = db
+  .prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'resolved_reminders'"
+  )
+  .get() as { name: string } | undefined
+
+if (legacyRemindersTable) {
+  /* 插入和删表放同一个事务：中途崩溃时要么都做、要么都没做，
+     下次启动重来一遍也不会把历史行插两遍 */
+  const migrated = db.transaction(() => {
+    const changes = db
+      .prepare(
+        `INSERT INTO reminders (
+           project_id, source_id, type, level, title, message,
+           status, created_at, resolved_at, condition_active
+         )
+         SELECT project_id, source_id, type, level, title, message,
+                'resolved', resolved_at, resolved_at, 1
+         FROM resolved_reminders`
+      )
+      .run().changes
+
+    db.exec('DROP TABLE resolved_reminders')
+    return changes
+  })()
+
+  console.log(
+    `[DB] resolved_reminders 已迁移 ${migrated} 行到 reminders，旧表已删除`
+  )
+}
 
 /* 上面是 CREATE TABLE IF NOT EXISTS：库文件已经存在时整段都不生效，
    新加的列不会自己长出来。所以老库在这里补一次 ALTER TABLE。

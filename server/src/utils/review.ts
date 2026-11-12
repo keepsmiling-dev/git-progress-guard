@@ -6,6 +6,7 @@ import {
   type SnapshotResponse,
   type SnapshotRow,
 } from './response'
+import { syncReminders } from './reminders'
 import { getLatestSnapshot } from './snapshots'
 import { calcCompletionRate } from './stats'
 
@@ -108,6 +109,20 @@ export async function runReview(
   console.log(
     `[Review] 项目 ${project.id} ${triggerType} 审查完成：快照 ${snapshot.id}（${snapshot.status}）`
   )
+
+  /* 快照落库后先同步提醒，再调 AI 评估：
+     - 采集失败也要同步——git_collection_failed 这条提醒就是读刚落的
+       failed 快照产生的；
+     - Evidence Pack 的 system_reminders 现在读 reminders 表（不再现算），
+       所以同步必须排在评估之前，否则模型看到的是上一轮的提醒。
+
+     同步失败不往外抛：它不该把一次已经成功的采集/落库报成失败，
+     调用方（手动接口和调度器）也不该因此触发补跑。 */
+  try {
+    syncReminders(project.id)
+  } catch (err) {
+    console.error(`[Review] 项目 ${project.id} 的提醒同步失败:`, err)
+  }
 
   /* 快照落库之后调 AI 评估（规范 4.5：快照先落，AI 结论是附加的）。
      采集失败也照样评估——pack 里的 latest_snapshot 会标成 failed，

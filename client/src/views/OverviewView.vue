@@ -200,7 +200,8 @@
           </header>
           <div class="card-body">
             <!-- 四种状态互斥，按「加载 → 失败 → 空 → 列表」排优先级，同其他卡片。
-                 数据来自 GET /api/projects/:id/reminders：提醒本身不落表、没有主键。 -->
+                 数据来自 GET /api/projects/:id/reminders 的 pending：待处理提醒
+                 每次现算、不落表；这里不展示已处理列表。 -->
             <div v-if="remindersLoading" class="project-state">加载中...</div>
             <div
               v-else-if="remindersError"
@@ -668,7 +669,11 @@ const remindersError = ref('')
 async function loadReminders(): Promise<void> {
   remindersLoading.value = true
   try {
-    reminders.value = await getReminders(projectId.value)
+    /* 总览只关心待处理；已处理列表不进这张卡片。
+       提醒已经落表，这里按 status 直接取 pending 列表 */
+    reminders.value = (
+      await getReminders(projectId.value, { status: 'pending' })
+    ).reminders
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
        fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */

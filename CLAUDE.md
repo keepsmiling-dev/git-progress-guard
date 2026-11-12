@@ -89,7 +89,8 @@ GitProgressGuard/
 `npm run test:prompt [projectId]` 可单独看模型输出。脱敏已在 2026-10-29 补齐
 （`security/redact.ts`，由 `buildEvidencePack` 出口强制调用）。纠错已在 2026-10-29
 接通：反馈重评只追加报告，`corrections.review_id` 与 `reviews.parent_review_id`
-构成双向溯源，报告页可互相跳转。
+构成双向溯源，报告页可互相跳转。提醒已在 2026-11-12 改为 `reminders` 持久化
+工单表：审查落库后同步、条件解除自动关闭、支持搜索 / 筛选 / 批量处理。
 
 ### M2 已完成项（截至 2026-10-21）
 
@@ -147,6 +148,7 @@ GitProgressGuard/
 | reviews    | 审查记录       |
 | prompt_versions | 提示词版本与原文，按 `reviews.rule_version` 反查 |
 | corrections | 用户纠错记录（M3 基础设施） |
+| reminders | 提醒 / 工单，待处理和已处理同一张表，支持搜索、筛选、批量操作 |
 
 ### 关键约束
 
@@ -181,6 +183,18 @@ GitProgressGuard/
   「最新版」由 `GET .../review` 的 `latest_leaf_review_id` 顺着 `parent_review_id` 走到终点得出
 - projects 的定时审查字段：`auto_review_enabled`（默认 0）/ `cron_expression`（默认 `0 9 * * 1-5`）/ `last_scheduled_at`（UTC）；老库由 `db.ts` 里的 `ALTER TABLE` 自动补齐
 - projects 的提醒阈值字段：`milestone_reminder_days`（默认 7）/ `task_stale_days`（默认 5）/ `review_failed_reminder_enabled`（默认 1）；同样由 `db.ts` 补列
+- `reminders`：提醒不再每次请求现算。`syncReminders` 在每次审查采集落库后执行，
+  把当前风险同步成 `status = 'pending'` 的行；GET 只查表。
+- 提醒去重身份是 `(project_id, type, source_id)`，唯一索引只约束 `pending`。
+  同一个任务可能同时命中 `stale_task` 和 `overdue_task`（`source_id` 相同），
+  `type` 必须一起比；里程碑的临期 / 逾期按同一规则族就地更新 type。
+- `condition_active` 记录上次同步时条件是否还在：已处理行条件持续存在则保持
+  resolved、不复活，条件解除置 0、复发时生成新 pending；条件解除的 pending 行
+  同步时自动关闭（status → resolved）
+- 待处理行的 `title` / `message` / `level` 随同步更新；已处理行保留处理那一刻的
+  文案。`resolved_at` 未处理为 NULL（UTC）
+- 旧表 `resolved_reminders` 已废弃：老库启动时迁移进 `reminders` 后删除，
+  不要再引用或新建
 - 所有时间存 UTC；但发给 AI 的 Evidence Pack 里所有时间必须是项目时区的本地时间
   （`utils/time.ts` 的 `toLocalIn`），包里不放任何 UTC 时间；窗口跨度用 UTC 绝对时刻相减
 - JSON 字段写入前 `JSON.stringify`，读取后 `JSON.parse`

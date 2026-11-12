@@ -1,10 +1,10 @@
 <template>
-  <!-- 提醒页。左栏按 Tab 拆成三个组件（PendingTab / HandledTab / AllTab），
-       右栏是「当前提醒规则」。待处理列表接 GET /api/projects/:id/reminders
-       （实时算、不落表），规则卡片读同一个项目的阈值配置。
+  <!-- 提醒页。本页负责取数和筛选，三个 Tab 各是一个组件：
+       PendingTab 是「左列表 + 右规则」两栏，支持勾选批量处理；
+       HandledTab 是已处理时间线；AllTab 是全部提醒的流水列表。
 
-       「已处理 / 全部」还没有持久化数据可读，两个组件里给占位；
-       切走时左栏组件卸载，右栏规则卡片保持不动。 -->
+       提醒已经落表（server/src/utils/reminders.ts），三个 Tab 都按
+       status / keyword / timeRange 向后端要数据，前端不合并、不现算。 -->
 
   <div class="reminder">
     <!-- ---------- 标题区 ---------- -->
@@ -13,14 +13,13 @@
         <h1 class="page-title">提醒</h1>
 
         <div class="page-header-actions">
-          <!-- 没有「已读」表，这一下只弹提示，不改变列表 -->
           <button
             type="button"
             class="btn btn--ghost"
-            :disabled="remindersLoading || reminders.length === 0"
+            :disabled="markingAll || counts.pending === 0"
             @click="handleMarkAllRead"
           >
-            全部标记已读
+            {{ markingAll ? '处理中…' : '全部标记已读' }}
           </button>
         </div>
       </div>
@@ -29,13 +28,12 @@
         <template v-if="remindersLoading">正在加载提醒…</template>
         <template v-else-if="remindersError">提醒暂时不可用。</template>
         <template v-else>
-          {{ reminders.length }} 条待处理提醒。相同问题在状态不变时合并。
+          {{ counts.pending }} 条待处理提醒。相同问题在状态不变时合并。
         </template>
       </p>
     </header>
 
     <!-- ---------- Tab 栏 ---------- -->
-    <!-- 下划线是 .tab--active 的 ::after，和项目计划页 / 设置页同一套外观 -->
     <div class="tabs">
       <button
         v-for="tab in tabs"
@@ -49,80 +47,88 @@
       </button>
     </div>
 
-    <!-- ---------- 两栏区 ---------- -->
-    <div class="two-columns">
-      <!-- ========== 左栏 ========== -->
-      <!-- 三个 Tab 各是一个组件：待处理的数据和重试由本页持有，
-           已处理 / 全部暂时是占位 -->
-      <div class="left-column">
-        <PendingTab
-          v-if="activeTab === 'pending'"
-          :reminders="reminders"
-          :loading="remindersLoading"
-          :error="remindersError"
-          :project-name="projectName"
-          :retrying="retrying"
-          @retry="handleRetry"
-        />
-        <HandledTab v-else-if="activeTab === 'handled'" />
-        <AllTab v-else />
-      </div>
+    <!-- ---------- 筛选栏 ---------- -->
+    <!-- 搜索和筛选都交给后端：三个 Tab 的列表、角标用的是同一组条件 -->
+    <div class="filters">
+      <input
+        v-model="keyword"
+        type="search"
+        class="filter-input"
+        placeholder="搜索提醒标题"
+        aria-label="搜索提醒标题"
+      />
+      <select v-model="timeRange" class="filter-select" aria-label="时间范围">
+        <option value="">全部时间</option>
+        <option value="7d">最近 7 天</option>
+        <option value="30d">最近 30 天</option>
+      </select>
+    </div>
 
-      <!-- ========== 右栏 ========== -->
-      <aside class="right-column">
-        <section class="block rules-card">
-          <header class="card-header">
-            <h2 class="card-title">当前提醒规则</h2>
-            <button type="button" class="card-action" @click="goSettings">
-              设置规则
-            </button>
-          </header>
-
-          <div class="card-body">
-            <div v-if="projectLoading" class="state">加载中...</div>
-            <div v-else-if="projectError" class="state state--error">
-              {{ projectError }}
-            </div>
-
-            <ul v-else class="rules">
-              <li class="rule">
-                <span class="rule-label">里程碑临期</span>
-                <span class="rule-value">
-                  提前 {{ project?.milestone_reminder_days ?? '—' }} 天
-                </span>
-              </li>
-              <li class="rule">
-                <span class="rule-label">任务未更新</span>
-                <span class="rule-value">
-                  {{ project?.task_stale_days ?? '—' }} 个工作日
-                </span>
-              </li>
-              <li class="rule">
-                <span class="rule-label">审查失败</span>
-                <span
-                  class="rule-value"
-                  :class="{ 'rule-value--off': !reviewFailedEnabled }"
-                >
-                  {{ reviewFailedEnabled ? '首次失败即提醒' : '已关闭' }}
-                </span>
-              </li>
-            </ul>
-          </div>
-        </section>
-      </aside>
+    <!-- ---------- Tab 内容区 ---------- -->
+    <div class="tab-panel">
+      <PendingTab
+        v-if="activeTab === 'pending'"
+        :reminders="reminders"
+        :recent-resolved="recentResolved"
+        :loading="remindersLoading"
+        :error="remindersError"
+        :project-name="projectName"
+        :project="project"
+        :project-loading="projectLoading"
+        :project-error="projectError"
+        :retrying="retrying"
+        :resolving-id="resolvingId"
+        :batch-resolving="batchResolving"
+        @retry="handleRetry"
+        @resolve="handleResolve"
+        @batch-resolve="handleBatchResolve"
+        @settings="goSettings"
+      />
+      <HandledTab
+        v-else-if="activeTab === 'resolved'"
+        :reminders="reminders"
+        :loading="remindersLoading"
+        :error="remindersError"
+        :project-name="projectName"
+        :timezone="projectTimezone"
+        :reverting-id="revertingId"
+        @revert="handleRevert"
+      />
+      <AllTab
+        v-else
+        :reminders="reminders"
+        :loading="remindersLoading"
+        :error="remindersError"
+        :project-name="projectName"
+        :timezone="projectTimezone"
+        :resolving-id="resolvingId"
+        :reverting-id="revertingId"
+        @resolve="handleResolve"
+        @revert="handleRevert"
+      />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showLoadingToast, showToast } from 'vant'
 /* Toast 的样式按需引入；外观覆盖在文件末尾那段非 scoped 的 style 里 */
 import 'vant/es/toast/style/index'
 import { getProjects, type Project } from '@/api/projects'
-import { getReminders, type Reminder } from '@/api/reminders'
+import {
+  batchResolveReminders,
+  getReminders,
+  markAllRemindersRead,
+  resolveReminder,
+  revertReminder,
+  type Reminder,
+  type ReminderCounts,
+  type ReminderTimeRange,
+} from '@/api/reminders'
 import { runReview } from '@/api/snapshots'
+import { DEFAULT_TIMEZONE } from '@/utils/datetime'
 import { useProjectStore } from '@/stores/project'
 import PendingTab from '@/components/reminder/PendingTab.vue'
 import HandledTab from '@/components/reminder/HandledTab.vue'
@@ -136,28 +142,32 @@ const projectStore = useProjectStore()
 const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
 
 /* ---------- Tab ---------- */
-type TabName = 'pending' | 'handled' | 'all'
+/* Tab 名和后端的 status 参数一一对应：pending / resolved / all。
+   切 Tab 就是换一次查询条件，不再在本地拆两份数据 */
+type TabName = 'pending' | 'resolved' | 'all'
 
 interface ReminderTab {
   name: TabName
   label: string
 }
 
-/* 「待处理」后面的数字跟着接口实时算；另外两个 Tab 没有数量可报，不加角标。
-   标签里带数字会让“切换”这件事看起来像三份不同数据，而实际只有一份 */
-const tabs = computed<ReminderTab[]>(() => [
-  { name: 'pending', label: `待处理 · ${reminders.value.length}` },
-  { name: 'handled', label: '已处理' },
-  { name: 'all', label: '全部' },
-])
-
 const activeTab = ref<TabName>('pending')
+
+/* 三个角标都来自后端 counts：同一组关键词 / 时间条件下各状态的行数。
+   「待处理」的角标回答的是「现在还有几件事要做」，所以放在 Tab 文字里 */
+const tabs = computed<ReminderTab[]>(() => [
+  { name: 'pending', label: `待处理 · ${counts.value.pending}` },
+  { name: 'resolved', label: `已处理 · ${counts.value.resolved}` },
+  { name: 'all', label: `全部 · ${counts.value.all}` },
+])
 
 function goSettings(): void {
   router.push({ name: 'settings', params: { id: projectId.value } })
 }
 
-/* ---------- 项目配置（规则卡片用） ---------- */
+/* ---------- 项目配置 ---------- */
+/* 规则卡片要读阈值，数据在这里取、由 PendingTab 渲染；
+   projectName / projectTimezone 也从这份数据派生 */
 const project = ref<Project | null>(null)
 const projectLoading = ref(true)
 const projectError = ref('')
@@ -175,34 +185,87 @@ async function loadProject(): Promise<void> {
   }
 }
 
-/* review_failed_reminder_enabled 是 SQLite 的 0 / 1 整数，不是布尔 */
-const reviewFailedEnabled = computed(
-  () => project.value?.review_failed_reminder_enabled === 1,
-)
+/* ---------- 搜索 / 筛选 ---------- */
+const keyword = ref('')
+const timeRange = ref<'' | ReminderTimeRange>('')
 
-/* ---------- 待处理提醒 ---------- */
+/* ---------- 提醒列表 ---------- */
+/* 后端返回的是「当前 Tab + 当前筛选条件」下的列表和三个角标；
+   前端只存这一份，切 Tab / 改筛选都重新请求 */
 const reminders = ref<Reminder[]>([])
+/* 「近期已处理」摘要：待处理 Tab 用，固定取最近两条，不受 Tab 筛选影响 */
+const recentResolved = ref<Reminder[]>([])
+const counts = ref<ReminderCounts>({ pending: 0, resolved: 0, all: 0 })
 const remindersLoading = ref(true)
 const remindersError = ref('')
 
-/* 列表主文本「项目名 · 提醒标题」由 PendingTab 拼，这里只把项目名传下去。
-   项目配置没回来或取不到时传空串，子组件只显示标题 */
+/* 连续输入时会有多个请求在途，只认最后一次的结果：
+   否则先发的慢请求后到，会把列表回滚成旧关键词的结果 */
+let requestSeq = 0
+
 const projectName = computed(() => project.value?.name ?? '')
 
+/* 已处理时间线按项目时区分组（铁律 9），和总览页同一个默认值 */
+const projectTimezone = computed(
+  () => project.value?.timezone || DEFAULT_TIMEZONE,
+)
+
 async function loadReminders(): Promise<void> {
+  const seq = ++requestSeq
   remindersLoading.value = true
+
   try {
-    reminders.value = await getReminders(projectId.value)
+    const result = await getReminders(projectId.value, {
+      status: activeTab.value,
+      keyword: keyword.value,
+      timeRange: timeRange.value,
+    })
+    if (seq !== requestSeq) return
+
+    reminders.value = result.reminders
+    counts.value = result.counts
     remindersError.value = ''
+
+    /* 待处理 Tab 里还有一张「近期已处理」摘要卡；
+       它和当前列表不是同一个查询，单独取一次 */
+    if (activeTab.value === 'pending') void loadRecentResolved()
   } catch (err) {
+    if (seq !== requestSeq) return
     remindersError.value = err instanceof Error ? err.message : String(err)
   } finally {
-    remindersLoading.value = false
+    if (seq === requestSeq) remindersLoading.value = false
   }
 }
 
-/* 两个请求互不等待：规则卡片取不到配置时只让右栏报错，
-   待处理列表该显示什么还显示什么 */
+async function loadRecentResolved(): Promise<void> {
+  /* 请求发出时记下项目 id：等待期间用户切了项目的话，
+     这份旧结果不该盖到新项目的摘要卡上 */
+  const requestedProjectId = projectId.value
+  try {
+    const result = await getReminders(requestedProjectId, { status: 'resolved' })
+    if (requestedProjectId !== projectId.value) return
+    recentResolved.value = result.reminders.slice(0, 2)
+  } catch {
+    /* 摘要卡失败不拖累主列表：清空即可，下面的空状态会接手 */
+    if (requestedProjectId !== projectId.value) return
+    recentResolved.value = []
+  }
+}
+
+/* ---------- 搜索防抖 ---------- */
+let keywordTimer: ReturnType<typeof setTimeout> | undefined
+
+watch(keyword, () => {
+  if (keywordTimer) clearTimeout(keywordTimer)
+  keywordTimer = setTimeout(() => {
+    void loadReminders()
+  }, 300)
+})
+
+onBeforeUnmount(() => {
+  if (keywordTimer) clearTimeout(keywordTimer)
+})
+
 /* 当前项目变了两个请求都重取。immediate 同时顶替首屏加载 */
 watch(
   projectId,
@@ -213,8 +276,16 @@ watch(
   { immediate: true },
 )
 
+watch(activeTab, () => {
+  void loadReminders()
+})
+
+watch(timeRange, () => {
+  void loadReminders()
+})
+
 /* ---------- 行内操作 ---------- */
-/* 重试是唯一真的会写数据的操作：采一遍仓库、落一条快照、触发一次 AI 评估，
+/* 重试是这几类操作里最重的一个：采一遍仓库、落一条快照、触发一次 AI 评估，
    整条链路要几秒。在途时禁用按钮，避免连点产生多条快照 */
 const retrying = ref(false)
 
@@ -249,10 +320,84 @@ async function handleRetry(): Promise<void> {
   showToast({ message: result, className: 'reminder-toast' })
 }
 
-/* 「全部标记已读」还没有对应的表可写，只给提示。
-   行内的「标记已处理」在 PendingTab 里，理由同上 */
-function handleMarkAllRead(): void {
-  showToast({ message: '已全部标记已读', className: 'reminder-toast' })
+/* ---------- 处理 / 撤销 / 批量 ---------- */
+/* resolvingId / revertingId 记具体哪一行在途：同一列表里只允许一次操作，
+   但「处理中…」只出现在被点的那张卡片上 */
+const resolvingId = ref<number | null>(null)
+const revertingId = ref<number | null>(null)
+const batchResolving = ref(false)
+const markingAll = ref(false)
+
+async function handleResolve(reminder: Reminder): Promise<void> {
+  if (resolvingId.value !== null) return
+  resolvingId.value = reminder.id
+
+  let result = ''
+  try {
+    await resolveReminder(reminder.id)
+    await loadReminders()
+    result = '已标记处理'
+  } catch (err) {
+    result = err instanceof Error ? err.message : String(err)
+  } finally {
+    resolvingId.value = null
+  }
+
+  showToast({ message: result, className: 'reminder-toast' })
+}
+
+async function handleRevert(id: number): Promise<void> {
+  if (revertingId.value !== null) return
+  revertingId.value = id
+
+  let result = ''
+  try {
+    await revertReminder(id)
+    await loadReminders()
+    result = '已撤销处理'
+  } catch (err) {
+    result = err instanceof Error ? err.message : String(err)
+  } finally {
+    revertingId.value = null
+  }
+
+  showToast({ message: result, className: 'reminder-toast' })
+}
+
+async function handleBatchResolve(ids: number[]): Promise<void> {
+  if (batchResolving.value || ids.length === 0) return
+  batchResolving.value = true
+
+  let result = ''
+  try {
+    const { updated } = await batchResolveReminders(ids)
+    await loadReminders()
+    result = `已处理 ${updated} 条提醒`
+  } catch (err) {
+    result = err instanceof Error ? err.message : String(err)
+  } finally {
+    batchResolving.value = false
+  }
+
+  showToast({ message: result, className: 'reminder-toast' })
+}
+
+async function handleMarkAllRead(): Promise<void> {
+  if (markingAll.value || counts.value.pending === 0) return
+  markingAll.value = true
+
+  let result = ''
+  try {
+    const { updated } = await markAllRemindersRead(projectId.value)
+    await loadReminders()
+    result = `已处理 ${updated} 条提醒`
+  } catch (err) {
+    result = err instanceof Error ? err.message : String(err)
+  } finally {
+    markingAll.value = false
+  }
+
+  showToast({ message: result, className: 'reminder-toast' })
 }
 </script>
 
@@ -264,7 +409,7 @@ function handleMarkAllRead(): void {
 .reminder {
   display: flex;
   flex-direction: column;
-  /* 标题区 / Tab 栏 / 两栏区之间统一 24px（同项目计划页） */
+  /* 标题区 / Tab 栏 / 筛选栏 / 两栏区之间统一 24px（同项目计划页） */
   gap: 24px;
   width: 100%;
   /* 撑满 .content 的内容盒高度：桌面是固定视口 + 卡片内滚动 */
@@ -330,12 +475,6 @@ function handleMarkAllRead(): void {
     border: 1px solid $color-border;
   }
 
-  &--primary {
-    color: $color-bg-page;
-    background: $color-primary;
-    border: 1px solid $color-primary;
-  }
-
   &:disabled {
     opacity: 0.45;
     cursor: not-allowed;
@@ -380,171 +519,61 @@ function handleMarkAllRead(): void {
   }
 }
 
-/* ---------- 两栏区 ---------- */
-.two-columns {
+/* ---------- 筛选栏 ---------- */
+.filters {
   display: flex;
-  flex: 1;
-  gap: 16px;
-  /* 不能省：不加的话自动最小高度等于内容高度，
-     卡片里的 overflow-y: auto 直接失效 */
-  min-height: 0;
-
-  .left-column {
-    display: flex;
-    flex: 7;
-    flex-direction: column;
-    gap: 16px;
-    /* 允许被右栏挤压，否则长内容会把两栏撑破 */
-    min-width: 0;
-  }
-
-  .right-column {
-    display: flex;
-    flex: 4.5;
-    flex-direction: column;
-    gap: 16px;
-    min-width: 0;
-  }
+  flex: 0 0 auto;
+  gap: 12px;
 }
 
-/* ---------- 卡片 ---------- */
-/* 卡片自己不滚动，滚动交给 .card-body，标题栏才能钉在卡片顶部。
-   overflow: hidden 同时让卡片的自动最小高度变成 0，卡片才压得下去 */
-.block {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+.filter-input,
+.filter-select {
+  height: 32px;
+  padding: 0 12px;
   font-size: 13px;
-  color: $color-text-secondary;
+  font-family: inherit;
+  color: $color-text-primary;
   background: $color-bg-page;
   border: 1px solid $color-border;
   border-radius: 6px;
 }
 
-/* 右栏只有一张卡片，高度由三条规则的内容决定，不跟着左栏拉满整列。
-   flex: 0 0 auto 同时压掉 basis 和 grow：basis 用内容高度，不参与剩余高度分配 */
-.rules-card {
+.filter-input {
+  flex: 1;
+  min-width: 0;
+
+  &::placeholder {
+    color: $color-text-disabled;
+  }
+}
+
+.filter-select {
   flex: 0 0 auto;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex: 0 0 auto;
-  height: 44px;
-  padding: 0 16px;
-  border-bottom: 1px solid $color-border;
-}
-
-.card-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: $color-text-primary;
-}
-
-/* 标题栏右侧的纯文字按钮（「设置规则」），不套 .btn 的按钮外观 */
-.card-action {
-  padding: 0;
-  font-size: 13px;
-  font-weight: 600;
-  font-family: inherit;
-  color: $color-primary;
-  background: transparent;
-  border: none;
   cursor: pointer;
 }
 
-.card-body {
-  flex: 1;
-  /* min-height: 0 不能省，否则内容一多就把卡片顶高，overflow-y 失效 */
-  min-height: 0;
-  overflow-y: auto;
-}
-
-/* 加载中 / 请求失败 / 空。和总览页的 .project-state 同一套观感 */
-.state {
-  padding: 16px;
-  font-size: 13px;
-  color: $color-text-secondary;
-}
-
-.state--error {
-  color: $color-danger;
-}
-
-/* ---------- 当前提醒规则 ---------- */
-.rules {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rule {
-  position: relative;
+/* ---------- Tab 内容区 ---------- */
+/* 每个 Tab 组件自己决定内部布局（「待处理」是左右两栏 + 规则卡片，
+   「已处理」是整宽时间线）。这里只把它们撑满筛选栏以下的高度 */
+.tab-panel {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 16px;
-
-  & + &::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 16px;
-    left: 16px;
-    height: 1px;
-    background: $color-border;
-  }
+  flex: 1;
+  flex-direction: column;
+  /* 不能省：不加的话自动最小高度等于内容高度，
+     卡片里的 overflow-y: auto 直接失效 */
+  min-height: 0;
 }
 
-.rule-label {
-  font-size: 13px;
-  color: $color-text-regular;
-}
-
-.rule-value {
-  flex: 0 0 auto;
-  font-size: 13px;
-  font-weight: 600;
-  text-align: right;
-  color: $color-text-primary;
-}
-
-/* 关闭状态不用主色加粗：它不是一个生效中的规则，
-   和上面两行同权重会显得系统正在按失败提醒 */
-.rule-value--off {
-  font-weight: 400;
-  color: $color-text-secondary;
-}
-
-/* ---------- 窄屏（≤ $breakpoint-lg）：两栏堆叠，整页滚动 ---------- */
+/* ---------- 窄屏（≤ $breakpoint-lg）：整页滚动 ---------- */
 @media (max-width: $breakpoint-lg) {
   .reminder {
     height: auto;
-    /* 取消 700px 保底：两栏堆叠后内容自然变高，交给页面滚 */
+    /* 取消 700px 保底：内容自然变高，交给页面滚 */
     min-height: 0;
   }
 
-  .two-columns {
+  .tab-panel {
     flex: none;
-    flex-direction: column;
-
-    .left-column,
-    .right-column {
-      flex: none;
-      width: 100%;
-    }
-  }
-
-  /* 右栏规则卡片高度交还内容：桌面那套 flex 在窄屏撤掉。
-     左栏各 Tab 的卡片高度由各自的组件负责（scoped 样式到不了子组件内部） */
-  .rules-card {
-    flex: none;
-    height: auto;
-    min-height: 0;
   }
 }
 
@@ -561,8 +590,14 @@ function handleMarkAllRead(): void {
     min-height: 44px;
   }
 
-  .rule {
-    padding: 16px;
+  /* 搜索框和下拉在窄屏上各占一行，输入区不被下拉挤到只剩一半 */
+  .filters {
+    flex-direction: column;
+  }
+
+  .filter-input,
+  .filter-select {
+    height: 44px;
   }
 }
 </style>

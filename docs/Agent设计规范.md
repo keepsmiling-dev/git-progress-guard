@@ -282,7 +282,7 @@ export interface CorrectionEvidence {
 | `git_evidence.last_success_snapshot` | `snapshots` | 最新一条 `success`，仅当 latest 为 failed 时出现 |
 | `git_evidence.diff` | `snapshots` ×2 | 与 `GET /api/projects/:id/diffs` 同口径；pack 组装器直接查库，不复用 HTTP 路由的响应 |
 | `meta.review_window` | `snapshots` ×2 / `reviews` | 正常审查取 `diff` 的两端（首次审查只给终点）；`duration_text` 由服务端按量级换成分钟 / 小时 / 天。反馈重评按 `parent_review_id` 找到父报告挂的快照，复原它当时的两端 |
-| `system_reminders` | `GET /reminders` 的同一套计算 | 直接复用 `routes/reminders.ts` 的计算函数，不重新实现 |
+| `system_reminders` | `reminders` 表里当前的 `status = 'pending'` 行 | `runReview` 在评估前先 `syncReminders`，直接读表（`listPendingReminderEvidence`），和 GET 接口同一份数据 |
 | `user_corrections` | `corrections` | `ORDER BY created_at DESC, id DESC LIMIT 3`（同秒兜底） |
 
 表里的时间字段（`generated_at`、`review_window` 两端、`updated_at`、`captured_at`、

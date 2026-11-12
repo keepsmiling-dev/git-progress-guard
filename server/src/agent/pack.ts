@@ -6,7 +6,7 @@ import {
   computeSnapshotDiff,
   selectTasksCompletedBetween,
 } from '../utils/diffs'
-import { computeReminders } from '../utils/reminders'
+import { listPendingReminderEvidence } from '../utils/reminders'
 import { getLatestSnapshot } from '../utils/snapshots'
 import { calcCompletionRate } from '../utils/stats'
 import {
@@ -1005,8 +1005,10 @@ export async function buildEvidencePack(
          还是「从未审查」（规范 2.6） */
       diff: latestRow === null ? null : toDiffEvidence(diff, timezone),
     },
-    /* 提醒直接复用路由那一套计算（规范 2.3），source_id 已经在那边生成好 */
-    system_reminders: computeReminders(projectId),
+    /* 提醒读 reminders 表里当前的待处理行（规范 2.3）。
+       runReview 在调评估之前已经 syncReminders，所以这里拿到的是
+       刚刚按本次快照重新核对过的那一份 */
+    system_reminders: listPendingReminderEvidence(projectId),
     user_corrections: toCorrections(projectId, timezone),
   }
 

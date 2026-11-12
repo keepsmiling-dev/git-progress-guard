@@ -1,12 +1,14 @@
 import { db } from '../db'
 import { daysUntil, todayIn } from './time'
 
-/* 规则提醒的计算
+/* 规则提醒 / 工单
 
-   提醒是实时算出来的，不落表：FR-07 要求的是「对当前计划状态给出提醒」
-   阈值、单项提醒开关保存在 projects 表
+   2026-11-12 起提醒不再每次请求现算，而是落在 reminders 表里（见 db.ts）：
+   - syncReminders 在每次审查采集落库后跑一遍，把当前风险同步成待处理行；
+   - GET 接口按 status / keyword / timeRange 直接查表；
+   - 处理、撤销、批量处理都是对这张表的 UPDATE。
 
-   六条规则：
+   七条规则：
    1. 里程碑临期/逾期：未完成且到期日距离今天不超过 milestone_reminder_days 天
    2. 停滞任务：进行中的任务超过 task_stale_days 天没有更新。
    3. 任务逾期：未完成（且未取消）的任务，到期日早于项目时区的今天。
@@ -15,7 +17,12 @@ import { daysUntil, todayIn } from './time'
    6. AI 评估不可用：最近一条 review 的 ai_status 是「评估不可用」。
 
    规则四和规则六看的是系统自身的健康状态：采集或评估挂了，用户不该
-   只从「没有新报告」里猜——提醒是系统唯一的主动呼救渠道。*/
+   只从「没有新报告」里猜——提醒是系统唯一的主动呼救渠道。
+
+   去重身份是 (project_id, type, source_id)：同一个任务可能同时命中
+   stale_task 和 overdue_task（source_id 相同），只按 source_id 会吞掉一条。
+   里程碑的「临期 / 逾期」是同一条规则的两个阶段，source_id 相同、
+   type 会随日期迁移，按同一个规则族合并，避免一次状态变化留下两条历史。*/
 
 const MANY_UNCOMMITTED_CHANGES = 10
 
@@ -28,16 +35,38 @@ export type ReminderType =
   | 'many_uncommitted_changes'
   | 'ai_evaluation_failed'
 export type ReminderLevel = 'danger' | 'warning'
+export type ReminderStatus = 'pending' | 'resolved'
 
 /* 触发这条提醒的记录
-   以前缀区分提醒类型， id 各自独立自增 */
+   以前缀区分引用类型，id 各自独立自增 */
 export type ReminderSourceId =
   | `task:${number}`
   | `milestone:${number}`
   | `snapshot:${number}`
 
-// 规则提醒
+/* reminders 表的一行（对外形状，不含只给同步逻辑用的 condition_active） */
 export interface Reminder {
+  id: number
+  project_id: number
+  source_id: string
+  type: ReminderType
+  level: ReminderLevel
+  title: string
+  message: string
+  status: ReminderStatus
+  /* UTC，落库时间 */
+  created_at: string
+  /* UTC，处理时间；未处理为 null */
+  resolved_at: string | null
+}
+
+/* 同步逻辑需要的内部行：多读一列「上次同步时条件还在不在」 */
+interface ReminderRow extends Reminder {
+  condition_active: number
+}
+
+/* 一次规则计算的结果，还没有写进表，也没有自己的 id / 状态 */
+interface ReminderRisk {
   source_id: ReminderSourceId
   type: ReminderType
   level: ReminderLevel
@@ -73,7 +102,6 @@ interface OverdueTask {
 interface LatestSnapshot {
   id: number
   status: string
-  error_message: string | null
   changed_files: string | null
 }
 
@@ -138,15 +166,15 @@ const selectOverdueTasks = db.prepare(`
 `)
 
 /* 最近一条快照，成功失败都算。created_at 只到秒，同一秒里的两条靠 id DESC 兜底
-   （CLAUDE.md 第八节）。规则三要的就是这条记录本身的 status 和出错原因 */
+   （CLAUDE.md 第八节）。规则四要的就是这条记录本身的 status */
 const selectLatestSnapshot = db.prepare(`
-  SELECT id, status, error_message, changed_files FROM snapshots
+  SELECT id, status, changed_files FROM snapshots
   WHERE project_id = ?
   ORDER BY created_at DESC, id DESC
   LIMIT 1
 `)
 
-/* 最近一条**成功**的快照。规则四不拿上面那条再判 status，直接按 success 过滤：
+/* 最近一条**成功**的快照。规则五不拿上面那条再判 status，直接按 success 过滤：
    最近几次都失败时，上面那条是 failed、changed_files 为 NULL，
    按它判断等于「一失败就不再提醒未提交变更」——而这时候工作区往往更乱。
    取最近一条成功快照，报的是「上一次成功采集时看到的样子」，可能已经旧了，
@@ -190,15 +218,77 @@ const selectProjectConfig = db.prepare(`
   FROM projects WHERE id = ?
 `)
 
-/* 计算一个项目当前的全部规则提醒。调用方保证项目存在（路由走 requireProject），
-   项目不存在时配置行读不到，按建表默认值兜底，返回的是一份不带项目信息的列表 */
-export function computeReminders(projectId: number): Reminder[] {
+/* 同步用：该项目现有的全部提醒行，待处理和已处理的都读。
+   历史行不参与列表查询，但同步需要它们判断「用户是不是处理过、
+   这个条件中途有没有解除过」 */
+const selectReminderRowsForSync = db.prepare(`
+  SELECT id, project_id, source_id, type, level, title, message, status,
+         created_at, resolved_at, condition_active
+  FROM reminders
+  WHERE project_id = ?
+`)
+
+/* 新风险落成一条待处理提醒。唯一索引兜底：
+   同一 (project_id, type, source_id) 只允许一条 pending */
+const insertPendingReminder = db.prepare(`
+  INSERT INTO reminders (project_id, source_id, type, level, title, message, status)
+  VALUES (@projectId, @sourceId, @type, @level, @title, @message, 'pending')
+`)
+
+/* 条件还在的待处理行：标题、说明、严重度跟着当前状态走
+   （任务改名、到期日变化、里程碑从临期变成逾期都要反映出来） */
+const updatePendingReminder = db.prepare(`
+  UPDATE reminders
+  SET type = @type,
+      level = @level,
+      title = @title,
+      message = @message,
+      condition_active = 1
+  WHERE id = @id AND status = 'pending'
+`)
+
+/* 条件已经解除的待处理行：自动关闭，不再出现在待处理列表里。
+   resolved_at 记系统关掉它的时刻；用户之后仍可在「已处理」里撤销 */
+const closePendingReminder = db.prepare(`
+  UPDATE reminders
+  SET status = 'resolved',
+      resolved_at = datetime('now'),
+      condition_active = 0
+  WHERE id = ? AND status = 'pending'
+`)
+
+/* 已处理行的条件也解除时，只把 condition_active 置 0，不改 status：
+   历史记录保留，下次同一条件复发时据此判断「这是新的一轮」 */
+const deactivateResolvedReminder = db.prepare(`
+  UPDATE reminders
+  SET condition_active = 0
+  WHERE id = ? AND status = 'resolved'
+`)
+
+/* ---------- 规则计算 ---------- */
+
+/* 里程碑临期和逾期是同一条规则的两个阶段：日期越过后 type 会变，
+   但它们说的是同一个里程碑。按规则族合并，避免状态迁移时留下两条记录 */
+const MILESTONE_DEADLINE_TYPES = new Set<string>([
+  'overdue_milestone',
+  'milestone_due_soon',
+])
+
+function reminderKey(type: string, sourceId: string): string {
+  const rule = MILESTONE_DEADLINE_TYPES.has(type)
+    ? 'milestone_deadline'
+    : type
+  return `${rule}:${sourceId}`
+}
+
+/* 计算一个项目当前的全部风险（不查表、不含已处理过滤）。
+   调用方保证 projectId 有效；配置行读不到时按建表默认值兜底 */
+function computeRisks(projectId: number): ReminderRisk[] {
   const config = selectProjectConfig.get(projectId) as
     | ProjectReminderConfig
     | undefined
   /* 配置行读不到时用建表默认值兜底（requireProject 刚查过这一行，
-     正常情况下不会走到）。宁可按默认阈值提醒，也不让整个接口 500：
-     提醒算不出来，比阈值用错更糟 */
+     正常情况下不会走到）。宁可按默认阈值提醒，也不让整个接口 500 */
   const reminderDays = config?.milestone_reminder_days ?? 7
   const staleDays = config?.task_stale_days ?? 5
   const failedEnabled = config?.review_failed_reminder_enabled ?? 1
@@ -224,7 +314,7 @@ export function computeReminders(projectId: number): Reminder[] {
      而这里要的是「距今不超过 N 天」，N 又是每个项目自己的配置。
      已逾期的差值是负数，同样 <= 阈值，所以照样报出来，只是降级前的
      那一档颜色和文案分开写（逾期是 danger，临期是 warning） */
-  const dueMilestones: Reminder[] = []
+  const dueMilestones: ReminderRisk[] = []
   for (const milestone of pending) {
     const days = daysUntil(today, milestone.due_date)
     if (days === null || days > reminderDays) continue
@@ -262,7 +352,7 @@ export function computeReminders(projectId: number): Reminder[] {
      规则四还要看开关：用户在设置页关掉「审查失败提醒」后，
      采集失败只是安静地记在快照里，不再出现在「需要处理」里。
      规则六没有开关——评估挂了时报告页是空的，没有别的渠道能告诉用户 */
-  const failedReview: Reminder[] =
+  const failedReview: ReminderRisk[] =
     failedEnabled === 1 && latest?.status === 'failed'
       ? [
           {
@@ -280,7 +370,7 @@ export function computeReminders(projectId: number): Reminder[] {
      evidence 引用命名空间只有 task / milestone / snapshot / correction / commit
      （Agent设计规范 2.4），扩一套前缀要同步白名单和规范，收益只有「更精确地
      指向报告」。报告本来就挂在快照上，快照 id 足以定位这次评估 */
-  const aiEvaluationFailed: Reminder[] =
+  const aiEvaluationFailed: ReminderRisk[] =
     latestReview?.ai_status === '评估不可用'
       ? [
           {
@@ -293,7 +383,7 @@ export function computeReminders(projectId: number): Reminder[] {
         ]
       : []
 
-  const manyChanges: Reminder[] =
+  const manyChanges: ReminderRisk[] =
     latestSuccess && changedFiles.length > MANY_UNCOMMITTED_CHANGES
       ? [
           {
@@ -309,7 +399,7 @@ export function computeReminders(projectId: number): Reminder[] {
 
   /* 任务逾期（规则三）。daysUntil 返回 null（日期格式不对）或 >= 0
      （就是今天到期，归临期那一档，不算逾期）的都跳过 */
-  const overdueTasks: Reminder[] = []
+  const overdueTasks: ReminderRisk[] = []
   for (const task of overdue) {
     const days = daysUntil(today, task.due_date)
     if (days === null || days >= 0) continue
@@ -325,13 +415,9 @@ export function computeReminders(projectId: number): Reminder[] {
 
   /* danger 排前面：采集失败和逾期都是「现在就得处理」的。
      同类之间的顺序由 selectPendingMilestones / selectOverdueTasks /
-     selectStaleTasks 的 ORDER BY 决定——里程碑和任务都按到期日从早到晚
-     （拖得最久的先看），停滞按 updated_at 从早到晚（停得最久的先看）。
-
-     最后的 sort 只为把 danger 拎到前面：里程碑那条规则一个循环里既产出
-     逾期（danger）也产出临期（warning），不排序时一个三天后到期的里程碑
-     会排在已逾期的任务前面。V8 的 sort 是稳定的，同级别之间保持上面拼进去的顺序 */
-  const reminders: Reminder[] = [
+     selectStaleTasks 的 ORDER BY 决定。
+     sort 只为把 danger 拎到前面：V8 的 sort 是稳定的，同级别保持拼接顺序 */
+  const risks: ReminderRisk[] = [
     ...dueMilestones,
     ...overdueTasks,
     ...failedReview,
@@ -346,8 +432,317 @@ export function computeReminders(projectId: number): Reminder[] {
     ...aiEvaluationFailed,
   ]
 
-  return reminders.sort((a, b) => {
-    const rank = (item: Reminder) => (item.level === 'danger' ? 0 : 1)
+  return risks.sort((a, b) => {
+    const rank = (item: ReminderRisk) => (item.level === 'danger' ? 0 : 1)
     return rank(a) - rank(b)
   })
+}
+
+/* ---------- 同步 ---------- */
+
+/* 把当前风险同步进 reminders 表。每次审查采集落库后调用一次。
+
+   待处理行的三种情况：
+   1. 表里没有这个身份 → INSERT 一条 pending；
+   2. 有 pending → UPDATE 文案（任务改名、日期变化、里程碑临期 → 逾期）；
+   3. 有已处理行且 condition_active = 1 → 跳过。用户处理过的提醒不因为
+      下一次审查又冒出来；旧实现靠「永久过滤」达到这一点，但那样条件
+      解除后复发就再也不会提醒了。
+
+   中间解除、后来复发的条件：它的所有行都被上面「条件不在就置 0」的
+   遍历标成 condition_active = 0，下次同步找不到 active 行，就生成新的一条。
+
+   条件已经解除的待处理行自动关闭（status = resolved）。它们不留在
+   待处理列表里，界面上也不会出现「任务早就完成了还挂着一份逾期提醒」。 */
+function syncRemindersBody(projectId: number): void {
+  const risks = computeRisks(projectId)
+  const rows = selectReminderRowsForSync.all(projectId) as ReminderRow[]
+
+  const pendingByKey = new Map<string, ReminderRow>()
+  const activeResolvedKeys = new Set<string>()
+
+  for (const row of rows) {
+    const key = reminderKey(row.type, row.source_id)
+    if (row.status === 'pending') {
+      /* 同一规则族正常情况下只有一条 pending（唯一索引 + 更新时改 type），
+         这里只取第一条，多出来的在下面按「没被刷新」关掉 */
+      if (!pendingByKey.has(key)) pendingByKey.set(key, row)
+    } else if (row.condition_active === 1) {
+      activeResolvedKeys.add(key)
+    }
+  }
+
+  const activeKeys = new Set(
+    risks.map((risk) => reminderKey(risk.type, risk.source_id))
+  )
+  const refreshedIds = new Set<number>()
+
+  for (const risk of risks) {
+    const key = reminderKey(risk.type, risk.source_id)
+    const pending = pendingByKey.get(key)
+
+    if (pending) {
+      refreshedIds.add(pending.id)
+      updatePendingReminder.run({
+        id: pending.id,
+        type: risk.type,
+        level: risk.level,
+        title: risk.title,
+        message: risk.message,
+      })
+      continue
+    }
+
+    /* 用户处理过、而且条件从那时起一直在：保持已处理，不重新开单 */
+    if (activeResolvedKeys.has(key)) continue
+
+    insertPendingReminder.run({
+      projectId,
+      sourceId: risk.source_id,
+      type: risk.type,
+      level: risk.level,
+      title: risk.title,
+      message: risk.message,
+    })
+  }
+
+  for (const row of rows) {
+    if (row.status === 'pending' && !refreshedIds.has(row.id)) {
+      closePendingReminder.run(row.id)
+    }
+  }
+
+  for (const row of rows) {
+    if (row.status !== 'resolved' || row.condition_active !== 1) continue
+    if (!activeKeys.has(reminderKey(row.type, row.source_id))) {
+      deactivateResolvedReminder.run(row.id)
+    }
+  }
+}
+
+export function syncReminders(projectId: number): void {
+  /* 事务包在这里而不是模块加载时建好：测试会把 ../db 换成哑对象，
+     模块加载阶段不能依赖 db.transaction 存在（pack.spec 就是这么做的） */
+  db.transaction(syncRemindersBody)(projectId)
+}
+
+/* ---------- 查询 ---------- */
+
+export type ReminderStatusFilter = 'pending' | 'resolved' | 'all'
+export type ReminderTimeRange = '7d' | '30d'
+
+export interface ListRemindersOptions {
+  status?: ReminderStatusFilter
+  keyword?: string | null
+  timeRange?: ReminderTimeRange | null
+}
+
+export interface ReminderCounts {
+  pending: number
+  resolved: number
+  all: number
+}
+
+export interface ReminderListResult {
+  reminders: Reminder[]
+  counts: ReminderCounts
+}
+
+/* LIKE 里的 % 和 _ 是通配符，用户搜「50%」时不该把 % 当成任意串；
+   反斜杠是下面 ESCAPE 子句指定的转义符，自己也要转义 */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`)
+}
+
+/* timeRange 是白名单，对应的修饰符写死在这里，
+   不把用户输入拼进 datetime() 的修饰符里 */
+function timeOffset(timeRange: ReminderTimeRange | null | undefined): string | null {
+  if (timeRange === '7d') return '-7 days'
+  if (timeRange === '30d') return '-30 days'
+  return null
+}
+
+/* 列表和计数共用同一套过滤条件。withStatus=false 时只按项目 / 关键词 / 时间段筛，
+   用来算三个 Tab 的角标——角标要反映当前搜索条件下的总数，不受当前 Tab 影响 */
+function buildFilters(
+  projectId: number,
+  options: ListRemindersOptions,
+  withStatus: boolean
+): { clauses: string[]; params: Record<string, string | number> } {
+  const status = options.status ?? 'pending'
+  const keyword = options.keyword?.trim() ?? ''
+  const offset = timeOffset(options.timeRange)
+
+  const clauses = ['project_id = @projectId']
+  const params: Record<string, string | number> = { projectId }
+
+  if (withStatus && status !== 'all') {
+    clauses.push('status = @status')
+    params.status = status
+  }
+  if (keyword !== '') {
+    clauses.push("title LIKE @keyword ESCAPE '\\'")
+    params.keyword = `%${escapeLike(keyword)}%`
+  }
+  if (offset !== null) {
+    /* 待处理用创建时间，已处理用处理时间：两个 Tab 的「最近 7 天」
+       问的都是「这条提醒在这段时间里发生过 / 被处理过」 */
+    clauses.push(
+      "COALESCE(resolved_at, created_at) >= datetime('now', @offset)"
+    )
+    params.offset = offset
+  }
+
+  return { clauses, params }
+}
+
+const REMINDER_COLUMNS = `
+  id, project_id,
+  COALESCE(source_id, '') AS source_id,
+  type, level, title,
+  COALESCE(message, '') AS message,
+  status, created_at, resolved_at
+`
+
+export function listReminders(
+  projectId: number,
+  options: ListRemindersOptions = {}
+): ReminderListResult {
+  const status = options.status ?? 'pending'
+  const { clauses, params } = buildFilters(projectId, options, true)
+
+  /* 待处理先 danger 后 warning，同级按新到旧；已处理按处理时间倒序。
+     created_at / resolved_at 只到秒，同一秒靠 id 兜底（CLAUDE.md 第八节） */
+  const orderBy =
+    status === 'resolved'
+      ? 'ORDER BY resolved_at DESC, id DESC'
+      : `ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,
+                  CASE level WHEN 'danger' THEN 0 ELSE 1 END,
+                  created_at DESC, id DESC`
+
+  const sql = `
+    SELECT ${REMINDER_COLUMNS}
+    FROM reminders
+    WHERE ${clauses.join(' AND ')}
+    ${orderBy}
+  `
+
+  const reminders = db.prepare(sql).all(params) as Reminder[]
+
+  /* 角标：同一套关键词 / 时间段，按状态分组计数 */
+  const countFilters = buildFilters(projectId, options, false)
+  const countRows = db
+    .prepare(
+      `SELECT status, COUNT(*) AS total
+       FROM reminders
+       WHERE ${countFilters.clauses.join(' AND ')}
+       GROUP BY status`
+    )
+    .all(countFilters.params) as { status: ReminderStatus; total: number }[]
+
+  const counts: ReminderCounts = { pending: 0, resolved: 0, all: 0 }
+  for (const row of countRows) {
+    counts[row.status] = row.total
+    counts.all += row.total
+  }
+
+  return { reminders, counts }
+}
+
+/* Evidence Pack 的 system_reminders：只取当前待处理。
+   和 GET 接口读同一张表，不再单独算一遍——两处口径必须一致 */
+export interface PendingReminderEvidence {
+  source_id: ReminderSourceId
+  type: ReminderType
+  level: ReminderLevel
+  title: string
+  message: string
+}
+
+const selectPendingReminderEvidence = db.prepare(`
+  SELECT COALESCE(source_id, '') AS source_id, type, level, title,
+         COALESCE(message, '') AS message
+  FROM reminders
+  WHERE project_id = ? AND status = 'pending'
+  ORDER BY CASE level WHEN 'danger' THEN 0 ELSE 1 END, created_at DESC, id DESC
+`)
+
+export function listPendingReminderEvidence(
+  projectId: number
+): PendingReminderEvidence[] {
+  return selectPendingReminderEvidence.all(
+    projectId
+  ) as PendingReminderEvidence[]
+}
+
+/* ---------- 写操作 ---------- */
+
+const selectReminderById = db.prepare(`
+  SELECT ${REMINDER_COLUMNS} FROM reminders WHERE id = ?
+`)
+
+const markResolved = db.prepare(`
+  UPDATE reminders
+  SET status = 'resolved', resolved_at = datetime('now')
+  WHERE id = ? AND status = 'pending'
+`)
+
+const markReverted = db.prepare(`
+  UPDATE reminders
+  SET status = 'pending', resolved_at = NULL, condition_active = 1
+  WHERE id = ? AND status = 'resolved'
+`)
+
+/* 单条处理。已经是 resolved 的直接返回原行（幂等），
+   行不存在返回 null，路由据此回 404 */
+export function resolveReminderById(id: number): Reminder | null {
+  const row = selectReminderById.get(id) as Reminder | undefined
+  if (!row) return null
+
+  if (row.status === 'pending') {
+    markResolved.run(id)
+    return selectReminderById.get(id) as Reminder
+  }
+
+  return row
+}
+
+/* 撤销处理：回到待处理。condition_active 先乐观地置回 1，
+   下一次同步再按真实条件决定它是否还该存在 */
+export function revertReminderById(id: number): Reminder | null {
+  const row = selectReminderById.get(id) as Reminder | undefined
+  if (!row) return null
+
+  if (row.status === 'resolved') {
+    markReverted.run(id)
+    return selectReminderById.get(id) as Reminder
+  }
+
+  return row
+}
+
+/* 批量处理。ids 由路由校验成去重后的正整数数组，
+   占位符只按数量生成，值全部走参数绑定 */
+export function batchResolveReminders(ids: number[]): number {
+  if (ids.length === 0) return 0
+
+  const placeholders = ids.map(() => '?').join(', ')
+  return db
+    .prepare(
+      `UPDATE reminders
+       SET status = 'resolved', resolved_at = datetime('now')
+       WHERE status = 'pending' AND id IN (${placeholders})`
+    )
+    .run(...ids).changes
+}
+
+/* 「全部标记已读」：把该项目所有待处理一次性转成已处理 */
+export function markAllRemindersRead(projectId: number): number {
+  return db
+    .prepare(
+      `UPDATE reminders
+       SET status = 'resolved', resolved_at = datetime('now')
+       WHERE project_id = ? AND status = 'pending'`
+    )
+    .run(projectId).changes
 }

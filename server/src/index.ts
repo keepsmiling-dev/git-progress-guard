@@ -11,7 +11,7 @@ import reviewsRouter, { snapshotReportsRouter } from './routes/reviews'
 import snapshotsRouter from './routes/snapshots'
 import diffsRouter from './routes/diffs'
 import trendsRouter from './routes/trends'
-import remindersRouter from './routes/reminders'
+import remindersRouter, { reminderActionsRouter } from './routes/reminders'
 import correctionsRouter from './routes/corrections'
 import { initScheduler } from './jobs/scheduler'
 import './db'
@@ -38,6 +38,8 @@ app.use('/api/projects', snapshotsRouter)
 app.use('/api/projects', diffsRouter)
 app.use('/api/projects', trendsRouter)
 app.use('/api/projects', remindersRouter)
+/* 提醒自身的操作不依赖项目路径：PUT /api/reminders/:id/resolve 之类 */
+app.use('/api/reminders', reminderActionsRouter)
 app.use('/api/projects', correctionsRouter)
 
 app.get('/api/health', (req, res) => {
