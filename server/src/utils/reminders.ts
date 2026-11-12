@@ -6,12 +6,16 @@ import { daysUntil, todayIn } from './time'
    提醒是实时算出来的，不落表：FR-07 要求的是「对当前计划状态给出提醒」
    阈值、单项提醒开关保存在 projects 表
 
-   五条规则：
+   六条规则：
    1. 里程碑临期/逾期：未完成且到期日距离今天不超过 milestone_reminder_days 天
    2. 停滞任务：进行中的任务超过 task_stale_days 天没有更新。
    3. 任务逾期：未完成（且未取消）的任务，到期日早于项目时区的今天。
-   4. 审查失败：review_failed_reminder_enabled 为 1 且最近一条快照是 failed。
-   5. 未提交变更过多：最近一条成功快照的 changed_files 超过 10 个。*/
+   4. Git 采集失败：review_failed_reminder_enabled 为 1 且最近一条快照是 failed。
+   5. 未提交变更过多：最近一条成功快照的 changed_files 超过 10 个。
+   6. AI 评估不可用：最近一条 review 的 ai_status 是「评估不可用」。
+
+   规则四和规则六看的是系统自身的健康状态：采集或评估挂了，用户不该
+   只从「没有新报告」里猜——提醒是系统唯一的主动呼救渠道。*/
 
 const MANY_UNCOMMITTED_CHANGES = 10
 
@@ -20,8 +24,9 @@ export type ReminderType =
   | 'milestone_due_soon'
   | 'stale_task'
   | 'overdue_task'
-  | 'review_failed'
+  | 'git_collection_failed'
   | 'many_uncommitted_changes'
+  | 'ai_evaluation_failed'
 export type ReminderLevel = 'danger' | 'warning'
 
 /* 触发这条提醒的记录
@@ -70,6 +75,12 @@ interface LatestSnapshot {
   status: string
   error_message: string | null
   changed_files: string | null
+}
+
+interface LatestReview {
+  id: number
+  snapshot_id: number
+  ai_status: string | null
 }
 
 /* due_date 是 'YYYY-MM-DD'。阈值是「距离今天还剩几天」，
@@ -147,6 +158,17 @@ const selectLatestSuccessSnapshot = db.prepare(`
   LIMIT 1
 `)
 
+/* 最近一条报告，评估成功失败都算。失败的报告照样落库（ai_status =
+   「评估不可用」，见 agent/evaluate.ts），所以不需要按状态过滤，
+   取最新一条再看它的 ai_status。
+   created_at 只到秒，同秒多条靠 id DESC 兜底（CLAUDE.md 第八节） */
+const selectLatestReview = db.prepare(`
+  SELECT id, snapshot_id, ai_status FROM reviews
+  WHERE project_id = ?
+  ORDER BY created_at DESC, id DESC
+  LIMIT 1
+`)
+
 /* changed_files 在库里是 JSON 字符串（CLAUDE.md 第三节）。
    解析失败不当致命错误：采集端格式对不上时，宁可这条提醒不报，
    也不该让「逾期里程碑」这些跟快照无关的提醒跟着一起 500 */
@@ -192,6 +214,9 @@ export function computeReminders(projectId: number): Reminder[] {
   const latestSuccess = selectLatestSuccessSnapshot.get(projectId) as
     | { id: number; changed_files: string | null }
     | undefined
+  const latestReview = selectLatestReview.get(projectId) as
+    | LatestReview
+    | undefined
 
   const changedFiles = parseChangedFiles(latestSuccess?.changed_files ?? null)
 
@@ -232,20 +257,38 @@ export function computeReminders(projectId: number): Reminder[] {
   }
 
   /* 每条规则自己产出一个最多一条的数组，再摊平拼接：
-     规则三、规则四依赖快照，项目刚建（还没审查过）时 latest 是 undefined，
-     这时两条都不触发，不是错误。
-     规则三还要看开关：用户在设置页关掉「审查失败提醒」后，
-     采集失败只是安静地记在快照里，不再出现在「需要处理」里 */
+     规则四、规则五、规则六依赖快照 / 报告，项目刚建（还没审查过）时
+     latest / latestSuccess / latestReview 都是 undefined，这时都不触发，不是错误。
+     规则四还要看开关：用户在设置页关掉「审查失败提醒」后，
+     采集失败只是安静地记在快照里，不再出现在「需要处理」里。
+     规则六没有开关——评估挂了时报告页是空的，没有别的渠道能告诉用户 */
   const failedReview: Reminder[] =
     failedEnabled === 1 && latest?.status === 'failed'
       ? [
           {
             /* 这条规则说的是「最近一次采集失败」，触发它的就是那条失败快照 */
             source_id: `snapshot:${latest.id}` as const,
-            type: 'review_failed',
+            type: 'git_collection_failed',
             level: 'danger',
-            title: '仓库采集失败',
-            message: `最近一次审查失败，原因：${latest.error_message || '未知错误'}`,
+            title: '代码采集失败',
+            message: '最新一次 Git 状态采集失败，请检查仓库路径或权限。',
+          },
+        ]
+      : []
+
+  /* AI 评估失败。source_id 指向报告挂的那条快照，不新增 `review:` 前缀：
+     evidence 引用命名空间只有 task / milestone / snapshot / correction / commit
+     （Agent设计规范 2.4），扩一套前缀要同步白名单和规范，收益只有「更精确地
+     指向报告」。报告本来就挂在快照上，快照 id 足以定位这次评估 */
+  const aiEvaluationFailed: Reminder[] =
+    latestReview?.ai_status === '评估不可用'
+      ? [
+          {
+            source_id: `snapshot:${latestReview.snapshot_id}` as const,
+            type: 'ai_evaluation_failed',
+            level: 'warning',
+            title: 'AI 评估不可用',
+            message: '最新一次审查的 AI 评估失败，可能由网络或模型限制导致，请重试。',
           },
         ]
       : []
@@ -264,8 +307,8 @@ export function computeReminders(projectId: number): Reminder[] {
         ]
       : []
 
-  /* 规则五。daysUntil 返回 null（日期格式不对）或 >= 0（就是今天到期，
-     归临期那一档，不算逾期）的都跳过 */
+  /* 任务逾期（规则三）。daysUntil 返回 null（日期格式不对）或 >= 0
+     （就是今天到期，归临期那一档，不算逾期）的都跳过 */
   const overdueTasks: Reminder[] = []
   for (const task of overdue) {
     const days = daysUntil(today, task.due_date)
@@ -300,6 +343,7 @@ export function computeReminders(projectId: number): Reminder[] {
       message: `「${task.title}」已超过 ${staleDays} 天未推进。`,
     })),
     ...manyChanges,
+    ...aiEvaluationFailed,
   ]
 
   return reminders.sort((a, b) => {

@@ -247,7 +247,7 @@ export interface CompletedMilestoneEvidence {
 export interface ReminderEvidence {
   source_id: SourceId             // 触发提醒的任务 / 里程碑 / 快照
   type: 'overdue_milestone' | 'milestone_due_soon' | 'stale_task' | 'overdue_task'
-      | 'review_failed' | 'many_uncommitted_changes'
+      | 'git_collection_failed' | 'many_uncommitted_changes' | 'ai_evaluation_failed'
   level: 'danger' | 'warning'
   title: string
   message: string
@@ -295,7 +295,7 @@ export interface CorrectionEvidence {
 | --- | --- | --- | --- |
 | `task:` | `task:12` | 主键 | `plan_snapshot.tasks`、`plan_snapshot.recently_completed`、提醒 |
 | `milestone:` | `milestone:3` | 主键 | `plan_snapshot.milestones`、`plan_snapshot.recently_completed_milestones`、提醒 |
-| `snapshot:` | `snapshot:57` | 主键 | `latest` / `last_success` / `diff.from` / `diff.to` |
+| `snapshot:` | `snapshot:57` | 主键 | `latest` / `last_success` / `diff.from` / `diff.to`、提醒 |
 | `commit:` | `commit:a1b2c3d` | 提交行的前 7 位（与 M2 `commitKey` 一致，缩写长度不固定） | `diff.commits_added` |
 | `correction:` | `correction:9` | 主键 | `user_corrections` |
 

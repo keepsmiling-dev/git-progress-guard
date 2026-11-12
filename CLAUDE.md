@@ -98,7 +98,7 @@ GitProgressGuard/
 - [x] 错过补跑：启动时若项目距上次定时执行超过 24 小时，后台异步补跑一次；`runningProjects` 防止补跑与到点触发重复采集。
 - [x] 项目编辑接口 `PUT /api/projects/:id`：只更新传入字段；改 `auto_review_enabled` / `cron_expression` / `timezone` 后就地 `initScheduler({ catchUp: false })` 重载，不用重启后端，也不触发补跑。
 - [x] 设置页定时审查接真实数据：开关、频率、执行时间读写 `auto_review_enabled` / `cron_expression`，时区只展示。
-- [x] 规则提醒 `GET /api/projects/:id/reminders`：四条规则（里程碑临期 / 逾期、停滞任务、采集失败、未提交变更过多）实时计算，不落表；总览页「需要处理」卡片接该接口。阈值存在 projects 表三个字段里，设置页「提醒阈值」可改（数字框 + 天数，采集失败可关）。任务的 `PUT` 加「无改动不写库」，避免刷新 `updated_at` 掩盖停滞。
+- [x] 规则提醒 `GET /api/projects/:id/reminders`：六条规则（里程碑临期 / 逾期、停滞任务、任务逾期、Git 采集失败、未提交变更过多、AI 评估不可用）实时计算，不落表；总览页「需要处理」卡片接该接口。阈值存在 projects 表三个字段里，设置页「提醒阈值」可改（数字框 + 天数，采集失败可关）。任务的 `PUT` 加「无改动不写库」，避免刷新 `updated_at` 掩盖停滞。
 - [x] 审查历史：`/report` 列表接 `GET /api/projects/:id/snapshots`（加载 / 失败 / 空三态，时间按今天 / 昨天 / `MM-DD HH:mm` 显示，触发方式与结论都是占位）；`/report/:id` 是单次报告骨架，id 即快照主键。
 - [x] 错误恢复：启动时错过补跑（超过 24 小时）；采集失败落一条 `failed` 快照、不抛异常、不覆盖上一次成功快照的数据，失败原因进 `error_message`。
 

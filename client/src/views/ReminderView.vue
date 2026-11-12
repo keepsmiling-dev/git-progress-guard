@@ -1,10 +1,10 @@
 <template>
-  <!-- 提醒页。左栏是「待处理 / 近期已处理」两张卡片，右栏是「当前提醒规则」。
-       待处理列表接 GET /api/projects/:id/reminders（实时算、不落表），
-       规则卡片读同一个项目的阈值配置。
+  <!-- 提醒页。左栏按 Tab 拆成三个组件（PendingTab / HandledTab / AllTab），
+       右栏是「当前提醒规则」。待处理列表接 GET /api/projects/:id/reminders
+       （实时算、不落表），规则卡片读同一个项目的阈值配置。
 
-       「已处理 / 全部」两个 Tab 还没有持久化数据可读，先给占位；
-       切走时左栏两张卡片一起卸载，右栏规则卡片保持不动。 -->
+       「已处理 / 全部」还没有持久化数据可读，两个组件里给占位；
+       切走时左栏组件卸载，右栏规则卡片保持不动。 -->
 
   <div class="reminder">
     <!-- ---------- 标题区 ---------- -->
@@ -52,103 +52,20 @@
     <!-- ---------- 两栏区 ---------- -->
     <div class="two-columns">
       <!-- ========== 左栏 ========== -->
+      <!-- 三个 Tab 各是一个组件：待处理的数据和重试由本页持有，
+           已处理 / 全部暂时是占位 -->
       <div class="left-column">
-        <template v-if="activeTab === 'pending'">
-          <!-- 待处理列表 -->
-          <section class="block pending-card">
-            <header class="card-header">
-              <h2 class="card-title">待处理</h2>
-            </header>
-
-            <div class="card-body">
-              <!-- 四种状态互斥，按「加载 → 失败 → 空 → 列表」排优先级 -->
-              <div v-if="remindersLoading" class="state">加载中...</div>
-              <div v-else-if="remindersError" class="state state--error">
-                {{ remindersError }}
-              </div>
-              <div v-else-if="reminders.length === 0" class="state state--empty">
-                暂无待处理提醒
-              </div>
-
-              <template v-else>
-                <!-- key 拼上 type：同一个任务可能同时命中「停滞」和「逾期」，
-                     只拿 source_id 会撞 key -->
-                <div
-                  v-for="reminder in reminders"
-                  :key="`${reminder.type}:${reminder.source_id}`"
-                  class="reminder-item"
-                >
-                  <span
-                    class="reminder-dot"
-                    :class="`reminder-dot--${reminder.level}`"
-                  ></span>
-
-                  <div class="reminder-main">
-                    <div class="reminder-head">
-                      <span class="reminder-title">{{ reminderTitle(reminder) }}</span>
-                      <span
-                        class="reminder-tag"
-                        :class="`reminder-tag--${reminder.level}`"
-                      >
-                        {{ TAG_TEXT[reminder.level] }}
-                      </span>
-                    </div>
-                    <p class="reminder-message">{{ reminder.message }}</p>
-                  </div>
-
-                  <!-- 采集失败给「重试」，其余提醒（含逾期）给「标记已处理」。
-                       后者还没有后端状态可写，只弹提示 -->
-                  <button
-                    v-if="reminder.type === 'review_failed'"
-                    type="button"
-                    class="btn btn--ghost reminder-action"
-                    :disabled="retrying"
-                    @click="handleRetry"
-                  >
-                    {{ retrying ? '重试中…' : '重试' }}
-                  </button>
-                  <button
-                    v-else
-                    type="button"
-                    class="btn btn--ghost reminder-action"
-                    @click="handleMarkHandled"
-                  >
-                    标记已处理
-                  </button>
-                </div>
-              </template>
-            </div>
-          </section>
-
-          <!-- 近期已处理。后端还没有「已处理」表，先按设计图放两行假数据 -->
-          <section class="block handled-card">
-            <header class="card-header">
-              <h2 class="card-title">近期已处理</h2>
-            </header>
-
-            <div class="card-body">
-              <div
-                v-for="item in handledPlaceholders"
-                :key="item"
-                class="handled-item"
-              >
-                <span class="handled-dot"></span>
-                <span class="handled-title">{{ item }}</span>
-                <span class="handled-status">已处理</span>
-              </div>
-            </div>
-          </section>
-        </template>
-
-        <!-- 已处理 / 全部：没有持久化数据，先做占位 -->
-        <section v-else class="block placeholder-card">
-          <div class="card-body placeholder-body">
-            <span class="placeholder-title">功能开发中</span>
-            <span class="placeholder-hint">
-              已处理提醒的历史记录将在后续版本提供。
-            </span>
-          </div>
-        </section>
+        <PendingTab
+          v-if="activeTab === 'pending'"
+          :reminders="reminders"
+          :loading="remindersLoading"
+          :error="remindersError"
+          :project-name="projectName"
+          :retrying="retrying"
+          @retry="handleRetry"
+        />
+        <HandledTab v-else-if="activeTab === 'handled'" />
+        <AllTab v-else />
       </div>
 
       <!-- ========== 右栏 ========== -->
@@ -207,6 +124,9 @@ import { getProjects, type Project } from '@/api/projects'
 import { getReminders, type Reminder } from '@/api/reminders'
 import { runReview } from '@/api/snapshots'
 import { useProjectStore } from '@/stores/project'
+import PendingTab from '@/components/reminder/PendingTab.vue'
+import HandledTab from '@/components/reminder/HandledTab.vue'
+import AllTab from '@/components/reminder/AllTab.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -265,20 +185,9 @@ const reminders = ref<Reminder[]>([])
 const remindersLoading = ref(true)
 const remindersError = ref('')
 
-/* 列表主文本：「项目名 · 提醒标题」。项目配置没回来或取不到时只显示标题，
-   不补破折号——标题本身已经把这一行填上了 */
+/* 列表主文本「项目名 · 提醒标题」由 PendingTab 拼，这里只把项目名传下去。
+   项目配置没回来或取不到时传空串，子组件只显示标题 */
 const projectName = computed(() => project.value?.name ?? '')
-
-function reminderTitle(reminder: Reminder): string {
-  return [projectName.value, reminder.title].filter((part) => part !== '').join(' · ')
-}
-
-/* 标签文案只看 level：danger 的红点对应「审查异常」，
-   warning 的黄点对应「计划风险」。和设计图一致，不再按 type 细分 */
-const TAG_TEXT: Record<Reminder['level'], string> = {
-  danger: '审查异常',
-  warning: '计划风险',
-}
 
 async function loadReminders(): Promise<void> {
   remindersLoading.value = true
@@ -340,31 +249,15 @@ async function handleRetry(): Promise<void> {
   showToast({ message: result, className: 'reminder-toast' })
 }
 
-/* 「标记已处理 / 全部标记已读」还没有对应的表可写，只给提示。
-   不在这里偷偷从列表里删掉那一行：刷新后又会回来，
-   反而让人以为标记没生效 */
-function handleMarkHandled(): void {
-  showToast({ message: '已标记', className: 'reminder-toast' })
-}
-
+/* 「全部标记已读」还没有对应的表可写，只给提示。
+   行内的「标记已处理」在 PendingTab 里，理由同上 */
 function handleMarkAllRead(): void {
   showToast({ message: '已全部标记已读', className: 'reminder-toast' })
 }
-
-/* ---------- 近期已处理（占位） ---------- */
-/* 两行假数据按设计图的形式拼上项目名；后端有已处理表之后整段替换 */
-const handledPlaceholders = computed(() => [
-  `${projectName.value || '当前项目'} · 完善登录接口`,
-  `${projectName.value || '当前项目'} · 更新部署脚本`,
-])
 </script>
 
 <style scoped lang="scss">
 @use '@/styles/variables' as *;
-
-/* 待处理行里「标签」和「操作按钮」共用的高度。
-   两者在同一行、要看起来平行，写成一个数就不会一边改了另一边没跟上 */
-$reminder-action-height: 28px;
 
 /* 注意：这里不写 padding。外层的 .content（MainLayout）已经有
    $content-padding 的 24px 内边距 */
@@ -528,28 +421,10 @@ $reminder-action-height: 28px;
   border-radius: 6px;
 }
 
-/* 左栏两张卡片固定高度，内容超出时由 .card-body 内部滚动（它已经设了
-   overflow-y: auto）。不跟着视口伸缩：窗口变高时不会把两行摘要撑成一大片
-   空白，变矮时也不会把待处理列表压到只剩一条。
-   380px 大约放得下 5 条提醒；近期已处理是摘要，150px 够两条 */
-.pending-card {
-  flex: 0 0 auto;
-  height: 240px;
-}
-
-.handled-card {
-  flex: 0 0 auto;
-  height: 240px;
-}
-
 /* 右栏只有一张卡片，高度由三条规则的内容决定，不跟着左栏拉满整列。
    flex: 0 0 auto 同时压掉 basis 和 grow：basis 用内容高度，不参与剩余高度分配 */
 .rules-card {
   flex: 0 0 auto;
-}
-
-.placeholder-card {
-  flex: 1;
 }
 
 .card-header {
@@ -597,187 +472,6 @@ $reminder-action-height: 28px;
 
 .state--error {
   color: $color-danger;
-}
-
-.state--empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  text-align: center;
-}
-
-/* ---------- 待处理列表 ---------- */
-/* 上下 14px、左右 16px（左右与 .card-header 的标题左边缘对齐）。
-   高度由内容定，条数多了在 .card-body 里滚 */
-.reminder-item {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 14px 16px;
-
-  /* 行间分割线用伪元素画：border 会把每行顶高 1px，行数多了会累积出偏差 */
-  & + &::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 16px;
-    left: 16px;
-    height: 1px;
-    background: $color-border;
-  }
-}
-
-/* 圆点只表示严重程度，颜色和旁边的主文本无关。
-   margin-top 11px 是为了对准标题文字的中线：标题行高 18px，
-   在 $reminder-action-height (28px) 的标题行里垂直居中后从第 5px 开始，
-   中线在 14px；圆点高 6px，往上退一半就是 11px */
-.reminder-dot {
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  margin-top: 11px;
-  border-radius: 50%;
-}
-
-.reminder-dot--danger {
-  background: $color-danger;
-}
-
-.reminder-dot--warning {
-  background: $color-warning;
-}
-
-/* 主文本 + 标签的容器。min-width: 0 是标题折行、按钮不被挤出去的前提 */
-.reminder-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.reminder-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.reminder-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-  color: $color-text-primary;
-}
-
-/* 右侧标签。白底卡片上的一小块浅色底 + 同色系深字。
-   高度取按钮那一档，和右侧「重试 / 标记已处理」在一条水平线上；
-   inline-flex + 居中让 11px 的文字在这个高度里垂直居中 */
-.reminder-tag {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  height: $reminder-action-height;
-  padding: 0 8px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  border-radius: 4px;
-}
-
-.reminder-tag--danger {
-  color: $color-danger;
-  background: $color-danger-light;
-}
-
-.reminder-tag--warning {
-  color: $color-warning;
-  background: $color-warning-light;
-}
-
-/* 副文本。左缩进 16px = 圆点 6px + 间距 10px，正好和标题文字左边缘对齐 */
-.reminder-message {
-  margin: 4px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: $color-text-secondary;
-  word-break: break-word;
-}
-
-/* 行内操作按钮。比页面级 32px 按钮矮一档，避免一行里按钮比文字重。
-   高度和上面的 .reminder-tag 共用一个变量，两者才真正平行 */
-.reminder-action {
-  height: $reminder-action-height;
-  padding: 0 12px;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-/* ---------- 近期已处理 ---------- */
-.handled-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-
-  & + &::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 16px;
-    left: 16px;
-    height: 1px;
-    background: $color-border;
-  }
-}
-
-.handled-dot {
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: $color-success;
-}
-
-.handled-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  color: $color-text-primary;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.handled-status {
-  flex: 0 0 auto;
-  font-size: 12px;
-  color: $color-text-secondary;
-}
-
-/* ---------- 占位 Tab ---------- */
-.placeholder-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 240px;
-  text-align: center;
-}
-
-.placeholder-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: $color-text-primary;
-}
-
-.placeholder-hint {
-  font-size: 12px;
-  color: $color-text-secondary;
 }
 
 /* ---------- 当前提醒规则 ---------- */
@@ -845,23 +539,12 @@ $reminder-action-height: 28px;
     }
   }
 
-  /* 卡片高度交还内容：桌面那套固定高度（以及 rules 的 flex）在窄屏全部撤掉，
-     否则 380px / 150px 会原样保留，窄屏也是死的 */
-  .pending-card,
-  .handled-card,
-  .rules-card,
-  .placeholder-card {
+  /* 右栏规则卡片高度交还内容：桌面那套 flex 在窄屏撤掉。
+     左栏各 Tab 的卡片高度由各自的组件负责（scoped 样式到不了子组件内部） */
+  .rules-card {
     flex: none;
     height: auto;
     min-height: 0;
-  }
-
-  /* 提醒条数不由页面控制：整页滚动时全铺出来会把下面的卡片推很远，
-     所以内容区单独限高、内部滚动（同总览页「需要处理」卡片） */
-  .pending-card {
-    .card-body {
-      max-height: 60vh;
-    }
   }
 }
 
@@ -876,23 +559,6 @@ $reminder-action-height: 28px;
     /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节） */
     padding-bottom: 0;
     min-height: 44px;
-  }
-
-  .reminder-item {
-    /* 标签和按钮在窄屏上折到第二行，主文本独占一行 */
-    flex-wrap: wrap;
-  }
-
-  .reminder-main {
-    /* 圆点 + 主文本占满第一行剩余宽度；按钮换行后跑到行尾 */
-    flex: 1 1 calc(100% - 16px);
-  }
-
-  .reminder-action {
-    /* 触控目标和行内按钮一起放大；靠右对齐，和上方的标签同一侧 */
-    height: 44px;
-    margin-left: auto;
-    padding: 0 16px;
   }
 
   .rule {

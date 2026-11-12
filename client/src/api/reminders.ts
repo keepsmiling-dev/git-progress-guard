@@ -17,7 +17,7 @@ export interface Reminder {
      （格式见 docs/Agent设计规范.md 2.4） */
   source_id: string
   /* 规则类型：overdue_milestone / milestone_due_soon / stale_task / overdue_task /
-     review_failed / many_uncommitted_changes。
+     git_collection_failed / many_uncommitted_changes / ai_evaluation_failed。
      写 string 而不是字面量的联合：多加一条规则时后端先上、前端后跟，
      写成联合类型也不会在运行时拦下新值，只会让前端以为只有这几种。
      真要按类型分支时再按字面量判 */

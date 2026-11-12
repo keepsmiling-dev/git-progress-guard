@@ -229,8 +229,9 @@ export interface ReminderEvidence {
     | 'milestone_due_soon'
     | 'stale_task'
     | 'overdue_task'
-    | 'review_failed'
+    | 'git_collection_failed'
     | 'many_uncommitted_changes'
+    | 'ai_evaluation_failed'
   level: 'danger' | 'warning'
   title: string
   message: string
