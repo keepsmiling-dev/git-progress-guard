@@ -105,6 +105,16 @@ export const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  {
+    /* 打印页刻意不挂 MainLayout：没有侧栏、顶栏和底部导航，
+       整页只有报告正文，另存为 PDF 时不会有导航跟着进文件。
+       地址里的 id 是 review.id（报告主键），和 GET /api/reviews/:id/export
+       一致——不是 /report/:id 的快照 id，别把两者混用 */
+    path: '/print/:id',
+    name: 'print',
+    component: () => import('@/views/PrintView.vue'),
+    meta: { title: '打印报告' },
+  },
 ]
 
 const router = createRouter({

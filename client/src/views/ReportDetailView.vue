@@ -61,17 +61,48 @@
           >
             反馈结论
           </button>
-          <!-- 导出当前这份报告。还没有 review（加载中 / 接口失败 / 这条快照
-               没评估过）时没有可导出的对象，置灰——地址里的快照 id 和后端
-               要的 review id 不是一回事，拼错了只会下到一份别的报告 -->
-          <button
-            type="button"
-            class="btn btn--ghost"
-            :disabled="review === null"
-            @click="handleExport"
-          >
-            导出
-          </button>
+          <!-- 导出当前这份报告，两个出口共用一个 review id：Markdown 直接
+               下载文件，PDF 打开 /print/:id 由浏览器另存。
+               还没有 review（加载中 / 接口失败 / 这条快照没评估过）时没有
+               可导出的对象，整个菜单置灰——地址里的快照 id 和后端要的
+               review id 不是一回事，拼错了只会下到一份别的报告 -->
+          <div ref="exportMenuRef" class="export-menu">
+            <button
+              ref="exportTriggerRef"
+              type="button"
+              class="btn btn--ghost"
+              :disabled="review === null"
+              :aria-expanded="exportMenuOpen"
+              aria-haspopup="true"
+              @click="toggleExportMenu"
+            >
+              导出
+              <span
+                class="export-caret"
+                :class="{ 'export-caret--open': exportMenuOpen }"
+                aria-hidden="true"
+              ></span>
+            </button>
+
+            <!-- 原生 popup 而不是 van-dropdown-menu：那个组件是一条自带
+                 高度的菜单栏，塞进标题区会和旁边 32px 的 .btn 对不齐 -->
+            <div v-if="exportMenuOpen" class="export-menu-list">
+              <button
+                type="button"
+                class="export-menu-item"
+                @click="chooseExportMarkdown"
+              >
+                导出 Markdown
+              </button>
+              <button
+                type="button"
+                class="export-menu-item"
+                @click="chooseExportPdf"
+              >
+                导出 PDF
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </header>
@@ -504,6 +535,57 @@ function goToLatest(): void {
 }
 
 /* ---------- 导出报告（FR-11） ---------- */
+/* 两个出口：Markdown 走后端导出接口直接下载文件；PDF 打开打印页
+   /print/:id，由浏览器「打印 → 另存为 PDF」生成。
+   两个路径里的 id 都是 review.id（报告主键），不是路由里的快照 id。
+
+   下拉用原生实现而不是 van-dropdown-menu：那个组件是一条自带高度的
+   菜单栏，和标题区旁边 32px 的 .btn 不是一套视觉，覆盖变量比手写还长 */
+
+const exportMenuOpen = ref(false)
+const exportMenuRef = ref<HTMLElement | null>(null)
+const exportTriggerRef = ref<HTMLButtonElement | null>(null)
+
+/* 点空白处收起。挂在 pointerdown 而不是 click：click 会等到鼠标松开，
+   期间就点中了菜单下面的元素。菜单和按钮都在 exportMenuRef 里，
+   点它们不算「外面」——否则点触发按钮会先被这里关掉，再被 click 打开 */
+function handleOutsidePointerDown(event: PointerEvent): void {
+  const root = exportMenuRef.value
+  if (root !== null && event.target instanceof Node && root.contains(event.target)) {
+    return
+  }
+  exportMenuOpen.value = false
+}
+
+/* Esc 收起，并把焦点还给触发按钮，键盘用户不会停在已经消失的菜单里 */
+function handleMenuKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  exportMenuOpen.value = false
+  exportTriggerRef.value?.focus()
+}
+
+function toggleExportMenu(): void {
+  if (review.value === null) return
+  exportMenuOpen.value = !exportMenuOpen.value
+}
+
+/* 监听只在菜单打开期间挂：常驻的话页面其它地方的点击都要走一遍判断 */
+watch(exportMenuOpen, (open) => {
+  if (open) {
+    document.addEventListener('pointerdown', handleOutsidePointerDown)
+    document.addEventListener('keydown', handleMenuKeydown)
+  } else {
+    document.removeEventListener('pointerdown', handleOutsidePointerDown)
+    document.removeEventListener('keydown', handleMenuKeydown)
+  }
+})
+
+/* 组件卸载（跳去别的页面）时菜单可能还开着，监听得跟着撤掉 */
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', handleOutsidePointerDown)
+  document.removeEventListener('keydown', handleMenuKeydown)
+})
+
 /* 后端 GET /api/reviews/:id/export 直接回 .md，并带了
    Content-Disposition: attachment——浏览器收到就会下载，不渲染页面。
    前端只负责把请求发出去，不在这一层拼 Markdown：报告的排版、时区换算、
@@ -533,6 +615,34 @@ function handleExport(): void {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
+}
+
+/* 选完就收起菜单。两个入口都先关菜单再干活：下载和开新窗口都是异步的，
+   菜单留在原地会像没点中 */
+function chooseExportMarkdown(): void {
+  exportMenuOpen.value = false
+  handleExport()
+}
+
+/* 打印页（/print/:id）不套 MainLayout，打开就是干净的正文。
+   这里不用 <a target="_blank">：那会绕开弹窗拦截的判断，也不便以后
+   换成新窗口尺寸。地址用 router.resolve 拼——直接写 '/print/…' 在
+   部署到子路径（BASE_URL 不是 /）时会指到站外去 */
+function chooseExportPdf(): void {
+  exportMenuOpen.value = false
+
+  const reviewId = review.value?.id
+  if (reviewId === undefined) {
+    showToast('本次审查还没有可导出的报告')
+    return
+  }
+
+  const { href } = router.resolve({
+    name: 'print',
+    params: { id: String(reviewId) },
+  })
+  /* noopener：新窗口拿不到 window.opener，打印页就不必信任来路 */
+  window.open(href, '_blank', 'noopener')
 }
 
 /* ---------- 结论卡片 ---------- */
@@ -1208,6 +1318,71 @@ const sourceRows = computed<SourceRow[]>(() => {
   &:disabled {
     cursor: not-allowed;
     opacity: 0.55;
+  }
+}
+
+/* ---------- 导出菜单 ---------- */
+/* 外层只负责定位，视觉全在触发按钮（复用 .btn）和菜单项上 */
+.export-menu {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+/* 下拉箭头：CSS 三角形，跟着 currentcolor 走，不额外引图标 */
+.export-caret {
+  width: 0;
+  height: 0;
+  margin-left: 6px;
+  border-top: 4px solid currentcolor;
+  border-right: 4px solid transparent;
+  border-left: 4px solid transparent;
+  transition: transform 0.15s ease;
+
+  &--open {
+    transform: rotate(180deg);
+  }
+}
+
+.export-menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 168px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid $color-border;
+  border-radius: 8px;
+  /* 和页面里其他浮层（提示气泡 / 顶部 toast）同一档投影 */
+  box-shadow: 0 8px 24px rgba($color-text-primary, 0.12);
+}
+
+.export-menu-item {
+  display: block;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+  /* button 默认用系统 UI 字体，中文会和页面其他文字不一致（同 .btn） */
+  font-family: inherit;
+  text-align: left;
+  color: $color-text-primary;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+
+  /* 只在真有指针设备的桌面给悬停反馈；移动端没有 hover（CLAUDE.md 第六点五节） */
+  @media (hover: hover) {
+    &:hover {
+      background: $color-bg-page;
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid rgba($color-primary, 0.4);
+    outline-offset: -2px;
   }
 }
 
@@ -1915,6 +2090,12 @@ const sourceRows = computed<SourceRow[]>(() => {
   .page-header-actions {
     /* 换行后按钮贴左，不再被挤到标题右边 */
     width: 100%;
+  }
+
+  /* 下拉项按在手指上，触控目标抬到 44px（CLAUDE.md 第六点五节）。
+     触发按钮沿用页面统一的 32px .btn，不单独改 */
+  .export-menu-item {
+    height: 44px;
   }
 
   /* 窄屏上说明和按钮挤不进一行，上下排；按钮贴左，
