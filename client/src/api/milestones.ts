@@ -27,6 +27,10 @@ export interface Milestone {
      只会静默对不上（同 tasks.ts 的 status） */
   status: string
   done_criteria: string | null
+  /* 改成 done 的时刻（UTC），口径同 tasks.completed_at：
+     只有 not done → done 这一次状态迁移会写它，撤回完成时清回 NULL。
+     时间线的「已完成」梯队按它倒序排，老库里已完成但没有这一列的读出来是 null */
+  completed_at: string | null
   created_at: string
   updated_at: string
 }

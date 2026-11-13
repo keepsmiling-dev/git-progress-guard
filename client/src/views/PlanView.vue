@@ -63,7 +63,14 @@
         ref="tasksTab"
         :project-id="projectId"
       />
-      <TimelineTab v-else-if="activeTab === 'timeline'" />
+      <!-- 时间线自己拉里程碑和任务两个接口；「查看详情」落到任务与里程碑 Tab，
+           因为里程碑的编辑入口在那里 -->
+      <TimelineTab
+        v-else-if="activeTab === 'timeline'"
+        :project-id="projectId"
+        :timezone="projectTimezone"
+        @view-detail="activeTab = 'tasks'"
+      />
       <!-- 最后一条用 v-else 而不是 v-else-if="activeTab === 'changes'"：
            activeTab 的类型是 TabName 这个三值联合，前两个排掉之后
            剩下的必然是 changes。写成 v-else-if 反而多一处会写错的地方 -->
@@ -82,12 +89,19 @@ import TimelineTab from '@/components/plan/TimelineTab.vue'
 import { useProjectStore } from '@/stores/project'
 
 /* 页面级项目上下文：从地址的 /projects/:id 取，store 只做兜底。
-   三个 Tab 里只有任务与里程碑要请求接口，id 以 prop 往下传，
+   任务与里程碑、时间线两个 Tab 各自请求接口，id 以 prop 往下传，
    子组件不再自己去读 store——这一页显示哪个项目由路由决定 */
 const route = useRoute()
 const projectStore = useProjectStore()
 const projectId = computed(
   () => Number(route.params.id) || projectStore.currentProjectId,
+)
+
+/* 时间线的日期和「还剩几天」要按项目时区算（铁律 9）。
+   项目列表已经由侧栏（MainLayout）拉过一份，这里直接取，不多打一次接口。
+   还没拉回来时是 undefined，时间线退回浏览器本地时区 */
+const projectTimezone = computed(
+  () => projectStore.projects.find((item) => item.id === projectId.value)?.timezone,
 )
 
 /* Tab 名用英文标识符存、中文放 label，界面只展示 label

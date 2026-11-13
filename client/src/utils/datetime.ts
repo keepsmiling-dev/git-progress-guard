@@ -26,8 +26,11 @@ export function parseUtc(value: string): Date | null {
   return Number.isNaN(ms) ? null : new Date(ms)
 }
 
-/* 某个时刻在指定时区里的年月日时分 */
-export function zoneDateTime(date: Date, timeZone: string): ZoneDateTime {
+/* 某个时刻在指定时区里的年月日时分。
+   timeZone 允许 undefined：计划页的时间线在项目数据回来之前没有时区可传，
+   这种时候按浏览器本地时区算——传 undefined 给 Intl 就是这个效果，
+   比让调用方自己写一套兜底少一处重复 */
+export function zoneDateTime(date: Date, timeZone: string | undefined): ZoneDateTime {
   const options: Intl.DateTimeFormatOptions = {
     year: 'numeric',
     month: 'numeric',
