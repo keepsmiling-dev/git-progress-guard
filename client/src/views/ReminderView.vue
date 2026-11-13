@@ -12,7 +12,9 @@
       <div class="page-header-row">
         <h1 class="page-title">提醒</h1>
 
-        <div class="page-header-actions">
+        <!-- 「全部」Tab 的工具栏里有自己的「全部标记已读」，
+             这里只给另外两个 Tab 留着，免得同一页出现两个同名按钮 -->
+        <div v-if="activeTab !== 'all'" class="page-header-actions">
           <button
             type="button"
             class="btn btn--ghost"
@@ -45,23 +47,6 @@
       >
         {{ tab.label }}
       </button>
-    </div>
-
-    <!-- ---------- 筛选栏 ---------- -->
-    <!-- 搜索和筛选都交给后端：三个 Tab 的列表、角标用的是同一组条件 -->
-    <div class="filters">
-      <input
-        v-model="keyword"
-        type="search"
-        class="filter-input"
-        placeholder="搜索提醒标题"
-        aria-label="搜索提醒标题"
-      />
-      <select v-model="timeRange" class="filter-select" aria-label="时间范围">
-        <option value="">全部时间</option>
-        <option value="7d">最近 7 天</option>
-        <option value="30d">最近 30 天</option>
-      </select>
     </div>
 
     <!-- ---------- Tab 内容区 ---------- -->
@@ -100,11 +85,16 @@
         :loading="remindersLoading"
         :error="remindersError"
         :project-name="projectName"
+        :project-id="projectId"
         :timezone="projectTimezone"
         :resolving-id="resolvingId"
         :reverting-id="revertingId"
+        :batch-resolving="batchResolving"
+        :marking-all="markingAll"
         @resolve="handleResolve"
         @revert="handleRevert"
+        @batch-resolve="handleBatchResolve"
+        @mark-all-read="handleMarkAllRead"
       />
     </div>
   </div>
@@ -519,39 +509,6 @@ async function handleMarkAllRead(): Promise<void> {
   }
 }
 
-/* ---------- 筛选栏 ---------- */
-.filters {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 12px;
-}
-
-.filter-input,
-.filter-select {
-  height: 32px;
-  padding: 0 12px;
-  font-size: 13px;
-  font-family: inherit;
-  color: $color-text-primary;
-  background: $color-bg-page;
-  border: 1px solid $color-border;
-  border-radius: 6px;
-}
-
-.filter-input {
-  flex: 1;
-  min-width: 0;
-
-  &::placeholder {
-    color: $color-text-disabled;
-  }
-}
-
-.filter-select {
-  flex: 0 0 auto;
-  cursor: pointer;
-}
-
 /* ---------- Tab 内容区 ---------- */
 /* 每个 Tab 组件自己决定内部布局（「待处理」是左右两栏 + 规则卡片，
    「已处理」是整宽时间线）。这里只把它们撑满筛选栏以下的高度 */
@@ -588,16 +545,6 @@ async function handleMarkAllRead(): Promise<void> {
     /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节） */
     padding-bottom: 0;
     min-height: 44px;
-  }
-
-  /* 搜索框和下拉在窄屏上各占一行，输入区不被下拉挤到只剩一半 */
-  .filters {
-    flex-direction: column;
-  }
-
-  .filter-input,
-  .filter-select {
-    height: 44px;
   }
 }
 </style>
