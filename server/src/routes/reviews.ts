@@ -4,6 +4,7 @@ import type { Evaluation } from '../agent/schema'
 import type { StoredEvidenceItem } from '../agent/subtext'
 import type { DataScope } from '../agent/types'
 import { isProjectReviewing } from '../jobs/scheduler'
+import { formatReviewToMarkdown, type MarkdownReview } from '../utils/exporter'
 import { badRequest, parseId, requireProject } from '../utils/http'
 import { runReview } from '../utils/review'
 
@@ -138,13 +139,26 @@ function parseJsonColumn<T>(raw: string | null): T | null {
 /* action_items 对老行回退到 next_actions：v3.0 之前的评估把建议存在那一列，
    结构完全相同（action / target / target_id），报告页不该因为升级了一版提示词
    就看不到历史报告的待办。next_actions 不对外返回，响应体只跟当前的
-   Evaluation 契约走，少一个「有时有、有时没有」的字段 */
+   Evaluation 契约走，少一个「有时有、有时没有」的字段。
+
+   导出接口也走这一个函数：回退规则只写一遍，报告页和导出的 .md
+   不会出现「页面有行动项、文件里没有」这种对不上的情况 */
+function parseActionItems(
+  row: Pick<ReviewRow, 'action_items' | 'next_actions'>
+): Evaluation['action_items'] | null {
+  return (
+    parseJsonColumn<Evaluation['action_items']>(row.action_items) ??
+    parseJsonColumn<Evaluation['action_items']>(row.next_actions)
+  )
+}
+
 function toReviewResponse(
   row: ReviewRow,
   leaf: ReviewLeaf,
   projectName: string
 ): ReviewResponse {
-  const { next_actions: legacyActions, ...rest } = row
+  /* next_actions 只用于回退，不对外返回：拆出来是为了让 ...rest 里没有它 */
+  const { next_actions: _legacyActions, ...rest } = row
 
   return {
     ...rest,
@@ -152,9 +166,7 @@ function toReviewResponse(
     evidence: parseJsonColumn<StoredEvidenceItem[]>(row.evidence),
     risks: parseJsonColumn<Evaluation['risks']>(row.risks),
     summary_advice: row.summary_advice,
-    action_items:
-      parseJsonColumn<Evaluation['action_items']>(row.action_items) ??
-      parseJsonColumn<Evaluation['action_items']>(legacyActions),
+    action_items: parseActionItems(row),
     confidence: parseJsonColumn<Evaluation['confidence']>(row.confidence),
     data_scope: parseJsonColumn<DataScope[]>(row.data_scope),
     latest_leaf_review_id: leaf.id,
@@ -447,6 +459,116 @@ snapshotReportsRouter.get('/:snapshotId/review', (req, res) => {
     id: snapshot.project_id,
     name: snapshot.project_name,
   })
+})
+
+/* ---------- 导出单份报告（FR-11） ---------- */
+
+/* 报告导出按 review id 取，不按快照：同一份快照上可能挂多条评估
+   （重试、反馈重评），用户要导的是眼前这一份。地址不带项目，
+   项目名和时区从 reviews.project_id JOIN 回来——前端手上只有报告 id，
+   项目名不能靠它再拼一次请求去查。
+
+   timezone 一起带出来，交给 formatReviewToMarkdown 把 created_at
+   从 UTC 转成项目时区的本地时间（铁律 9）；不传的话导出件会标成 UTC，
+   和报告页显示的时间对不上 */
+interface ExportReviewRow {
+  id: number
+  ai_status: string | null
+  title: string | null
+  summary: string | null
+  summary_advice: string | null
+  next_actions: string | null
+  evidence: string | null
+  risks: string | null
+  action_items: string | null
+  confidence: string | null
+  error_message: string | null
+  created_at: string
+  project_name: string
+  project_timezone: string | null
+}
+
+const selectReviewForExport = db.prepare(`
+  SELECT r.id, r.ai_status, r.title, r.summary, r.summary_advice,
+         r.next_actions, r.evidence, r.risks, r.action_items,
+         r.confidence, r.error_message, r.created_at,
+         p.name AS project_name, p.timezone AS project_timezone
+  FROM reviews r
+  JOIN projects p ON p.id = r.project_id
+  WHERE r.id = ?
+`)
+
+/* 库里的 JSON 列还原成结构，行形状收窄成导出器真正读的字段。
+   和报告接口共用 parseActionItems 的 next_actions 回退，
+   页面有的行动项导出件里一定有 */
+function toMarkdownReview(row: ExportReviewRow): MarkdownReview {
+  return {
+    id: row.id,
+    created_at: row.created_at,
+    ai_status: row.ai_status,
+    title: row.title,
+    summary: row.summary,
+    summary_advice: row.summary_advice,
+    error_message: row.error_message,
+    evidence: parseJsonColumn<StoredEvidenceItem[]>(row.evidence),
+    risks: parseJsonColumn<Evaluation['risks']>(row.risks),
+    action_items: parseActionItems(row),
+    confidence: parseJsonColumn<Evaluation['confidence']>(row.confidence),
+  }
+}
+
+/* GET /api/reviews/:id/export
+
+   直接回 Markdown 文件流，前端用一个 <a href> 就能触发浏览器下载
+   （方案 A）：不用先 fetch 成字符串再拼 Blob，也就没有读取响应体
+   和文件名那一圈事。本地单人使用，接口本来就不鉴权。
+
+   挂在 /api/reviews 而不是 /api/projects/:projectId 下：导出件本身
+   就是一份完整报告，地址带上项目反而要求调用方先知道报告属于哪个项目，
+   而报告页手上只有 review id。
+
+   Content-Type 带 charset=utf-8：文件里有中文和 emoji，少了这一句
+   某些系统会按 latin-1 猜编码，打开是一堆问号。Content-Disposition
+   用 attachment 强制下载，不在浏览器里直接渲染。 */
+export const reviewExportRouter = Router()
+
+reviewExportRouter.get('/:id/export', (req, res) => {
+  const reviewId = parseId(req.params.id)
+
+  /* 非正整数和查不到走同一个 404：id 是自增主键，0 / 负数 / 小数
+     不可能对应任何一行，对用户来说都是「这份报告不存在」，
+     没必要多开一条 400 的分支 */
+  if (reviewId === null) {
+    res.status(404).json({ error: '报告不存在' })
+    return
+  }
+
+  try {
+    const row = selectReviewForExport.get(reviewId) as
+      | ExportReviewRow
+      | undefined
+
+    if (row === undefined) {
+      res.status(404).json({ error: '报告不存在' })
+      return
+    }
+
+    const markdown = formatReviewToMarkdown(
+      toMarkdownReview(row),
+      row.project_name,
+      row.project_timezone
+    )
+
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8')
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="review-${row.id}.md"`
+    )
+    res.send(markdown)
+  } catch (err) {
+    console.error('GET /api/reviews/:id/export failed:', err)
+    res.status(500).json({ error: '导出报告失败' })
+  }
 })
 
 export default router

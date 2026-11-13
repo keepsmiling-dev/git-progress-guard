@@ -61,7 +61,17 @@
           >
             反馈结论
           </button>
-          <button type="button" class="btn btn--ghost">导出</button>
+          <!-- 导出当前这份报告。还没有 review（加载中 / 接口失败 / 这条快照
+               没评估过）时没有可导出的对象，置灰——地址里的快照 id 和后端
+               要的 review id 不是一回事，拼错了只会下到一份别的报告 -->
+          <button
+            type="button"
+            class="btn btn--ghost"
+            :disabled="review === null"
+            @click="handleExport"
+          >
+            导出
+          </button>
         </div>
       </div>
     </header>
@@ -323,6 +333,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NoteTip from '@/components/common/NoteTip.vue'
 import CorrectionDialog from '@/components/report/CorrectionDialog.vue'
+import { API_ORIGIN } from '@/api/config'
 import type { CorrectionResult } from '@/api/corrections'
 import { getReviewBySnapshot, type Review } from '@/api/reviews'
 import { getTasks, type Task } from '@/api/tasks'
@@ -490,6 +501,38 @@ function goToLatest(): void {
     params: { id: String(link.snapshotId) },
     query: { review: String(link.reviewId) },
   })
+}
+
+/* ---------- 导出报告（FR-11） ---------- */
+/* 后端 GET /api/reviews/:id/export 直接回 .md，并带了
+   Content-Disposition: attachment——浏览器收到就会下载，不渲染页面。
+   前端只负责把请求发出去，不在这一层拼 Markdown：报告的排版、时区换算、
+   NULL 字段的兜底都在 server/src/utils/exporter.ts 里，导出件和页面
+   看的是同一份数据，不该有两套排版逻辑。
+
+   要点：
+   - 路径里的 id 是 review.id（报告主键），不是路由里的快照 id。同一条
+     快照可能有多次评估，用快照 id 拼会下到别的报告或 404
+   - 动态 <a> + click，不用 window.open：新窗口会被弹窗拦截，
+     移动端还可能跳出浏览器
+   - download 属性只兜底文件名——跨源请求浏览器会忽略它，
+     真正的文件名来自后端的 Content-Disposition */
+function handleExport(): void {
+  const reviewId = review.value?.id
+
+  /* 按钮在 review 为 null 时已经置灰，这里再挡一次：状态可能在点击的
+     瞬间切换（比如加载失败），不能拼出一个 /api/reviews/undefined/export */
+  if (reviewId === undefined) {
+    showToast('本次审查还没有可导出的报告')
+    return
+  }
+
+  const link = document.createElement('a')
+  link.href = `${API_ORIGIN}/api/reviews/${reviewId}/export`
+  link.setAttribute('download', `review-${reviewId}.md`)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
 }
 
 /* ---------- 结论卡片 ---------- */
