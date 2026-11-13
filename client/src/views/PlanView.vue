@@ -73,8 +73,9 @@
       />
       <!-- 最后一条用 v-else 而不是 v-else-if="activeTab === 'changes'"：
            activeTab 的类型是 TabName 这个三值联合，前两个排掉之后
-           剩下的必然是 changes。写成 v-else-if 反而多一处会写错的地方 -->
-      <ChangeLogTab v-else />
+           剩下的必然是 changes。写成 v-else-if 反而多一处会写错的地方。
+           变更记录按项目时区分「今天 / 昨天」并展示提交时间（铁律 9） -->
+      <ChangeLogTab v-else :project-id="projectId" :timezone="projectTimezone" />
     </div>
   </div>
 </template>

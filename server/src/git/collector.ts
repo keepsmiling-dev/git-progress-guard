@@ -82,6 +82,40 @@ export interface GitDashboardResult {
   error: string | null
 }
 
+/* 详情页「Git 状态」的聚合结果里，一条提交的明细（变更记录页用）。
+   status 保留 git 的单字母状态码：M / A / D / R / C / T / U …
+   不在这里翻成中文或改写成 modified 这类词——展示层要按自己的枚举映射，
+   在这里翻一次等于把 git 的原始语义丢掉一层 */
+export interface DetailedCommitFile {
+  /* 相对仓库根的路径。重命名 / 复制取**新路径**（见 parseNameStatusLog），
+     和 changed_files_stats 的路径口径一致 */
+  path: string
+  status: string
+  /* 二进制文件 numstat 是 '-' '-'，按 0 计（和 parseLineCount 同一口径） */
+  insertions: number
+  deletions: number
+}
+
+/* 变更记录页的一条提交。和 GitSnapshotResult.recentCommits 的字符串行分开：
+   那边是落库用的原始文本，这里是把 --name-status / --numstat 合并后的结构 */
+export interface DetailedCommit {
+  hash: string
+  author: string
+  /* 提交时刻，UTC 文本 'YYYY-MM-DD HH:mm:ss'（铁律 9）。
+     格式解析不了时为 null，不编一个空字符串冒充时间 */
+  date: string | null
+  message: string
+  files: DetailedCommitFile[]
+}
+
+/* 和 GitDashboardResult 同一套成败口径：仓库读不了要能报出来，
+   调用方不能把空数组当成「这个仓库没有提交」 */
+export interface DetailedCommitLogResult {
+  ok: boolean
+  commits: DetailedCommit[]
+  error: string | null
+}
+
 /* 单条命令的超时 */
 const COMMAND_TIMEOUT_MS = 10_000
 
@@ -212,6 +246,49 @@ const DASHBOARD_COMMANDS: Record<
   activities: {
     subcommand: 'log',
     args: ['-n', '10', '--date=iso', '--pretty=format:%h|%an|%cd|%s'],
+  },
+}
+
+/* ---------------- 变更记录（详细提交日志） ---------------- */
+
+/* 变更记录页取多少条提交。和详情页的最近 10 条对齐：
+   一屏能读完，又足够看出最近在动什么 */
+const DETAILED_COMMIT_LIMIT = 10
+
+/* --pretty 的头部格式。COMMIT_START| 是 NUL 分隔输出里的分节标记；
+   hash / 日期格式固定，%an 和 %s 里都可能出现 '|'，所以解析用正则
+   从两侧夹住（见 parseDetailedHeader），不按 '|' 硬切 */
+const DETAILED_LOG_FORMAT = '--pretty=format:COMMIT_START|%H|%an|%ad|%s'
+
+/* 用户最初给的命令是 --name-status --numstat 一条跑完。实测 git 的
+   两种 diff 格式开关同时出现时只会输出其中一种（当前版本输出
+   --name-status，--numstat 被吞掉），拿不到行数。所以拆成两条 log：
+   一条拿状态码，一条拿增删行数，最后按 hash + 路径合并。
+   两条都带 -z：非 ASCII 路径和带空格的路径原样输出，
+   不会变成八进制转义或加引号的字符串（同 COMMANDS.status 的说明） */
+const DETAILED_COMMANDS: Record<'nameStatus' | 'numstat', GitCommand> = {
+  nameStatus: {
+    subcommand: 'log',
+    args: [
+      '-n',
+      String(DETAILED_COMMIT_LIMIT),
+      '--date=iso',
+      DETAILED_LOG_FORMAT,
+      '--name-status',
+      '-z',
+    ],
+  },
+  /* 不强制 -M：rename 检测跟着 git 配置走，和 status / numstat 保持同一口径 */
+  numstat: {
+    subcommand: 'log',
+    args: [
+      '-n',
+      String(DETAILED_COMMIT_LIMIT),
+      '--date=iso',
+      DETAILED_LOG_FORMAT,
+      '--numstat',
+      '-z',
+    ],
   },
 }
 
@@ -682,6 +759,247 @@ export async function getGitDashboardData(
     unpushed: parseCount(unpushedOut),
     unpulled: parseCount(unpulledOut),
     activities: activitiesOut.ok ? parseActivities(activitiesOut.stdout) : [],
+    error: null,
+  }
+}
+
+/* ---------------- 变更记录：详细提交日志 ---------------- */
+
+/* 头部一行：COMMIT_START|完整 hash|作者|提交时刻|标题。
+   作者和标题里都允许出现 '|'（git 只禁了少数几个字符），所以不能用
+   split('|') 取第 2、3、4 段：作者名里带一根竖线就会把后面的字段挤歪。
+   正则里日期格式是固定的，作者用贪婪匹配、标题吃掉剩下的全部 */
+const DETAILED_HEADER_PATTERN =
+  /^COMMIT_START\|([0-9a-f]{40})\|(.*)\|(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4})\|(.*)$/
+
+function parseDetailedHeader(line: string): Omit<DetailedCommit, 'files'> | null {
+  const match = DETAILED_HEADER_PATTERN.exec(line)
+  if (match === null) return null
+
+  const [, hash = '', author = '', date = '', message = ''] = match
+  return {
+    hash,
+    author,
+    /* --date=iso 是带偏移的绝对时刻，统一转成 UTC 文本再出接口（铁律 9）。
+       服务进程和仓库作者可能不在同一时区，原样透出会让前端按错时区解析 */
+    date: parseGitDate(date),
+    message,
+  }
+}
+
+/* -z 输出里，一条提交的头部和第一条文件记录可能粘在同一个 NUL token 里：
+   "COMMIT_START|...|标题\nM"。这里把它拆成头部和剩下的第一条记录。
+   剩下的部分为空串表示这条提交没有文件变更（git commit --allow-empty） */
+function takeDetailedHeader(
+  token: string
+): { header: Omit<DetailedCommit, 'files'>; rest: string } | null {
+  if (!token.startsWith('COMMIT_START|')) return null
+
+  const newline = token.indexOf('\n')
+  const header = parseDetailedHeader(
+    newline === -1 ? token : token.slice(0, newline)
+  )
+  if (header === null) return null
+
+  return {
+    header,
+    rest: newline === -1 ? '' : token.slice(newline + 1),
+  }
+}
+
+/* 解析 `git log --name-status -z`。NUL 分隔下每条记录是
+   "状态\0路径\0"；重命名 / 复制是 "R083\0旧路径\0新路径\0"。
+   按 NUL 切之后旧名和新名是两个独立 token，路径里的空格、Tab、
+   中文都不会被拆开——这正是不能按空格或 Tab 二次切分的原因 */
+/* --name-status 只给状态和路径，行数还没合并进来。
+   用一个中间类型，避免把 insertions / deletions 先编成 0 再在合并时覆盖 */
+type DetailedCommitStatus = Omit<DetailedCommit, 'files'> & {
+  files: Array<Pick<DetailedCommitFile, 'status' | 'path'>>
+}
+
+function parseNameStatusLog(raw: string): DetailedCommitStatus[] {
+  const tokens = splitNul(raw)
+  const commits: DetailedCommitStatus[] = []
+  let current: DetailedCommitStatus | null = null
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    let token = tokens[i] ?? ''
+
+    if (token.startsWith('COMMIT_START|')) {
+      const split = takeDetailedHeader(token)
+      /* 头部格式认不出说明 git 输出变了。清空 current，
+         免得后面的状态行挂到上一条提交上，等下一个 COMMIT_START 重新同步 */
+      current = split === null ? null : { ...split.header, files: [] }
+      if (current !== null) commits.push(current)
+      if (split === null) continue
+
+      token = split.rest
+      if (token === '') continue
+    }
+
+    if (current === null) continue
+
+    /* 状态码可能带相似度后缀（R083 / C075），只取首字母。
+       判定顺序和 GitView 的 fileStatus 一致：重命名 / 复制先判，
+       它们的第二位也可能是 M（改了名又改了内容） */
+    const status = token.charAt(0).toUpperCase()
+
+    if (status === 'R' || status === 'C') {
+      const from = tokens[i + 1]
+      const to = tokens[i + 2]
+      /* 缺字段说明输出被截断。后面的 token 已经对不齐，停下比继续猜安全 */
+      if (from === undefined || to === undefined) break
+      i += 2
+      /* 取新路径：旧路径只是 git 用来表达「从哪儿来」，
+         界面上这一行代表的是现在这个文件 */
+      current.files.push({ status, path: to })
+      continue
+    }
+
+    const path = tokens[i + 1]
+    if (path === undefined) break
+    i += 1
+    current.files.push({ status, path })
+  }
+
+  return commits
+}
+
+interface DetailedFileStat {
+  insertions: number
+  deletions: number
+}
+
+/* 解析 `git log --numstat -z`，按提交 hash → 新路径 → 行数存起来。
+   普通记录是 "增\t删\t路径"；重命名 / 复制是 "增\t删\t\0旧路径\0新路径"，
+   第三段为空。二进制文件两项都是 '-'，parseLineCount 按 0 兜住 */
+function parseNumstatLog(
+  raw: string
+): Map<string, Map<string, DetailedFileStat>> {
+  const tokens = splitNul(raw)
+  const byCommit = new Map<string, Map<string, DetailedFileStat>>()
+  let current: Map<string, DetailedFileStat> | null = null
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    let token = tokens[i] ?? ''
+
+    if (token.startsWith('COMMIT_START|')) {
+      const split = takeDetailedHeader(token)
+      current =
+        split === null ? null : new Map<string, DetailedFileStat>()
+      if (current !== null && split !== null) {
+        byCommit.set(split.header.hash, current)
+      }
+      if (split === null) continue
+
+      token = split.rest
+      if (token === '') continue
+    }
+
+    if (current === null) continue
+
+    const firstTab = token.indexOf('\t')
+    const secondTab = token.indexOf('\t', firstTab + 1)
+    if (firstTab === -1 || secondTab === -1) continue
+
+    const insertions = parseLineCount(token.slice(0, firstTab))
+    const deletions = parseLineCount(token.slice(firstTab + 1, secondTab))
+    const path = token.slice(secondTab + 1)
+
+    if (path !== '') {
+      current.set(path, { insertions, deletions })
+      continue
+    }
+
+    const from = tokens[i + 1]
+    const to = tokens[i + 2]
+    if (from === undefined || to === undefined) break
+    i += 2
+    /* 和状态那一路同一口径：统计挂到新路径上 */
+    current.set(to, { insertions, deletions })
+  }
+
+  return byCommit
+}
+
+/* 两条 log 的结果按 hash + 路径合并。文件清单以 --name-status 为准：
+   它给出每一条变更的状态和顺序；--numstat 只补行数。
+   统计里找不到的路径按 0 计——两条命令看的是同一个 diff，
+   正常不会缺；真缺了也不能让 NaN 或 undefined 跑到接口里 */
+function mergeDetailedLog(
+  nameStatusRaw: string,
+  numstatRaw: string
+): DetailedCommit[] {
+  const statsByCommit = parseNumstatLog(numstatRaw)
+
+  return parseNameStatusLog(nameStatusRaw).map((commit) => {
+    const stats = statsByCommit.get(commit.hash)
+
+    return {
+      ...commit,
+      files: commit.files.map((file) => {
+        const stat = stats?.get(file.path)
+        return {
+          ...file,
+          insertions: stat?.insertions ?? 0,
+          deletions: stat?.deletions ?? 0,
+        }
+      }),
+    }
+  })
+}
+
+function failedDetailed(errorMessage: string): DetailedCommitLogResult {
+  return { ok: false, commits: [], error: errorMessage }
+}
+
+/* 变更记录页的提交明细：最近 10 条提交 + 每条改了哪些文件、增删多少行。
+   和 getGitDashboardData 一样现采现发、不落表；失败口径也一样——
+   仓库读不了报 ok: false，不拿空数组冒充「没有提交」。
+
+   空仓库 / 孤儿分支（当前分支还没有提交）走 ok: true + commits: []：
+   那是仓库的真实状态，不是故障。用 rev-parse HEAD 区分这两种情况 */
+export async function getDetailedCommitLog(
+  repoPath: string
+): Promise<DetailedCommitLogResult> {
+  const target = typeof repoPath === 'string' ? repoPath.trim() : ''
+  if (!target) {
+    return failedDetailed('仓库路径为空')
+  }
+
+  /* 先把仓库根目录问出来，后面所有命令都基于根跑（同 collectSnapshot） */
+  const toplevel = await runGit(COMMANDS.toplevel, target)
+  if (!toplevel.ok) {
+    return failedDetailed(toplevel.error ?? '读取仓库根目录失败')
+  }
+  const root = toplevel.stdout.trim()
+  if (!root) {
+    return failedDetailed('无法确定仓库根目录')
+  }
+
+  const [nameStatusOut, numstatOut] = await Promise.all([
+    runGit(DETAILED_COMMANDS.nameStatus, root),
+    runGit(DETAILED_COMMANDS.numstat, root),
+  ])
+
+  if (!nameStatusOut.ok || !numstatOut.ok) {
+    /* log 在空仓库上会失败（your current branch 'main' does not have any
+       commits yet），这是正常状态。HEAD 也解析不到说明确实还没有提交，
+       回空数组；HEAD 有值却读不到 log 才是异常 */
+    const headOut = await runGit(COMMANDS.head, root)
+    if (!headOut.ok) {
+      return { ok: true, commits: [], error: null }
+    }
+
+    return failedDetailed(
+      (!nameStatusOut.ok ? nameStatusOut.error : numstatOut.error) ??
+        '读取提交日志失败'
+    )
+  }
+
+  return {
+    ok: true,
+    commits: mergeDetailedLog(nameStatusOut.stdout, numstatOut.stdout),
     error: null,
   }
 }
