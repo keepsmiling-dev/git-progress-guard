@@ -395,7 +395,8 @@ const externalPreview = ref(false)
 
 /* ---------- 外部仓库探测（真实请求） ---------- */
 /* 点击后请求 POST /api/projects/check-remote：后端用设置页保存的 Token
-   真的访问 GitHub。/ 结果只有两种——成功带回默认分支，失败带回原因。
+   真的访问所选平台的仓库接口（GitHub / GitLab / Gitee）。
+   结果只有两种——成功带回默认分支，失败带回原因。
    这里不造任何结论：失败时右侧面板必须变红，不能摆一个假的「存在」 */
 const isChecking = ref(false)
 /* 成功时的仓库信息；null 表示还没成功检测过 */
@@ -533,11 +534,23 @@ async function handleCheckRepo(): Promise<void> {
       /* 分支用远端真实的默认分支，不再猜 main。
          用户之后仍然可以手动改成 develop / release，不会被这里覆盖 */
       form.value.branch = result.default_branch
+
+      /* 项目名兜底：用户把名字清空过的话，上面那个 watch 会因为
+         nameTouched 不再联动。这里只在名字确实为空时填，不覆盖任何已有值，
+         也不打 nameTouched——这仍然是自动填的，下次换仓库还该跟着变 */
+      if (!form.value.name.trim()) {
+        autoFillingName = true
+        form.value.name = form.value.repoName.trim()
+        autoFillingName = false
+      }
     } else {
       /* 后端说不行就是不行，原样展示它的原因（如「仓库不存在或 Token 无效」）。
          绝不在失败时摆出「存在」或任何绿色结论 */
       remoteError.value = result.error
       checkError.value = result.error
+      /* 观察分支退回默认值：上一次成功检测可能把它改成了那个仓库的默认分支，
+         留着会让用户以为这次检测也读到了分支 */
+      form.value.branch = DEFAULT_BRANCH
     }
   } catch (err) {
     if (seq !== checkSeq) return
@@ -548,6 +561,8 @@ async function handleCheckRepo(): Promise<void> {
       err instanceof Error && err.message ? err.message : '检测失败'
     remoteError.value = message
     checkError.value = message
+    /* 和 ok: false 同样处理：这次没探到任何分支信息，别留着上次的 */
+    form.value.branch = DEFAULT_BRANCH
   } finally {
     /* 只有最后一次发起的检测才有资格关掉「检测中」 */
     if (seq === checkSeq) isChecking.value = false
@@ -1016,7 +1031,7 @@ const noteText = computed(() => {
   if (connectSuccess.value) return SUCCESS_NOTE
   if (externalPreview.value) return PREVIEW_NOTE
   if (sourceType.value === 'external') {
-    if (isChecking.value) return '正在请求 GitHub，请稍候...'
+    if (isChecking.value) return '正在连接平台检测，请稍候...'
     return repoChecked.value ? CONNECTED_NOTE : EXTERNAL_NOTE
   }
   return DEFAULT_NOTE
@@ -1121,7 +1136,7 @@ function externalDetailOf(item: CheckItemConfig, status: CheckStatus): string {
 
   if (status === 'pass') return '只读连接，不会修改仓库'
   if (status === 'fail') return '未能连接远端'
-  if (status === 'checking') return '正在请求 GitHub...'
+  if (status === 'checking') return '正在连接平台检测...'
   return '未检测'
 }
 
