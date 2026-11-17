@@ -82,3 +82,26 @@ export function toIsoOrNull(value: unknown): string | null {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
+
+/* 三个平台的 PR 状态映射（2026-11-17）。GitHub / Gitee 用 open / closed，
+   合并了也是 closed + merged_at；GitLab 的 state 直接是 opened / merged / closed。
+   统一规则：merged_at 有值就是 merged（这是不变式的强信号），
+   否则 open / opened 算 open，其余一律 closed。
+   不按平台把 state 里的值原样透传：上层和前端只认三档，多一个 locked
+   就得在每个调用点各兜一次。 */
+export function pullRequestStatus(
+  state: unknown,
+  mergedAt: string | null
+): ExternalPR['status'] {
+  if (mergedAt !== null) return 'merged'
+  return state === 'open' || state === 'opened' ? 'open' : 'closed'
+}
+
+/* PR / MR 里的用户对象取账号名。GitHub 是 user.login，Gitee 是 user.login，
+   GitLab 是 author.username。取不到给空串而不是 null：ExternalPR.author
+   是 string，界面据此显示「未知」比多一种空值类型省事 */
+export function userLogin(value: unknown, field = 'login'): string {
+  if (!isRecord(value)) return ''
+  const name = value[field]
+  return typeof name === 'string' ? name : ''
+}

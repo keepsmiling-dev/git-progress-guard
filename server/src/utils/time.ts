@@ -98,8 +98,13 @@ export function parseUtcText(utcText: string): Date | null {
    解析不了就原样返回：宁可让模型看到一条可疑的时间，
    也不让整次评估因为一个字段变成「评估不可用」 */
 export function toLocalIn(timezone: string | null, utcText: string): string {
-  const parsed = parseUtcText(utcText)
-  if (parsed === null) return utcText
+  /* 两种入参：库里的 'YYYY-MM-DD HH:MM:SS'，以及外部平台原样存下的
+     UTC ISO 8601（'2026-11-16T08:00:00.000Z'，见 snapshots.external_data）。
+     后者本身带时区标记，不能再拼一个 Z——拼出来是非法字符串，
+     这里会静默退回原值，模型看到一串 UTC 和一堆本地时间混在一起 */
+  const parsed =
+    /Z$|[+-]\d{2}:\d{2}$/.test(utcText) ? new Date(utcText) : parseUtcText(utcText)
+  if (parsed === null || Number.isNaN(parsed.getTime())) return utcText
   const zoned = zonedParts(timezone, parsed, true)
   return `${zoned.date} ${zoned.time}`
 }

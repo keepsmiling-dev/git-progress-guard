@@ -16,9 +16,10 @@ export const EVALUATION_STATUS = [
 export const CONFIDENCE_LEVEL = ['高', '中', '低'] as const
 export const RISK_SEVERITY = ['high', 'medium', 'low'] as const
 
-/** 与 types.ts 的 SourceId 保持同一形状；提交只认 7 位短 hash */
+/** 与 types.ts 的 SourceId 保持同一形状；提交只认 7 位短 hash；
+    外部 PR 必须带平台（三个平台的 #12 是三条不同记录） */
 export const SOURCE_ID_PATTERN =
-  /^(?:task|milestone|snapshot|correction):\d+|commit:[0-9a-f]{7}$/
+  /^(?:(?:task|milestone|snapshot|correction):\d+|commit:[0-9a-f]{7}|pr:(?:github|gitlab|gitee):\d+)$/
 
 /* 风险只允许指向任务或里程碑：风险说的是「哪条计划记录出了问题」，
    快照 / 提交 / 纠错都不是可跟踪的对象，写进 target_id 前端也查不出到期日。

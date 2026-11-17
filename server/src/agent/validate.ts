@@ -100,6 +100,11 @@ export function buildWhitelist(pack: EvidencePack): Set<string> {
     for (const commit of diff.commits_added) ids.add(commit.source_id)
   }
 
+  /* 外部 PR 的证据引用。external_evidence 只在外部项目且拉到过数据时非空 */
+  for (const pr of pack.external_evidence?.pull_requests ?? []) {
+    ids.add(pr.source_id)
+  }
+
   for (const reminder of pack.system_reminders) ids.add(reminder.source_id)
   for (const correction of pack.user_corrections) ids.add(correction.source_id)
 

@@ -5,7 +5,14 @@ import type {
   IExternalProvider,
   RepoCheckResult,
 } from '../types'
-import { isRecord, isRepoPathSegment, toIsoOrNull } from '../utils'
+import {
+  ensurePRInvariants,
+  isRecord,
+  isRepoPathSegment,
+  pullRequestStatus,
+  toIsoOrNull,
+  userLogin,
+} from '../utils'
 
 /* GitHub REST API 适配器（FR-13）。
 
@@ -115,10 +122,101 @@ export class GithubProvider implements IExternalProvider {
     }
   }
 
-  /* 下一步实现：GET /repos/{owner}/{repo}/pulls + 每个 PR 的检查状态。
-     现在返回空数组，让上层按「这个周期没有 PR 证据」处理，不编数据。 */
-  async fetchPullRequests(_limit: number): Promise<ExternalPR[]> {
-    return []
+  /* 拉最近 limit 个 PR：GET /repos/{owner}/{repo}/pulls，
+     state=all 把已合并 / 已关闭也算进来，按 updated_at 倒序。
+
+     不逐个 PR 再请求一次检查状态（CI）：那会让一次审查变成 1 + limit 次
+     请求，GitHub 未认证 60 次/小时、认证 5000 次/小时，很容易把额度
+     花在一个界面上根本不显示的字段上。ci_status 先填 'none'，
+     表示「本次没有采集检查状态」，不是「检查通过」。
+
+     状态映射：merged_at 有值 → merged；否则 state=open → open；
+     其余（closed / 已合并但平台没给 merged_at）→ closed。
+     出口逐条 ensurePRInvariants：状态和 merged_at 自相矛盾的数据
+     不能让它流到 AI 和界面。 */
+  async fetchPullRequests(
+    owner: string,
+    repo: string,
+    limit: number
+  ): Promise<ExternalPR[]> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+    const perPage = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
+
+    if (perPage === 0) return []
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo)) {
+      throw new Error('仓库 owner / name 不合法')
+    }
+
+    const result = await this.get(
+      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
+        `/pulls?state=all&sort=updated&direction=desc&per_page=${perPage}`
+    )
+    if (!result.ok) {
+      /* 401 / 404 和 checkRepo 同一口径：对用户就是「仓库不存在或无权限」。
+         这里抛错而不是返回错误对象——fetchPullRequests 的契约是数组，
+         审查流程收到异常会落 failed 快照并记原因 */
+      if (result.status === 401 || result.status === 404) {
+        throw new Error('仓库不存在或 Token 无效')
+      }
+      throw new Error(`拉取 Pull Requests 失败：${result.error}`)
+    }
+
+    if (!Array.isArray(result.data)) {
+      throw new Error('拉取 Pull Requests 失败：响应不是数组')
+    }
+
+    /* 同一次拉取共用一个 fetched_at：逐条 new Date() 会得到几十个
+       相差几毫秒的时刻，读起来像「这些 PR 是在不同时间看到的」 */
+    const fetchedAt = new Date().toISOString()
+    const prs: ExternalPR[] = []
+
+    for (const item of result.data.slice(0, perPage)) {
+      if (!isRecord(item)) {
+        throw new Error('拉取 Pull Requests 失败：列表里有非对象元素')
+      }
+
+      const number = item.number
+      const url = item.html_url
+      if (typeof number !== 'number' || !Number.isInteger(number)) {
+        throw new Error('拉取 Pull Requests 失败：缺少 number')
+      }
+      if (typeof url !== 'string' || url === '') {
+        throw new Error(`拉取 Pull Requests 失败：PR #${number} 缺少 html_url`)
+      }
+
+      const createdAt = toIsoOrNull(item.created_at)
+      const updatedAt = toIsoOrNull(item.updated_at)
+      if (createdAt === null || updatedAt === null) {
+        throw new Error(`拉取 Pull Requests 失败：PR #${number} 时间字段不合法`)
+      }
+
+      const mergedAt = toIsoOrNull(item.merged_at)
+      const pr: ExternalPR = {
+        source: {
+          platform: 'github',
+          /* 平台内唯一：owner/repo#number。只有 number 的话，
+             不同仓库的 #12 在同一个证据列表里分不清 */
+          external_id: `${cleanOwner}/${cleanRepo}#${number}`,
+          fetched_at: fetchedAt,
+        },
+        number,
+        title: typeof item.title === 'string' ? item.title : '',
+        url,
+        status: pullRequestStatus(item.state, mergedAt),
+        author: userLogin(item.user),
+        /* 本次不采集 CI 状态（见上面的说明），'none' 表示未知 */
+        ci_status: 'none',
+        created_at: createdAt,
+        updated_at: updatedAt,
+        merged_at: mergedAt,
+      }
+
+      ensurePRInvariants(pr)
+      prs.push(pr)
+    }
+
+    return prs
   }
 
   /* 超时、非 2xx、非 JSON 的处理在 ../http.ts，三个适配器共用一份：

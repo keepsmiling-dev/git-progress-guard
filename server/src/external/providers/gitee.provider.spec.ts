@@ -117,3 +117,77 @@ describe('GiteeProvider.checkRepo', () => {
     expect(url).toBe('https://gitee.com/api/v5/user?access_token=a%26b%3Dc')
   })
 })
+
+describe('GiteeProvider.fetchPullRequests', () => {
+  it('带 query 的路径用 & 拼 access_token，并把 PR 映射成统一形状', async () => {
+    const fetchMock = mockFetch(
+      jsonResponse(200, [
+        {
+          number: 3,
+          title: '完善外部审查',
+          html_url: 'https://gitee.com/paddie/repo/pulls/3',
+          state: 'merged',
+          merged_at: '2026-11-16T02:00:00+08:00',
+          user: { login: 'paddie' },
+          created_at: '2026-11-15T09:00:00+08:00',
+          updated_at: '2026-11-16T10:00:00+08:00',
+        },
+        {
+          number: 4,
+          title: '待合并的改动',
+          html_url: 'https://gitee.com/paddie/repo/pulls/4',
+          state: 'open',
+          merged_at: null,
+          user: { login: 'alice' },
+          created_at: '2026-11-16T09:00:00+08:00',
+          updated_at: '2026-11-17T09:00:00+08:00',
+        },
+      ])
+    )
+
+    const prs = await new GiteeProvider('gitee_token').fetchPullRequests(
+      'paddie',
+      'repo',
+      10
+    )
+
+    expect(prs.map((pr) => pr.status)).toEqual(['merged', 'open'])
+    expect(prs[0]?.source.external_id).toBe('paddie/repo#3')
+    /* 带 +08:00 的时间统一成 UTC，和库里其他外部时间同一坐标 */
+    expect(prs[0]?.merged_at).toBe('2026-11-15T18:00:00.000Z')
+    expect(prs[0]?.author).toBe('paddie')
+
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe(
+      'https://gitee.com/api/v5/repos/paddie/repo/pulls' +
+        '?state=all&sort=updated&direction=desc&per_page=10' +
+        '&access_token=gitee_token'
+    )
+  })
+
+  it('没有 merged_at 时即使 state=merged 也按 closed，不编合并时间', async () => {
+    mockFetch(
+      jsonResponse(200, [
+        {
+          number: 5,
+          title: '脏数据',
+          html_url: 'https://gitee.com/paddie/repo/pulls/5',
+          state: 'merged',
+          merged_at: null,
+          user: { login: 'paddie' },
+          created_at: '2026-11-16T09:00:00+08:00',
+          updated_at: '2026-11-16T09:00:00+08:00',
+        },
+      ])
+    )
+
+    const prs = await new GiteeProvider('gitee_token').fetchPullRequests(
+      'paddie',
+      'repo',
+      10
+    )
+
+    expect(prs[0]?.status).toBe('closed')
+    expect(prs[0]?.merged_at).toBeNull()
+  })
+})

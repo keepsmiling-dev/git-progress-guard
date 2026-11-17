@@ -175,6 +175,14 @@ GitProgressGuard/
 - snapshots 的 `completion_rate`：成功快照落库时写 `calcCompletionRate` 的结果（0-100 整数），
   失败快照与老库历史行是 NULL。Evidence Pack 的 `completion_rate.previous` 只读这一列，
   不得反查历史任务推算——`completed_at` 撤回后会清空、取消状态只有当前值，反推会偏
+- snapshots 的 `external_data`（2026-11-17 加）：JSON，外部平台项目本次拉到的 PR 列表
+  `{ platform, repo, fetched_at, pull_requests: [...] }`；本地快照、失败快照、老库行是 NULL。
+  外部项目的一次审查不跑 git（`branch` 取观察分支，HEAD / 提交 / 工作区字段全 NULL），
+  走 `getProvider(platform, token).fetchPullRequests(owner, repo, 10)`；拉取失败照常落
+  `failed` 快照并记 `error_message`。Evidence Pack 里对应 `external_evidence`，
+  PR 引用是 `pr:<platform>:<number>`，`merged` 不等于任务完成（铁律 3）
+- 外部平台的 Token 只从 `platform_credentials` 解密后交给适配器，不落快照、不进 pack、
+  不进日志；CI 状态本期不采集，`ci_status` 恒为 `'none'`（表示未采集，不是通过）
 - reviews 的 `trigger_type`：`manual / scheduled / feedback`；反馈重评**只 INSERT 新行**，
   `parent_review_id` 指向被反馈的旧报告，绝不 UPDATE 旧行；重评不采新快照
 - corrections 的 `review_id`（M3 补）：这条反馈在哪份报告上提的，和 `parent_review_id`
@@ -200,6 +208,12 @@ GitProgressGuard/
 - `platform_credentials` 存账号级 Token（全局，不跟项目走），`platform` 唯一，
   重复授权走覆盖更新。`project_integrations` 从 2026-11-16 起暂不使用，
   不要往里写；它按项目存 token 的模型已被取代
+- projects 的外部平台绑定（2026-11-17 加）：`external_platform` / `repo_owner` /
+  `repo_name` 三列同生共死，一起有值或一起为 NULL。判断「是不是外部项目」只看
+  `external_platform IS NOT NULL`；外部项目的 `repo_path` 存 `${owner}/${repo}`，
+  只作唯一标识，不是本地路径。绑定由 `POST /api/projects` 和建项目同一条 INSERT
+  写入，不拆成「先建项目再建集成」两次请求——那种做法失败时会留下绑不上仓库的
+  半成品项目，重试还会撞 `repo_path` 唯一约束
 - `platform_credentials.access_token_encrypted` 只存密文（`utils/crypto.ts`），
   接口只回「已配置 / 未配置」，任何拼 Evidence Pack 的代码都不许读它
 - 所有时间存 UTC；但发给 AI 的 Evidence Pack 里所有时间必须是项目时区的本地时间

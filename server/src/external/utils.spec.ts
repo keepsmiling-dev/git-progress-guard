@@ -89,7 +89,7 @@ describe('MockProvider', () => {
   })
 
   it('返回的数据全部满足 PR 不变式和时间格式约定', async () => {
-    const prs = await new MockProvider().fetchPullRequests(10)
+    const prs = await new MockProvider().fetchPullRequests('example', 'repo', 10)
 
     expect(prs.length).toBeGreaterThanOrEqual(1)
     for (const pr of prs) {
@@ -106,7 +106,11 @@ describe('MockProvider', () => {
 
   it('遵守 limit', async () => {
     const provider = new MockProvider()
-    await expect(provider.fetchPullRequests(0)).resolves.toEqual([])
-    expect((await provider.fetchPullRequests(1)).length).toBe(1)
+    await expect(
+      provider.fetchPullRequests('example', 'repo', 0)
+    ).resolves.toEqual([])
+    expect(
+      (await provider.fetchPullRequests('example', 'repo', 1)).length
+    ).toBe(1)
   })
 })

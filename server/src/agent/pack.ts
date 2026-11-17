@@ -18,6 +18,7 @@ import {
   utcNowText,
 } from '../utils/time'
 import type { SnapshotRow } from '../utils/response'
+import type { ExternalSnapshotData } from '../external/types'
 import type { ReviewTrigger } from '../utils/review'
 import type {
   CommitEvidence,
@@ -26,6 +27,7 @@ import type {
   CorrectionEvidence,
   DataScope,
   EvidencePack,
+  ExternalEvidence,
   MilestoneStatus,
   PlanMilestone,
   PlanStats,
@@ -266,6 +268,37 @@ function toSnapshotEvidence(
     changed_lines: toChangedLines(row.changed_files_stats),
     untracked_count: row.untracked_count,
     error_message: row.error_message,
+  }
+}
+
+/* 外部平台快照里的 PR 列表。只有外部项目才有这一段；
+   库里存的 external_data 是 UTC ISO，出口统一转成项目时区（铁律 9）。
+   source_id 用 pr:<platform>:<number>：编号只在平台内唯一，
+   不带平台时两个仓库的 #12 会撞成同一条证据 */
+function toExternalEvidence(
+  row: SnapshotRow,
+  timezone: string | null
+): ExternalEvidence | null {
+  if (row.external_data === null) return null
+
+  const data = JSON.parse(row.external_data) as ExternalSnapshotData
+
+  return {
+    platform: data.platform,
+    repo: data.repo,
+    fetched_at: toLocalIn(timezone, data.fetched_at),
+    pull_requests: data.pull_requests.map((pr) => ({
+      source_id: `pr:${data.platform}:${pr.number}`,
+      number: pr.number,
+      title: pr.title,
+      url: pr.url,
+      status: pr.status,
+      author: pr.author,
+      created_at: toLocalIn(timezone, pr.created_at),
+      updated_at: toLocalIn(timezone, pr.updated_at),
+      merged_at:
+        pr.merged_at === null ? null : toLocalIn(timezone, pr.merged_at),
+    })),
   }
 }
 
@@ -608,9 +641,9 @@ function toCorrections(
 }
 
 /* pack 顶层有没有某个字段，且不是 null。
-   code_content / remote_status 现在 types.ts 里都没有：代码内容受铁律 8
-   限制一律不发，远端状态要等 M2.5。这里不做成写死的 false——哪天 pack
-   真的带上了这两个字段，data_scope 自动多一项，报告页那行跟着变绿 */
+   code_content 在 types.ts 里没有：代码内容受铁律 8 限制一律不发。
+   remote_status 对应 2026-11-17 加的 external_evidence，外部项目才有。
+   这里不按项目类型写死——pack 真的带上了，data_scope 自动多一项 */
 function hasPackField(pack: EvidencePack, field: string): boolean {
   const value = (pack as unknown as Record<string, unknown>)[field]
   return value !== undefined && value !== null
@@ -647,7 +680,9 @@ function deriveDataScope(pack: EvidencePack): DataScope[] {
   }
 
   if (hasPackField(pack, 'code_content')) scope.push('code_content')
-  if (hasPackField(pack, 'remote_status')) scope.push('remote_status')
+  /* 外部平台项目本次真的拉到了 PR 才算「读取远端状态」；
+     本地项目这一项是 null，报告页不该显示「已读取远端」 */
+  if (hasPackField(pack, 'external_evidence')) scope.push('remote_status')
 
   return scope
 }
@@ -925,6 +960,14 @@ export async function buildEvidencePack(
       ? toSnapshotEvidence(diff.current, timezone)
       : null
 
+  /* 外部证据优先取最近一条带 PR 数据的快照。最近一条是 failed 时
+     （没拉到），退回上一次成功的快照——和 last_success_snapshot 同一口径，
+     模型能同时看到「本次采集失败」和「上一次的 PR 状态」 */
+  const externalRow =
+    latestRow !== null && latestRow.external_data !== null
+      ? latestRow
+      : diff.current
+
   const triggerType = options.triggerType ?? 'manual'
   const windowResult =
     (triggerType === 'feedback' && options.parentReviewId != null
@@ -1005,6 +1048,8 @@ export async function buildEvidencePack(
          还是「从未审查」（规范 2.6） */
       diff: latestRow === null ? null : toDiffEvidence(diff, timezone),
     },
+    external_evidence:
+      externalRow === null ? null : toExternalEvidence(externalRow, timezone),
     /* 提醒读 reminders 表里当前的待处理行（规范 2.3）。
        runReview 在调评估之前已经 syncReminders，所以这里拿到的是
        刚刚按本次快照重新核对过的那一份 */

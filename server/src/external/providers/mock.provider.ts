@@ -71,7 +71,11 @@ export class MockProvider implements IExternalProvider {
     }
   }
 
-  async fetchPullRequests(limit: number): Promise<ExternalPR[]> {
+  async fetchPullRequests(
+    _owner: string,
+    _repo: string,
+    limit: number
+  ): Promise<ExternalPR[]> {
     const list = MOCK_PRS.slice(0, Math.max(0, limit))
 
     // 出口统一校验：返回给上层之前就把自相矛盾的数据拦下来

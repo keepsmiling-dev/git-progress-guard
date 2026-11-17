@@ -5,7 +5,14 @@ import type {
   IExternalProvider,
   RepoCheckResult,
 } from '../types'
-import { isRecord, isRepoPathSegment, toIsoOrNull } from '../utils'
+import {
+  ensurePRInvariants,
+  isRecord,
+  isRepoPathSegment,
+  pullRequestStatus,
+  toIsoOrNull,
+  userLogin,
+} from '../utils'
 
 /* GitLab REST API 适配器（FR-13）。
 
@@ -112,10 +119,91 @@ export class GitlabProvider implements IExternalProvider {
     }
   }
 
-  /* 和 GitHub 一样，PR（GitLab 叫 MR）留到下一步；现在返回空数组，
-     让上层按「这个周期没有 MR 证据」处理，不编数据 */
-  async fetchPullRequests(_limit: number): Promise<ExternalPR[]> {
-    return []
+  /* 拉最近 limit 个 MR：GET /projects/:id/merge_requests。
+     和 checkRepo 一样整串编码 `owner/repo`；state=all 带上已合并 / 已关闭，
+     order_by=updated_at + sort=desc 与另外两个平台同口径。
+
+     GitLab 的 state 是 opened / closed / merged，作者在 author.username，
+     链接在 web_url。ci_status 不采集（逐 MR 查 pipeline 是 N+1 次请求），
+     填 'none' 表示未知。 */
+  async fetchPullRequests(
+    owner: string,
+    repo: string,
+    limit: number
+  ): Promise<ExternalPR[]> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+    const perPage = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
+
+    if (perPage === 0) return []
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo)) {
+      throw new Error('仓库 owner / name 不合法')
+    }
+
+    const projectPath = encodeURIComponent(`${cleanOwner}/${cleanRepo}`)
+    const result = await this.get(
+      `/projects/${projectPath}/merge_requests` +
+        `?state=all&order_by=updated_at&sort=desc&per_page=${perPage}`
+    )
+    if (!result.ok) {
+      if (result.status === 401 || result.status === 404) {
+        throw new Error('仓库不存在或 Token 无效')
+      }
+      throw new Error(`拉取 Merge Requests 失败：${result.error}`)
+    }
+
+    if (!Array.isArray(result.data)) {
+      throw new Error('拉取 Merge Requests 失败：响应不是数组')
+    }
+
+    const fetchedAt = new Date().toISOString()
+    const prs: ExternalPR[] = []
+
+    for (const item of result.data.slice(0, perPage)) {
+      if (!isRecord(item)) {
+        throw new Error('拉取 Merge Requests 失败：列表里有非对象元素')
+      }
+
+      /* GitLab 的 iid 是「同一个项目里的编号」（!12），id 是全局主键。
+         界面上说的 #12 和 URL 里的编号都是 iid，不是 id */
+      const number = item.iid
+      const url = item.web_url
+      if (typeof number !== 'number' || !Number.isInteger(number)) {
+        throw new Error('拉取 Merge Requests 失败：缺少 iid')
+      }
+      if (typeof url !== 'string' || url === '') {
+        throw new Error(`拉取 Merge Requests 失败：MR !${number} 缺少 web_url`)
+      }
+
+      const createdAt = toIsoOrNull(item.created_at)
+      const updatedAt = toIsoOrNull(item.updated_at)
+      if (createdAt === null || updatedAt === null) {
+        throw new Error(`拉取 Merge Requests 失败：MR !${number} 时间字段不合法`)
+      }
+
+      const mergedAt = toIsoOrNull(item.merged_at)
+      const pr: ExternalPR = {
+        source: {
+          platform: 'gitlab',
+          external_id: `${cleanOwner}/${cleanRepo}!${number}`,
+          fetched_at: fetchedAt,
+        },
+        number,
+        title: typeof item.title === 'string' ? item.title : '',
+        url,
+        status: pullRequestStatus(item.state, mergedAt),
+        author: userLogin(item.author, 'username'),
+        ci_status: 'none',
+        created_at: createdAt,
+        updated_at: updatedAt,
+        merged_at: mergedAt,
+      }
+
+      ensurePRInvariants(pr)
+      prs.push(pr)
+    }
+
+    return prs
   }
 
   private get(path: string): Promise<ApiResult> {

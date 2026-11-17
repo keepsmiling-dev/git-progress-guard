@@ -1,5 +1,14 @@
 // 统一平台类型，避免多处重复
-export type Platform = 'github' | 'gitlab' | 'gitee';
+export const PLATFORMS = ['github', 'gitlab', 'gitee'] as const;
+export type Platform = (typeof PLATFORMS)[number];
+
+/* 库里的 external_platform 是 TEXT，读出来是 string。
+   进 getProvider 之前必须先窄化，不能直接 as Platform——
+   老库/手改数据里的脏值应该在审查流程里落成一条 failed 快照并说明原因，
+   而不是在工厂的 switch 里抛一个看不懂的「不支持的平台」 */
+export function isPlatform(value: string): value is Platform {
+  return (PLATFORMS as readonly string[]).includes(value);
+}
 
 export interface EvidenceSource {
   platform: Platform;
@@ -78,7 +87,32 @@ export interface IExternalProvider {
   testConnection(): Promise<ConnectionResult>;
   // 探一次仓库：存在吗、有权限吗、默认分支是什么（不落库）
   checkRepo(owner: string, repo: string): Promise<RepoCheckResult>;
-  fetchPullRequests(limit: number): Promise<ExternalPR[]>;
+  /* 拉最近 limit 个 PR（按更新时间倒序）。owner / repo 是仓库坐标，
+     适配器不接受「自己记住仓库」的构造方式：同一个 Token 下的项目可以有
+     任意多个仓库，把仓库绑进实例会让「一次审查一个仓库」这件事说不清。
+
+     失败直接抛错（不折成返回值）：审查流程对失败只有一种处理——
+     落一条 failed 快照并记录原因，没有「部分 PR」这种中间态。
+     limit 为 0 返回空数组，不发请求。 */
+  fetchPullRequests(
+    owner: string,
+    repo: string,
+    limit: number
+  ): Promise<ExternalPR[]>;
   // 预留后续扩展
   // fetchIssues(limit: number): Promise<ExternalIssue[]>;
+}
+
+/* 落进 snapshots.external_data 的形状：去掉 source（平台、仓库坐标和
+   fetched_at 已经在外层统一给了一次，逐条重复既冗余又可能不一致）。
+   时间仍是 UTC ISO 8601，出库拼 Evidence Pack 时再转项目时区。 */
+export type StoredPullRequest = Omit<ExternalPR, 'source'>;
+
+export interface ExternalSnapshotData {
+  platform: Platform;
+  /* owner/repo，用添加项目时保存的写法 */
+  repo: string;
+  /* 本次拉取的时刻，UTC ISO 8601 */
+  fetched_at: string;
+  pull_requests: StoredPullRequest[];
 }

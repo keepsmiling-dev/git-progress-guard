@@ -1,10 +1,8 @@
 <template>
-  <!-- 第 1 步：左栏填项目信息，右栏回显连接检查的结果。
+  <!-- 添加项目第 1 步：左栏填项目信息，右栏回显连接检查的结果。
        表单内容不在这里存（走 v-model 拿容器的那份）：从第 2 步退回来时
        这个组件是 v-if 卸掉重建的，存自己身上会被清空 -->
   <div class="form-columns">
-    <!-- 两栏外观都是白底卡片，但不共用同一个卡片类——右边这几行是只读
-         回显，将来不会跟着左边的字段布局走，硬套一个类反而要在里面加例外 -->
     <section class="panel">
       <div class="panel-header">
         <h2 class="panel-title">项目信息</h2>
@@ -305,9 +303,10 @@ const form = defineModel<ProjectForm>('form', { required: true })
 const locked = computed(() => props.projectId !== null)
 
 /* ---------- 接入方式 ---------- */
-/* 本地仓库沿用原有流程；外部托管平台（FR-13）的「检测仓库」已经接真实后端
-   （POST /api/projects/check-remote），但建项目那一支还没接——
-   检测通过后仍停在预览，等保存接口补上再替换 handleNext 里那一支 */
+/* 本地仓库沿用原有流程；外部托管平台（FR-13）先用
+   POST /api/projects/check-remote 探仓库，检测通过后才允许建项目。
+   两种方式都走 POST /api/projects，外部多带 platform / repoOwner / repoName
+   三个字段，后端在同一行里写入绑定（见 server/src/routes/projects.ts） */
 type SourceType = 'local' | 'external'
 
 const SOURCE_OPTIONS: { value: SourceType; label: string }[] = [
@@ -387,11 +386,6 @@ const platformPlaceholder = computed(() => {
   if (authorizedPlatforms.value.length === 0) return '暂未授权任何平台'
   return '请选择已授权平台'
 })
-
-/* 外部平台分支点了「下一步」、校验通过。这一版没有后端，不能真的建项目，
-   所以只亮一句预览说明；切回本地或再次提交时清掉，避免留着一个
-   和当前表单无关的绿色结论 */
-const externalPreview = ref(false)
 
 /* ---------- 外部仓库探测（真实请求） ---------- */
 /* 点击后请求 POST /api/projects/check-remote：后端用设置页保存的 Token
@@ -622,7 +616,6 @@ function switchSourceType(next: SourceType): void {
   }
   submitError.value = ''
   connectSuccess.value = false
-  externalPreview.value = false
   resetExternalCheck()
   resetCheck()
 }
@@ -787,6 +780,121 @@ const hintText = computed(() => {
   return '下一步设置里程碑和任务。'
 })
 
+/* 项目落库之后的共同收尾：说明框变绿报个信，停 1.5 秒再进第 2 步。
+   立刻切走的话，右边那张卡片连同刚变绿的一行连一眼都来不及看，
+   用户看到的只是「点了一下，页面变了」 */
+function scheduleAdvance(projectId: number): void {
+  connectSuccess.value = true
+  advancing.value = true
+  advanceTimer = setTimeout(() => {
+    /* 先解锁再报信：万一外层没跟着切步骤（被别的地方挡住了），
+       按钮也不该永远停在禁用上 */
+    advancing.value = false
+    advanceTimer = null
+    emit('created', projectId)
+  }, ADVANCE_DELAY)
+}
+
+/* 把 catch 到的错误落到界面上，返回给 Toast 用的文案。
+   createProject 抛的是 ApiError，后端 400 带 field，这里按字段名分派
+   （见 src/api/error.ts 与 server/src/routes/projects.ts）。
+
+   认字段名而不是认中文文案：字段名是接口约定，
+   「repoPath 已存在」这种句子改一个字，认文案的写法就静默失效了 */
+function applySubmitError(err: unknown): string {
+  /* 不是 Error 的兜底（比如 fetch 内部抛了个普通对象）：
+     直接取 .message 会渲染出 "undefined" 给用户看 */
+  const message = err instanceof Error && err.message ? err.message : '创建项目失败'
+
+  if (err instanceof ApiError && err.field === 'name') {
+    errors.value.name = err.message
+    return err.message
+  }
+  if (err instanceof ApiError && err.field === 'repoPath') {
+    /* 本地模式把它钉到路径输入框下面；外部模式没有这个输入框，
+       底部提示和 Toast 是唯一能显示它的地方 */
+    if (sourceType.value === 'local') {
+      errors.value.repoPath = err.message
+      return err.message
+    }
+    submitError.value = '该仓库已经添加过，请勿重复添加'
+    return submitError.value
+  }
+
+  /* 其余（服务没起、网关错误、500、platform 未授权）改哪个框都没用，
+     留在卡片底部的 submitError 里 */
+  submitError.value = message
+  return message
+}
+
+/* 本地仓库：先检查路径和分支，通过了才建项目。没通过就停在这里：
+   继续往下走的话，右边那几行红点用户一眼都看不到就已经跳走了，
+   而项目已经建出来——下次进这个页面才发现路径是坏的 */
+async function saveLocalProject(): Promise<void> {
+  submitting.value = true
+  try {
+    if (!(await runCheck())) {
+      return
+    }
+
+    const project = await createProject({
+      name: form.value.name.trim(),
+      repoPath: form.value.repoPath.trim(),
+      branch: form.value.branch,
+      /* 空说明传 undefined 而不是空串：少传一个字段更贴近「用户没填」，
+         后端两种情况都存 NULL，但这里不替它做转换 */
+      description: form.value.description.trim() || undefined,
+    })
+
+    scheduleAdvance(project.id)
+  } catch (err) {
+    applySubmitError(err)
+  } finally {
+    /* 放 finally 而不是成功分支里：失败路径必须把按钮解禁，
+       否则用户改完路径也点不动。成功那条路上按钮由 advancing 继续管着 */
+    submitting.value = false
+  }
+}
+
+/* 外部托管平台：检测通过后建项目，并在同一次请求里写入平台绑定。
+   三个绑定字段一起传，后端要么全部落库、要么整条 INSERT 失败——
+   不会留下「项目建了、绑定没写」的半成品 */
+async function saveExternalProject(): Promise<void> {
+  const repoOwner = form.value.repoOwner.trim()
+  const repoName = form.value.repoName.trim()
+
+  submitting.value = true
+  try {
+    const project = await createProject({
+      name: form.value.name.trim(),
+      /* repo_path 对外部项目只是唯一标识，不是本地路径：
+         采集永远拿它当目录去读时就错了，所以外部项目要靠
+         external_platform 区分（见 server/src/routes/projects.ts） */
+      repoPath: `${repoOwner}/${repoName}`,
+      branch: form.value.branch,
+      description: form.value.description.trim() || undefined,
+      platform: platform.value,
+      repoOwner,
+      repoName,
+    })
+
+    /* 第 4 步的成功回执读的是 form.repoPath。外部模式没有这个输入框，
+       这里补上，回执上才不会显示一片空白 */
+    form.value.repoPath = `${repoOwner}/${repoName}`
+
+    scheduleAdvance(project.id)
+  } catch (err) {
+    /* 停留在当前页，除了底部那行提示再 Toast 一次：
+       外部模式没有本地路径那种「哪里红了看哪里」的落点 */
+    showToast({
+      message: applySubmitError(err),
+      className: 'repo-check-toast',
+    })
+  } finally {
+    submitting.value = false
+  }
+}
+
 async function handleNext(): Promise<void> {
   /* 退回来时项目已经在库里了：这一步没什么可做的，直接放行。
      重新检查说明不了新问题，重新创建则会撞上「路径已存在」的红字——
@@ -803,82 +911,25 @@ async function handleNext(): Promise<void> {
   submitError.value = ''
   /* 上一轮的绿框也一起清掉：它说的是上一次创建，已经被这次点击取代了 */
   connectSuccess.value = false
-  externalPreview.value = false
 
   if (hasError(errors.value)) {
     return
   }
 
-  /* 外部托管平台还没有「创建项目」接口：检测通过后停在这里，只亮一句预览说明。
-     这里绝不能调用 createProject——外部仓库只有 Owner / Repo 两段，
-     本地路径校验和「路径已存在」的语义都对不上，建出来的会是一条坏项目 */
   if (sourceType.value === 'external') {
     /* 兜底：按钮已经按同样几条置灰了，这里再判一次。
-       禁用态挡得住鼠标，挡不住脚本触发和将来别的入口 */
+       禁用态挡得住鼠标，挡不住脚本触发和将来别的入口。
+       检测没通过就不建项目——存一条平台访问不到的记录没有意义 */
     const blocked = externalBlockReason.value
     if (blocked) {
       showToast({ message: blocked, className: 'repo-check-toast' })
       return
     }
-    externalPreview.value = true
+    await saveExternalProject()
     return
   }
 
-  submitting.value = true
-  try {
-    /* 先检查连接，通过了才建项目。没通过就停在这里：
-       继续往下走的话，右边那几行红点用户一眼都看不到就已经跳走了，
-       而项目已经建出来——下次进这个页面才发现路径是坏的 */
-    if (!(await runCheck())) {
-      return
-    }
-
-    const project = await createProject({
-      name: form.value.name.trim(),
-      repoPath: form.value.repoPath.trim(),
-      branch: form.value.branch,
-      /* 空说明传 undefined 而不是空串：少传一个字段更贴近「用户没填」，
-         后端两种情况都存 NULL，但这里不替它做转换 */
-      description: form.value.description.trim() || undefined,
-    })
-
-    /* 到这里才算真的成功：检查通过、项目也落库了。
-       先让说明框变绿报个信，停 1.5 秒再进第 2 步——立刻切走的话，
-       右边那张卡片连同刚变绿的一行连一眼都来不及看，
-       用户看到的只是「点了一下，页面变了」 */
-    connectSuccess.value = true
-    advancing.value = true
-    advanceTimer = setTimeout(() => {
-      /* 先解锁再报信：万一外层没跟着切步骤（被别的地方挡住了），
-         按钮也不该永远停在禁用上 */
-      advancing.value = false
-      advanceTimer = null
-      emit('created', project.id)
-    }, ADVANCE_DELAY)
-  } catch (err) {
-    /* createProject 抛的是 ApiError，后端 400 带 field，这里按字段名分派
-       （见 src/api/error.ts 与 server/src/routes/projects.ts）。
-
-       字段级错误钉到对应的输入框下面，和必填校验的提示同一个位置，
-       用户一眼知道该改哪个框；其余（服务没起、网关错误、500）
-       改哪个框都没用，留在卡片底部的 submitError 里。
-
-       认字段名而不是认中文文案：字段名是接口约定，
-       「repoPath 已存在」这种句子改一个字，认文案的写法就静默失效了 */
-    if (err instanceof ApiError && err.field === 'repoPath') {
-      errors.value.repoPath = err.message
-    } else if (err instanceof ApiError && err.field === 'name') {
-      errors.value.name = err.message
-    } else {
-      /* 不是 Error 的兜底（比如 fetch 内部抛了个普通对象）：
-         直接取 .message 会渲染出 "undefined" 给用户看 */
-      submitError.value = err instanceof Error ? err.message : '创建项目失败'
-    }
-  } finally {
-    /* 放 finally 而不是成功分支里：失败路径必须把按钮解禁，
-       否则用户改完路径也点不动。成功那条路上按钮由 advancing 继续管着 */
-    submitting.value = false
-  }
+  await saveLocalProject()
 }
 
 /* ---------- 连接检查 ---------- */
@@ -1020,16 +1071,12 @@ const EXTERNAL_NOTE = '尚未检测：填写 Owner 和 Repo 后点击「检测�
 const CONNECTED_NOTE =
   '已连接外部托管平台。保存后，系统将只读拉取该仓库的 PR 与 CI 状态，不涉及本地代码。'
 
-const PREVIEW_NOTE =
-  '预览模式：仓库已通过远端检测，创建项目的接口尚未接入。'
-
 /* 按优先级取：报错最优先——它说的是「这次点击失败了」，
    盖过任何别的状态都不会错。checkError 和 connectSuccess 不会同时为真
    （失败路径在建项目之前就 return 了），顺序写出来只是不想留个「万一」 */
 const noteText = computed(() => {
   if (checkError.value) return checkError.value
   if (connectSuccess.value) return SUCCESS_NOTE
-  if (externalPreview.value) return PREVIEW_NOTE
   if (sourceType.value === 'external') {
     if (isChecking.value) return '正在连接平台检测，请稍候...'
     return repoChecked.value ? CONNECTED_NOTE : EXTERNAL_NOTE

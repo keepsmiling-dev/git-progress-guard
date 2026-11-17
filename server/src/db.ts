@@ -63,6 +63,15 @@ db.exec(`
     milestone_reminder_days INTEGER NOT NULL DEFAULT 7,
     task_stale_days INTEGER NOT NULL DEFAULT 5,
     review_failed_reminder_enabled INTEGER NOT NULL DEFAULT 1,
+    /* FR-13 外部托管平台绑定（2026-11-17 加）。三个列要么一起有值、
+       要么一起为 NULL（本地仓库）。external_platform 是判断「这条项目
+       是不是外部项目」的唯一依据；repo_path 对外部项目存 owner/repo，
+       只作唯一标识，不是本地路径。
+       Token 不在这里：账号级授权在 platform_credentials，
+       project_integrations 已不参与这条链路 */
+    external_platform TEXT,
+    repo_owner TEXT,
+    repo_name TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -138,6 +147,12 @@ db.exec(`
        previous 的起点，这一列对它没有读者；也和其他数据列一律为 NULL
        的约定一致（失败快照只交代失败） */
     completion_rate INTEGER,
+    /* 外部托管平台（FR-13）本次拉到的 PR 列表，JSON：
+       { platform, repo, fetched_at, pull_requests: [...] }
+       （形状见 server/src/external/types.ts 的 ExternalSnapshotData）。
+       本地仓库的快照与失败快照为 NULL——外部项目没有提交和工作区变更，
+       这条快照里除完成率外的事实全在这个字段里 */
+    external_data TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
@@ -408,6 +423,11 @@ const projectColumnMigrations = [
     name: 'review_failed_reminder_enabled',
     definition: 'INTEGER NOT NULL DEFAULT 1',
   },
+  /* 外部平台绑定，2026-11-17 加。老库里的行读出来是 NULL，语义就是
+     「本地仓库」——这正是老数据的真实情况，不需要回填 */
+  { name: 'external_platform', definition: 'TEXT' },
+  { name: 'repo_owner', definition: 'TEXT' },
+  { name: 'repo_name', definition: 'TEXT' },
 ] as const
 
 for (const column of projectColumnMigrations) {
@@ -560,6 +580,9 @@ const snapshotColumnMigrations = [
      出来的是「今天」的统计，挂到一条旧快照上会让模型和时间对不上，
      界面也显示「—」而不是一个看起来像当时事实的数字 */
   { name: 'changed_files_stats', definition: 'TEXT' },
+  /* 外部平台快照的 PR 数据，2026-11-17 加。老快照读出来是 NULL，
+     语义是「本地仓库快照」——老数据全是本地的，不需要回填 */
+  { name: 'external_data', definition: 'TEXT' },
 ] as const
 
 for (const column of snapshotColumnMigrations) {

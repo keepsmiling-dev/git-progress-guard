@@ -39,17 +39,29 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 外部托管平台绑定（FR-13）。本地仓库三个都是 null；
+     外部项目三个一起有值。判断接入方式只看 external_platform */
+  external_platform: string | null
+  repo_owner: string | null
+  repo_name: string | null
   created_at: string
   updated_at: string
 }
 
-/* name 和 repoPath 必填。branch / timezone 省略时后端补默认值 */
+/* name 和 repoPath 必填。branch / timezone 省略时后端补默认值。
+
+   外部托管平台多带三个字段，后端据此在同一行里写入绑定：
+   platform + repoOwner + repoName 必须一起给。这时 repoPath 传
+   `${owner}/${repo}`，只作唯一标识，不是本地路径 */
 export interface CreateProjectInput {
   name: string
   repoPath: string
   branch?: string
   timezone?: string
   description?: string
+  platform?: string
+  repoOwner?: string
+  repoName?: string
 }
 
 export function getProjects(): Promise<Project[]> {

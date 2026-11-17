@@ -5,7 +5,14 @@ import type {
   IExternalProvider,
   RepoCheckResult,
 } from '../types'
-import { isRecord, isRepoPathSegment, toIsoOrNull } from '../utils'
+import {
+  ensurePRInvariants,
+  isRecord,
+  isRepoPathSegment,
+  pullRequestStatus,
+  toIsoOrNull,
+  userLogin,
+} from '../utils'
 
 /* Gitee（码云）OpenAPI v5 适配器（FR-13）。
 
@@ -124,17 +131,104 @@ export class GiteeProvider implements IExternalProvider {
     }
   }
 
-  /* 和 GitHub 一样，PR 留到下一步；现在返回空数组，
-     让上层按「这个周期没有 PR 证据」处理，不编数据 */
-  async fetchPullRequests(_limit: number): Promise<ExternalPR[]> {
-    return []
+  /* 拉最近 limit 个 PR：GET /repos/{owner}/{repo}/pulls，
+     state=all 把已合并 / 已关闭也算进来，按 updated_at 倒序。
+
+     Gitee v5 的 PR 对象字段和 GitHub 接近但不完全一致：
+     - 状态字段 state 取 open / closed / merged，合并了也有 merged_at；
+     - 作者在 user.login（和 GitHub 一样），url 是 html_url；
+     - 时间字段同为 ISO 8601，但时区可能是 +08:00，toIsoOrNull 统一成 UTC。
+
+     ci_status 不采集（逐 PR 请求检查状态会把一次审查变成 N+1 次请求），
+     填 'none' 表示未知，不是通过。 */
+  async fetchPullRequests(
+    owner: string,
+    repo: string,
+    limit: number
+  ): Promise<ExternalPR[]> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+    const perPage = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
+
+    if (perPage === 0) return []
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo)) {
+      throw new Error('仓库 owner / name 不合法')
+    }
+
+    const result = await this.get(
+      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
+        `/pulls?state=all&sort=updated&direction=desc&per_page=${perPage}`
+    )
+    if (!result.ok) {
+      if (result.status === 401 || result.status === 404) {
+        throw new Error('仓库不存在或 Token 无效')
+      }
+      throw new Error(`拉取 Pull Requests 失败：${result.error}`)
+    }
+
+    if (!Array.isArray(result.data)) {
+      throw new Error('拉取 Pull Requests 失败：响应不是数组')
+    }
+
+    const fetchedAt = new Date().toISOString()
+    const prs: ExternalPR[] = []
+
+    for (const item of result.data.slice(0, perPage)) {
+      if (!isRecord(item)) {
+        throw new Error('拉取 Pull Requests 失败：列表里有非对象元素')
+      }
+
+      const number = item.number
+      const url = nonEmptyText(item.html_url) ?? nonEmptyText(item.url)
+      if (typeof number !== 'number' || !Number.isInteger(number)) {
+        throw new Error('拉取 Pull Requests 失败：缺少 number')
+      }
+      if (url === null) {
+        throw new Error(`拉取 Pull Requests 失败：PR #${number} 缺少 html_url`)
+      }
+
+      const createdAt = toIsoOrNull(item.created_at)
+      const updatedAt = toIsoOrNull(item.updated_at)
+      if (createdAt === null || updatedAt === null) {
+        throw new Error(`拉取 Pull Requests 失败：PR #${number} 时间字段不合法`)
+      }
+
+      const mergedAt = toIsoOrNull(item.merged_at)
+      const pr: ExternalPR = {
+        source: {
+          platform: 'gitee',
+          external_id: `${cleanOwner}/${cleanRepo}#${number}`,
+          fetched_at: fetchedAt,
+        },
+        number,
+        title: nonEmptyText(item.title) ?? '',
+        url,
+        /* Gitee 的 state 有 merged 一档，但判定只认 merged_at：
+           状态是 merged 却没给合并时刻的，按 closed 处理——
+           不能编一个合并时间来满足不变式 */
+        status: pullRequestStatus(item.state, mergedAt),
+        author: userLogin(item.user),
+        ci_status: 'none',
+        created_at: createdAt,
+        updated_at: updatedAt,
+        merged_at: mergedAt,
+      }
+
+      ensurePRInvariants(pr)
+      prs.push(pr)
+    }
+
+    return prs
   }
 
   /* 统一在出口拼 access_token：调用点只写路径，不会漏掉 Token，
-     也不会有人顺手把 Token 拼进去两次 */
+     也不会有人顺手把 Token 拼进去两次。
+     分隔符要看路径里有没有 `?`：PR 列表带 query 参数，再拼一个 `?`
+     会把 access_token 变成 state 值的一部分，远端回 401 而 Token 本身没问题 */
   private get(path: string): Promise<ApiResult> {
+    const separator = path.includes('?') ? '&' : '?'
     return fetchJson(
-      `${API_BASE}${path}?access_token=${encodeURIComponent(this.accessToken)}`,
+      `${API_BASE}${path}${separator}access_token=${encodeURIComponent(this.accessToken)}`,
       {
         Accept: 'application/json',
         'User-Agent': USER_AGENT,

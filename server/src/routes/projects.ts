@@ -35,6 +35,12 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 外部托管平台绑定（FR-13）。本地仓库三个都是 NULL；
+     外部项目三个一起有值。判断「是不是外部项目」只看 external_platform，
+     不要去切 repo_path 里有没有斜杠——本地路径在 Windows 上也有反斜杠 */
+  external_platform: string | null
+  repo_owner: string | null
+  repo_name: string | null
   created_at: string
   updated_at: string
 }
@@ -45,8 +51,10 @@ const router = Router()
 const selectAll = db.prepare('SELECT * FROM projects ORDER BY id ASC')
 const selectById = db.prepare('SELECT * FROM projects WHERE id = ?')
 const insertProject = db.prepare(`
-  INSERT INTO projects (name, repo_path, branch, timezone, description)
-  VALUES (@name, @repoPath, @branch, @timezone, @description)
+  INSERT INTO projects (name, repo_path, branch, timezone, description,
+                        external_platform, repo_owner, repo_name)
+  VALUES (@name, @repoPath, @branch, @timezone, @description,
+          @platform, @repoOwner, @repoName)
 `)
 /* 账号级授权（FR-13）。只在这一处 SELECT 密文列，且只交给 decryptToken ——
    密文不出后端、不进日志、不进响应（铁律 8） */
@@ -109,13 +117,82 @@ router.post('/', (req, res) => {
   const timezone = toNullableText(body.timezone) ?? 'Asia/Shanghai'
   const description = toNullableText(body.description)
 
+  /* 外部托管平台的绑定（FR-13）。三个字段要么都给、要么都不给：
+     只给 platform 不知道拉哪个仓库，只给 owner/repo 不知道去哪个平台。
+     它们直接写在 projects 行上、和建项目同一条 INSERT 完成——
+     分成「先建项目、再建绑定」两次请求的话，第二次失败会留下一条
+     绑不上仓库的项目，而重试又会撞上 repo_path 唯一约束。
+     不写 project_integrations：那张表是按项目存 Token 的旧模型，
+     2026-11-16 起已被账号级的 platform_credentials 取代 */
+  const platform = toNullableText(body.platform)
+  let repoOwner: string | null = null
+  let repoName: string | null = null
+
+  if (platform) {
+    if (!isExternalPlatform(platform)) {
+      badRequest(
+        res,
+        `platform 只支持 ${EXTERNAL_PLATFORMS.join(' / ')}`,
+        'platform'
+      )
+      return
+    }
+
+    repoOwner = toRequiredText(body.repo_owner) ?? toRequiredText(body.repoOwner)
+    if (!repoOwner) {
+      badRequest(res, 'repo_owner 为必填项', 'repo_owner')
+      return
+    }
+
+    repoName = toRequiredText(body.repo_name) ?? toRequiredText(body.repoName)
+    if (!repoName) {
+      badRequest(res, 'repo_name 为必填项', 'repo_name')
+      return
+    }
+
+    /* 和 check-remote 同一道前置条件：没授权，这个项目存下来也拉不到
+       任何数据。前端已经限定只能选已授权平台，这里是后端的兜底 */
+    if (!selectCredentialToken.get(platform)) {
+      badRequest(
+        res,
+        `尚未配置 ${platform} 授权，请先在设置页添加`,
+        'platform'
+      )
+      return
+    }
+  } else if (
+    body.repo_owner !== undefined ||
+    body.repoOwner !== undefined ||
+    body.repo_name !== undefined ||
+    body.repoName !== undefined
+  ) {
+    badRequest(res, 'platform 为必填项', 'platform')
+    return
+  }
+
   try {
-    const info = insertProject.run({ name, repoPath, branch, timezone, description })
+    const info = insertProject.run({
+      name,
+      repoPath,
+      branch,
+      timezone,
+      description,
+      platform,
+      repoOwner,
+      repoName,
+    })
     const project = selectById.get(Number(info.lastInsertRowid)) as Project
     res.status(201).json(project)
   } catch (err) {
     if (isUniqueViolation(err)) {
-      badRequest(res, 'repoPath 已存在', 'repoPath')
+      /* 外部项目的 repo_path 是 owner/repo，说「repoPath 已存在」
+         用户看不出指的是哪个仓库；field 仍报 repoPath，
+         前端按这个字段名分派 */
+      badRequest(
+        res,
+        platform ? '该仓库已添加过' : 'repoPath 已存在',
+        'repoPath'
+      )
       return
     }
     console.error('POST /api/projects failed:', err)
