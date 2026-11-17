@@ -11,12 +11,19 @@ import fs from 'node:fs'
    （package.json 里 type: commonjs，tsx 把 import 转成 require），
    tsconfig 的 module 也是 commonjs，写 import.meta.url 直接编译不过
    （TS1470）。__dirname 由 @types/node 声明，运行时也真有 */
-const dbPath = path.join(__dirname, '..', 'data.db')
+/* 跑测试时用内存库，绝不碰真实的 server/data.db。
+   起因是 2026-11-16：vitest 换 root / --dir 后 vi.mock('../db') 会静默失效，
+   测试里的 DELETE FROM tasks 就打在真库上，整张任务表被清空。
+   换成内存库后，同样的失效最多让测试之间互相污染，不会动到用户数据。 */
+const dbPath = process.env.VITEST ? ':memory:' : path.join(__dirname, '..', 'data.db')
 
 /* SQLite 不会自己建目录，父目录不存在时 new Database() 直接
    报 SQLITE_CANTOPEN。现在路径是 server/，这个目录一定存在，
-   这一行是防着以后把库挪进子目录；recursive 对已存在的目录是空操作 */
-fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+   这一行是防着以后把库挪进子目录；recursive 对已存在的目录是空操作。
+   内存库没有目录可建，跳过 */
+if (dbPath !== ':memory:') {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+}
 
 /* timeout 交给 better-sqlite3 设 busy_timeout：另一条连接正在写时，
    这里最多等 5 秒再报 SQLITE_BUSY，而不是立刻失败。手动审查、定时审查
