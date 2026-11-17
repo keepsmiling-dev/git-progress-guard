@@ -149,6 +149,8 @@ GitProgressGuard/
 | prompt_versions | 提示词版本与原文，按 `reviews.rule_version` 反查 |
 | corrections | 用户纠错记录（M3 基础设施） |
 | reminders | 提醒 / 工单，待处理和已处理同一张表，支持搜索、筛选、批量操作 |
+| platform_credentials | 全局（账号级）平台授权凭据，`platform` 唯一 |
+| project_integrations | 外部接入配置（2026-11-16 起暂不使用，待清理） |
 
 ### 关键约束
 
@@ -195,6 +197,11 @@ GitProgressGuard/
   文案。`resolved_at` 未处理为 NULL（UTC）
 - 旧表 `resolved_reminders` 已废弃：老库启动时迁移进 `reminders` 后删除，
   不要再引用或新建
+- `platform_credentials` 存账号级 Token（全局，不跟项目走），`platform` 唯一，
+  重复授权走覆盖更新。`project_integrations` 从 2026-11-16 起暂不使用，
+  不要往里写；它按项目存 token 的模型已被取代
+- `platform_credentials.access_token_encrypted` 只存密文（`utils/crypto.ts`），
+  接口只回「已配置 / 未配置」，任何拼 Evidence Pack 的代码都不许读它
 - 所有时间存 UTC；但发给 AI 的 Evidence Pack 里所有时间必须是项目时区的本地时间
   （`utils/time.ts` 的 `toLocalIn`），包里不放任何 UTC 时间；窗口跨度用 UTC 绝对时刻相减
 - JSON 字段写入前 `JSON.stringify`，读取后 `JSON.parse`
@@ -389,6 +396,7 @@ cd client && npm i <package>
 | `docs/决策记录.md` | 技术选型和变更     |
 | `docs/接口清单.md` | 接口路径和方法 |
 | `docs/Agent设计规范.md` | M3 AI 评估契约：Evidence Pack、输出 Schema、校验 |
+| `docs/外部接入规范.md` | FR-13 外部接入契约：适配器分层、字段约定、安全底线 |
 | `CLAUDE.md`        | 本文件，AI 上下文  |
 
 

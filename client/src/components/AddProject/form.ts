@@ -4,7 +4,11 @@
 
 export interface ProjectForm {
   name: string
+  /* 本地仓库用这一条（绝对路径）。外部托管平台改成 Owner / Repo 两段，
+     三个字段各自只被一种接入方式写入，切换时一起清空 */
   repoPath: string
+  repoOwner: string
+  repoName: string
   branch: string
   description: string
 }

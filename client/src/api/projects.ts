@@ -160,3 +160,45 @@ export function checkProjectRepo(data: CheckRepoInput): Promise<CheckRepoResult>
     body: JSON.stringify(data),
   })
 }
+
+/* 远端仓库检测（外部托管平台）。请求体用 snake_case，和后端
+   server/src/routes/projects.ts 的 /check-remote 对齐；后端也接受
+   repoOwner / repoName，这里按接口文档的写法来，不依赖别名 */
+export interface CheckRemoteInput {
+  platform: string
+  repo_owner: string
+  repo_name: string
+}
+
+/* 成功时后端返回仓库基本信息；失败时 HTTP 仍是 200，带 ok: false。
+   写成可辨识联合而不是一堆可选字段：调用方判完 result.ok 就能直接读
+   default_branch，不用在每个字段前再怀疑一次「它到底有没有值」。
+   注意：401 / 404 都被后端归并成「仓库不存在或 Token 无效」，
+   前端原样展示，不自己再猜一遍原因 */
+export interface CheckRemoteSuccess {
+  ok: true
+  full_name: string
+  html_url: string
+  default_branch: string
+  recent_push: string | null
+  private: boolean
+}
+
+export interface CheckRemoteFailure {
+  ok: false
+  error: string
+}
+
+export type CheckRemoteResult = CheckRemoteSuccess | CheckRemoteFailure
+
+/* 不落库的只读检测：用设置页保存的账号级 Token 请求 GitHub。
+   失败不是异常，调用方要判 result.ok，不能只看 Promise 有没有 reject */
+export function checkRemoteRepo(
+  data: CheckRemoteInput
+): Promise<CheckRemoteResult> {
+  return request<CheckRemoteResult>(`${BASE_URL}/check-remote`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  })
+}

@@ -272,6 +272,74 @@ db.exec(`
   /* 「已处理」按处理时间倒序分组 */
   CREATE INDEX IF NOT EXISTS idx_reminders_resolved
     ON reminders (project_id, resolved_at DESC, id DESC);
+
+  /* 外部数据接入配置（FR-13，P2）：项目与 GitHub / GitLab 仓库的绑定关系。
+     一张表只放「连哪个平台的哪个仓库」和同步状态，不放任何工单 / PR / CI
+     明细——那些是每次拉取时现查的远端数据，落库会立刻过期。
+
+     access_token_encrypted 存的是密文（加密工具见 server/src/security/）：
+     明文 token 不得落库、不得进日志、更不得进 Evidence Pack（铁律 8）。
+     这一列只给远端采集用，任何拼 pack 的代码都不许读它。
+
+     platform 目前只有 'github' / 'gitlab'，用英文枚举落库，界面映射中文
+     （同铁律 10）。enabled 默认 0：配好了不等于授权生效，必须用户显式打开，
+     对应需求文档 FR-13 的「需单独授权」。
+
+     last_sync_at / last_sync_status 记录最近一次拉取的结果（success / failed），
+     用于设置页展示「上次同步于 …」；失败原因不落这张表，进提醒工单，
+     避免一列表格既是状态又是错误日志。
+
+     删项目级联删除：集成配置是项目的附属物，项目没了配置就没有意义。 */
+  CREATE TABLE IF NOT EXISTS project_integrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'github',
+    repo_owner TEXT NOT NULL,
+    repo_name TEXT NOT NULL,
+    access_token_encrypted TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    last_sync_at TEXT,
+    last_sync_status TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+
+  /* 所有读取都按项目查（设置页、审查前取配置），按 project_id 建索引。
+     不加 (project_id, platform) 唯一约束：首版没定死「一个项目只能接一个
+     仓库」，同一个项目挂多个 GitHub 仓库是合理诉求，等真有这个需求再收紧 */
+  CREATE INDEX IF NOT EXISTS idx_project_integrations_project
+    ON project_integrations (project_id);
+
+  /* 全局平台授权（2026-11-16 调整 FR-13 架构）：Token 是账号级的，不跟项目走。
+     一个 GitHub 账号授权一次，所有接 GitHub 仓库的项目复用它——创建项目时
+     那个「已授权平台」下拉框列的就是这张表。
+
+     platform 唯一：一个平台只允许一份授权。重复授权走覆盖更新，不会在
+     设置页里列出两条 GitHub。唯一约束自带索引（按 platform 查），
+     不需要再单独建。
+
+     account_name 是授权账号的展示名（如 paddie），只给界面回显用，
+     不参与任何鉴权判断；取不到时允许 NULL。
+
+     project_integrations 保留但暂时不再使用：它「按项目存 token」的模型
+     已被这张表取代。等确认没有代码读它之后再删，现在删会连带丢掉已有的
+     授权密文。
+
+     access_token_encrypted 只存密文（server/src/utils/crypto.ts 的
+     AES-256-CTR）。明文不得落库、不得进日志、不得出现在接口响应里
+     （接口只回「已配置 / 未配置」），更不得进 Evidence Pack（铁律 8）。
+     这一列只有采集适配器拼请求头时读。 */
+  CREATE TABLE IF NOT EXISTS platform_credentials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL UNIQUE,
+    account_name TEXT,
+    access_token_encrypted TEXT NOT NULL,
+    /* 写成 TEXT + datetime('now')，和库里其他表一致：SQLite 的 DATETIME
+       只是类型名，CURRENT_TIMESTAMP 存出来的也是同样格式的 UTC 字符串。
+       updated_at 不会自动刷新，UPDATE 时要显式写（同其他表） */
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `)
 
 /* 老库迁移：resolved_reminders 已废弃，先把历史行搬进 reminders，再删旧表。

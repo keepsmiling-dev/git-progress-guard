@@ -3,8 +3,11 @@ import cron from 'node-cron'
 import { evaluateProject } from '../agent/evaluate'
 import { buildEvidencePack } from '../agent/pack'
 import { db } from '../db'
+import type { Platform } from '../external/types'
+import { getProvider } from '../external/providers/factory'
 import { getGitDashboardData } from '../git/collector'
 import { initScheduler } from '../jobs/scheduler'
+import { decryptToken } from '../utils/crypto'
 import { toSnapshotResponse } from '../utils/response'
 import { getLatestSnapshot } from '../utils/snapshots'
 import {
@@ -45,6 +48,21 @@ const insertProject = db.prepare(`
   INSERT INTO projects (name, repo_path, branch, timezone, description)
   VALUES (@name, @repoPath, @branch, @timezone, @description)
 `)
+/* 账号级授权（FR-13）。只在这一处 SELECT 密文列，且只交给 decryptToken ——
+   密文不出后端、不进日志、不进响应（铁律 8） */
+const selectCredentialToken = db.prepare(
+  'SELECT access_token_encrypted FROM platform_credentials WHERE platform = ?'
+)
+
+interface CredentialTokenRow {
+  access_token_encrypted: string
+}
+
+const EXTERNAL_PLATFORMS: readonly Platform[] = ['github', 'gitlab', 'gitee']
+
+function isExternalPlatform(value: string): value is Platform {
+  return (EXTERNAL_PLATFORMS as readonly string[]).includes(value)
+}
 
 // better-sqlite3 抛出的错误带 code 字段，唯一约束冲突是客户端问题
 function isUniqueViolation(err: unknown): boolean {
@@ -102,6 +120,82 @@ router.post('/', (req, res) => {
     }
     console.error('POST /api/projects failed:', err)
     res.status(500).json({ error: '创建项目失败' })
+  }
+})
+
+/* POST /api/projects/check-remote
+   添加外部项目之前探一次仓库：用账号级 Token 请求各平台的仓库接口
+   （GitHub / GitLab / Gitee，走 ../external/providers/factory），
+   回答「这个仓库存不存在、当前 Token 能不能访问、默认分支是什么」。
+   和 POST /check 一样不落库——用户还没决定要不要存这个项目，
+   检测失败不该留下任何记录。
+
+   请求体：`{ platform, repo_owner, repo_name }`（同时接受 camelCase 的
+   repoOwner / repoName，添加项目表单用的就是这两个名字）。
+   远端失败回 200 + `{ ok: false, error }`，和 POST /check 的定位一致：
+   这是「检查没通过」，不是「请求不成立」。 */
+router.post('/check-remote', async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>
+
+  const platform = toRequiredText(body.platform)
+  if (!platform) {
+    badRequest(res, 'platform 为必填项', 'platform')
+    return
+  }
+  if (!isExternalPlatform(platform)) {
+    badRequest(res, `platform 只支持 ${EXTERNAL_PLATFORMS.join(' / ')}`, 'platform')
+    return
+  }
+  const owner = toRequiredText(body.repo_owner) ?? toRequiredText(body.repoOwner)
+  if (!owner) {
+    badRequest(res, 'repo_owner 为必填项', 'repo_owner')
+    return
+  }
+
+  const repo = toRequiredText(body.repo_name) ?? toRequiredText(body.repoName)
+  if (!repo) {
+    badRequest(res, 'repo_name 为必填项', 'repo_name')
+    return
+  }
+
+  /* 没有授权就不用发请求了：没 Token 的请求对私有仓库必是 404，
+     对公开仓库又能通，用户会以为「检测通过」就万事俱备，
+     到审查时才在认证上栽跟头。这里直接把前置条件说清楚。 */
+  const credential = selectCredentialToken.get(platform) as
+    | CredentialTokenRow
+    | undefined
+  if (!credential) {
+    badRequest(
+      res,
+      `尚未配置 ${platform} 授权，请先在设置页添加`,
+      'platform'
+    )
+    return
+  }
+
+  let accessToken: string
+  try {
+    accessToken = decryptToken(credential.access_token_encrypted)
+  } catch (err) {
+    /* 最常见的是换过 ENCRYPTION_KEY。只把原因写日志，不回给前端——
+       错误信息里可能带密文片段；明文 Token 更不会出现在这里 */
+    console.error(
+      'POST /api/projects/check-remote failed to decrypt credential:',
+      err instanceof Error ? err.message : err
+    )
+    res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
+    return
+  }
+
+  try {
+    const provider = getProvider(platform, accessToken)
+    res.json(await provider.checkRepo(owner, repo))
+  } catch (err) {
+    console.error(
+      'POST /api/projects/check-remote failed:',
+      err instanceof Error ? err.message : err
+    )
+    res.status(500).json({ error: '检测远端仓库失败' })
   }
 })
 
