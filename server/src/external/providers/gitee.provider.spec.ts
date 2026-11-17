@@ -165,6 +165,44 @@ describe('GiteeProvider.fetchPullRequests', () => {
     )
   })
 
+  it('分页拉取：page / per_page 进 query，Token 仍走 access_token', async () => {
+    const fetchMock = mockFetch(
+      jsonResponse(200, [
+        {
+          id: 21,
+          title: '趋势用',
+          created_at: '2026-11-10T09:00:00+08:00',
+          updated_at: '2026-11-11T09:00:00+08:00',
+        },
+      ])
+    )
+
+    const page = await new GiteeProvider('gitee_token').fetchPullRequestPage(
+      'paddie',
+      'repo',
+      2,
+      100
+    )
+
+    expect(page.items).toEqual([
+      {
+        id: 21,
+        title: '趋势用',
+        /* +08:00 统一转成 UTC，和库里其他外部时间同一坐标 */
+        created_at: '2026-11-10T01:00:00.000Z',
+        updated_at: '2026-11-11T01:00:00.000Z',
+      },
+    ])
+    expect(page.hasNext).toBe(false)
+
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe(
+      'https://gitee.com/api/v5/repos/paddie/repo/pulls' +
+        '?state=all&sort=updated&direction=desc&page=2&per_page=100' +
+        '&access_token=gitee_token'
+    )
+  })
+
   it('没有 merged_at 时即使 state=merged 也按 closed，不编合并时间', async () => {
     mockFetch(
       jsonResponse(200, [

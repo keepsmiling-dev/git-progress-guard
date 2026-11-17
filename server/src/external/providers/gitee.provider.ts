@@ -3,12 +3,14 @@ import type {
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
+  PullRequestPage,
   RepoCheckResult,
 } from '../types'
 import {
   ensurePRInvariants,
   isRecord,
   isRepoPathSegment,
+  parsePullRequestTrendItems,
   pullRequestStatus,
   toIsoOrNull,
   userLogin,
@@ -219,6 +221,51 @@ export class GiteeProvider implements IExternalProvider {
     }
 
     return prs
+  }
+
+  /* 趋势统计用的分页拉取（见 types.ts 的 IExternalProvider）。
+     查询参数和 fetchPullRequests 同一套，额外带 page。
+
+     Gitee 的分页没有响应头可用，按「本页条数是否等于 per_page」判断
+     是否还有下一页——和 GitHub 同一口径。 */
+  async fetchPullRequestPage(
+    owner: string,
+    repo: string,
+    page: number,
+    perPage: number
+  ): Promise<PullRequestPage> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+    const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1
+    /* Gitee 的 per_page 上限也是 100，同 GitHub */
+    const safePerPage = Number.isFinite(perPage)
+      ? Math.min(100, Math.max(1, Math.floor(perPage)))
+      : 100
+
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo)) {
+      throw new Error('仓库 owner / name 不合法')
+    }
+
+    const result = await this.get(
+      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
+        `/pulls?state=all&sort=updated&direction=desc` +
+        `&page=${safePage}&per_page=${safePerPage}`
+    )
+    if (!result.ok) {
+      if (result.status === 401 || result.status === 404) {
+        throw new Error('仓库不存在或 Token 无效')
+      }
+      throw new Error(`拉取 Pull Requests 失败：${result.error}`)
+    }
+
+    if (!Array.isArray(result.data)) {
+      throw new Error('拉取 Pull Requests 失败：响应不是数组')
+    }
+
+    return {
+      items: parsePullRequestTrendItems(result.data, 'Pull Requests'),
+      hasNext: result.data.length === safePerPage,
+    }
   }
 
   /* 统一在出口拼 access_token：调用点只写路径，不会漏掉 Token，

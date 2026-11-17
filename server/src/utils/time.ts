@@ -66,6 +66,16 @@ export function todayIn(
   return zonedNow(timezone, now).date
 }
 
+/* 某个时刻在项目时区里的日历日期，'YYYY-MM-DD'。
+
+   外部平台的时间字段（created_at 等）是带 Z 的 UTC 时刻，
+   要按项目时区切日时必须走这里。不要用 toISOString().slice(0, 10)：
+   那是 UTC 日期，'Asia/Shanghai' 下 00:30 创建的东西会被算到前一天，
+   和界面上展示的「今天」对不上（铁律 9） */
+export function dateIn(timezone: string | null, at: Date): string {
+  return zonedParts(timezone, at).date
+}
+
 /* 项目时区里的当前时刻，Evidence Pack 的 local_now 用，'YYYY-MM-DD HH:mm' */
 export function localNowIn(
   timezone: string | null,

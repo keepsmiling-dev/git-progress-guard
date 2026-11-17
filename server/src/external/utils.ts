@@ -1,4 +1,4 @@
-import type { ExternalPR } from './types'
+import type { ExternalPR, PullRequestTrendItem } from './types'
 
 /* 外部接入层的公共工具（FR-13）。
 
@@ -104,4 +104,46 @@ export function userLogin(value: unknown, field = 'login'): string {
   if (!isRecord(value)) return ''
   const name = value[field]
   return typeof name === 'string' ? name : ''
+}
+
+/* 把一页 PR / MR 列表解析成趋势统计要的四个字段。
+
+   三个平台的字段名这次恰好一致（id / title / created_at / updated_at），
+   所以解析只写一份；平台差异留在「哪个接口、怎么翻页」那一层。
+   时间统一成 UTC ISO 8601：Gitee 回的是 +08:00，直接拿去按项目时区切日
+   也能算对，但存成统一坐标后，下游不需要再记「这个字段是哪来的」。
+
+   数据不合法直接抛错而不是跳过：少一条 PR 会让这天的数偏小，
+   而界面上看不出来「少了」——宁可让这次统计整体失败 */
+export function parsePullRequestTrendItems(
+  data: unknown[],
+  label: string
+): PullRequestTrendItem[] {
+  const items: PullRequestTrendItem[] = []
+
+  for (const item of data) {
+    if (!isRecord(item)) {
+      throw new Error(`拉取 ${label} 失败：列表里有非对象元素`)
+    }
+
+    const id = item.id
+    if (typeof id !== 'number' || !Number.isInteger(id)) {
+      throw new Error(`拉取 ${label} 失败：缺少 id`)
+    }
+
+    const createdAt = toIsoOrNull(item.created_at)
+    const updatedAt = toIsoOrNull(item.updated_at)
+    if (createdAt === null || updatedAt === null) {
+      throw new Error(`拉取 ${label} 失败：PR ${id} 时间字段不合法`)
+    }
+
+    items.push({
+      id,
+      title: typeof item.title === 'string' ? item.title : '',
+      created_at: createdAt,
+      updated_at: updatedAt,
+    })
+  }
+
+  return items
 }

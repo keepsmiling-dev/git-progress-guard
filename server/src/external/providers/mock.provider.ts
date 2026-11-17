@@ -2,6 +2,7 @@ import type {
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
+  PullRequestPage,
   RepoCheckResult,
 } from '../types'
 import { ensurePRInvariants } from '../utils'
@@ -84,5 +85,29 @@ export class MockProvider implements IExternalProvider {
     }
 
     return list
+  }
+
+  /* 分页版：把同一份固定数据按 page / perPage 切片，行为尽量贴近真实适配器
+     （页码越界返回空数组，hasNext 按「还有没有下一条」算），
+     让趋势接口的翻页逻辑可以在没有网络的情况下测 */
+  async fetchPullRequestPage(
+    _owner: string,
+    _repo: string,
+    page: number,
+    perPage: number
+  ): Promise<PullRequestPage> {
+    const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1
+    const safePerPage = Number.isFinite(perPage)
+      ? Math.max(1, Math.floor(perPage))
+      : 100
+    const start = (safePage - 1) * safePerPage
+    const items = MOCK_PRS.slice(start, start + safePerPage).map((pr) => ({
+      id: pr.number,
+      title: pr.title,
+      created_at: pr.created_at,
+      updated_at: pr.updated_at,
+    }))
+
+    return { items, hasNext: start + safePerPage < MOCK_PRS.length }
   }
 }

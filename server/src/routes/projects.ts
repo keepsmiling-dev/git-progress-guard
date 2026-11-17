@@ -10,6 +10,7 @@ import { initScheduler } from '../jobs/scheduler'
 import { decryptToken } from '../utils/crypto'
 import { toSnapshotResponse } from '../utils/response'
 import { getLatestSnapshot } from '../utils/snapshots'
+import { dateIn, todayIn } from '../utils/time'
 import {
   badRequest,
   parseId,
@@ -273,6 +274,169 @@ router.post('/check-remote', async (req, res) => {
       err instanceof Error ? err.message : err
     )
     res.status(500).json({ error: '检测远端仓库失败' })
+  }
+})
+
+/* ---------- PR 活跃度趋势 ----------
+   前端右侧「PR 活跃度趋势」图的数据：最近 14 天里每天新建的 PR 数。
+   单独一个接口而不是塞进 git-dashboard：那个接口读本地仓库，
+   这个要打外部平台 API，慢在一个数量级上，混在一起会把整页拖住。 */
+const PR_TREND_DAYS = 14
+const PR_TREND_PAGE_SIZE = 100
+const PR_TREND_MAX_PAGES = 3
+
+/* 14 天的日期轴，从最早到「今天」，'YYYY-MM-DD'。
+
+   起点是**项目时区**的今天（todayIn），再往前推 13 个日历日：
+   含今天正好 14 天。推日期用 UTC 零点的毫秒数做加减——这里操作的是
+   「日历日」而不是时刻，不存在夏令时平移的问题，也不会因为服务器
+   本地时区不同而算歪 */
+function buildTrendDays(timezone: string, now: Date): string[] {
+  const today = todayIn(timezone, now)
+  const [yearText = '', monthText = '', dayText = ''] = today.split('-')
+  const todayUtc = Date.UTC(
+    Number(yearText),
+    Number(monthText) - 1,
+    Number(dayText)
+  )
+
+  return Array.from({ length: PR_TREND_DAYS }, (_, index) => {
+    const date = new Date(todayUtc - (PR_TREND_DAYS - 1 - index) * 86_400_000)
+    return date.toISOString().slice(0, 10)
+  })
+}
+
+/* GET /api/projects/:id/pr-trends
+   `{ days: string[], counts: number[], is_truncated: boolean }`
+
+   拉取策略：
+   - 先并发拉第 1、2 页（每页 100，平台侧按 updated_at 倒序）；
+   - 翻页排序靠 updated_at，**每日数量只认 created_at**。用 updated_at
+     会让一个三年前建、今天改了个标题的老 PR 被算进今天，
+     图上出现一根凭空冒出来的柱子；
+   - 第 2 页末尾（目前最老的一条）已经早于 14 天前就停；
+     否则两页都装满时再拉第 3 页；
+   - 最多 300 条。第 3 页装满且末尾仍在窗口内，标 is_truncated，
+     前端提示「仅统计最近 300 条」——这时不能把 counts 当成完整统计。
+
+   时区切日必须走 Intl（utils/time.ts 的 dateIn）。按字符串截取
+   '2026-11-16T23:30:00Z'.slice(0, 10) 得到的是 UTC 日期，东八区
+   已经过了午夜，那一条会被算到昨天，整张图每天都会偏。 */
+router.get('/:id/pr-trends', async (req, res) => {
+  const id = parseId(req.params.id)
+  if (id === null) {
+    res.status(404).json({ error: '项目不存在' })
+    return
+  }
+
+  const project = selectById.get(id) as Project | undefined
+  if (!project) {
+    res.status(404).json({ error: '项目不存在' })
+    return
+  }
+
+  /* 本地项目没有 PR：回 400 而不是一张全 0 的图。
+     全 0 会被读成「这 14 天没有 PR 活动」，而事实是这个项目根本不采集 PR */
+  const platform = project.external_platform
+  if (platform === null) {
+    badRequest(res, '只有外部平台项目支持 PR 趋势统计', 'external_platform')
+    return
+  }
+  if (!isExternalPlatform(platform)) {
+    badRequest(res, `不支持的外部平台：${platform}`, 'external_platform')
+    return
+  }
+
+  const owner = project.repo_owner?.trim() ?? ''
+  const repo = project.repo_name?.trim() ?? ''
+  if (!owner || !repo) {
+    badRequest(res, '外部仓库绑定信息不完整，请重新添加项目', 'repo_owner')
+    return
+  }
+
+  const credential = selectCredentialToken.get(platform) as
+    | CredentialTokenRow
+    | undefined
+  if (!credential) {
+    badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+    return
+  }
+
+  let accessToken: string
+  try {
+    accessToken = decryptToken(credential.access_token_encrypted)
+  } catch (err) {
+    /* 原因只写日志：错误信息里可能带密文片段（同 check-remote） */
+    console.error(
+      'GET /api/projects/:id/pr-trends failed to decrypt credential:',
+      err instanceof Error ? err.message : err
+    )
+    res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
+    return
+  }
+
+  try {
+    const provider = getProvider(platform, accessToken)
+    const now = new Date()
+    const cutoff = now.getTime() - PR_TREND_DAYS * 86_400_000
+
+    /* 两页并发：串行拉的话，一次至少两轮往返，
+       前端 15 秒超时很容易被网络抖一下吃掉 */
+    const [firstPage, secondPage] = await Promise.all([
+      provider.fetchPullRequestPage(owner, repo, 1, PR_TREND_PAGE_SIZE),
+      provider.fetchPullRequestPage(owner, repo, 2, PR_TREND_PAGE_SIZE),
+    ])
+
+    let items = [...firstPage.items, ...secondPage.items]
+    let truncated = false
+
+    /* 两页都装满（200 条）才可能需要第 3 页；末尾已经早于窗口起点时，
+       后面的 PR 只会更老（平台按 updated_at 倒序），不用再拉 */
+    const oldest = items[items.length - 1]
+    if (
+      items.length >= PR_TREND_PAGE_SIZE * 2 &&
+      oldest !== undefined &&
+      Date.parse(oldest.updated_at) >= cutoff
+    ) {
+      const thirdPage = await provider.fetchPullRequestPage(
+        owner,
+        repo,
+        PR_TREND_MAX_PAGES,
+        PR_TREND_PAGE_SIZE
+      )
+      items = items.concat(thirdPage.items)
+
+      const last = items[items.length - 1]
+      truncated =
+        items.length >= PR_TREND_PAGE_SIZE * PR_TREND_MAX_PAGES &&
+        last !== undefined &&
+        Date.parse(last.updated_at) >= cutoff
+    }
+
+    const days = buildTrendDays(project.timezone, now)
+    const indexByDay = new Map(days.map((day, index) => [day, index]))
+    const counts = new Array<number>(days.length).fill(0)
+
+    for (const item of items) {
+      const createdAt = new Date(item.created_at)
+      if (Number.isNaN(createdAt.getTime())) continue
+
+      /* 按项目时区切日，再和日期轴比对。窗口外的 PR（翻页顺带拉到的
+         老数据）在这里自然落空，不参与统计 */
+      const index = indexByDay.get(dateIn(project.timezone, createdAt))
+      if (index !== undefined) counts[index] = (counts[index] ?? 0) + 1
+    }
+
+    res.json({ days, counts, is_truncated: truncated })
+  } catch (err) {
+    /* 平台失败（Token 失效、限流、网络、响应格式不对）一律 500：
+       前端只需要知道「这次没拿到」，细节留在后端日志里。
+       注意不打印 URL——Gitee 的 Token 在 query 里 */
+    console.error(
+      'GET /api/projects/:id/pr-trends failed:',
+      err instanceof Error ? err.message : err
+    )
+    res.status(500).json({ error: '拉取 PR 趋势失败' })
   }
 })
 

@@ -3,12 +3,14 @@ import type {
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
+  PullRequestPage,
   RepoCheckResult,
 } from '../types'
 import {
   ensurePRInvariants,
   isRecord,
   isRepoPathSegment,
+  parsePullRequestTrendItems,
   pullRequestStatus,
   toIsoOrNull,
   userLogin,
@@ -204,6 +206,61 @@ export class GitlabProvider implements IExternalProvider {
     }
 
     return prs
+  }
+
+  /* 趋势统计用的分页拉取（见 types.ts 的 IExternalProvider）。
+
+     和另外两个平台的关键差别：翻页终点必须读响应头 `x-next-page`。
+     GitLab 在最后一页也可能返回正好 per_page 条，只按长度判断会
+     多拉一次空页；反过来，某些实例在刚好整页时也会给出空的下页号，
+     所以「有值才算有下一页」是唯一可靠的判据。
+
+     排序参数也和另外两个平台不同：GitLab 用 order_by=updated_at
+     加 sort=desc，没有 sort=updated&direction=desc 这一套（传了会被忽略，
+     拿到的是默认创建时间倒序）。 */
+  async fetchPullRequestPage(
+    owner: string,
+    repo: string,
+    page: number,
+    perPage: number
+  ): Promise<PullRequestPage> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+    const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1
+    /* GitLab 的 per_page 上限同样 100 */
+    const safePerPage = Number.isFinite(perPage)
+      ? Math.min(100, Math.max(1, Math.floor(perPage)))
+      : 100
+
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo)) {
+      throw new Error('仓库 owner / name 不合法')
+    }
+
+    const projectPath = encodeURIComponent(`${cleanOwner}/${cleanRepo}`)
+    const result = await this.get(
+      `/projects/${projectPath}/merge_requests` +
+        `?state=all&order_by=updated_at&sort=desc` +
+        `&page=${safePage}&per_page=${safePerPage}`
+    )
+    if (!result.ok) {
+      if (result.status === 401 || result.status === 404) {
+        throw new Error('仓库不存在或 Token 无效')
+      }
+      throw new Error(`拉取 Merge Requests 失败：${result.error}`)
+    }
+
+    if (!Array.isArray(result.data)) {
+      throw new Error('拉取 Merge Requests 失败：响应不是数组')
+    }
+
+    /* 最后一页的 x-next-page 是空串；没有这个头（老版本 / 代理剥掉）时
+       也按「到底了」处理，不能用本页条数反推 */
+    const nextPage = result.headers.get('x-next-page') ?? ''
+
+    return {
+      items: parsePullRequestTrendItems(result.data, 'Merge Requests'),
+      hasNext: nextPage.trim() !== '',
+    }
   }
 
   private get(path: string): Promise<ApiResult> {

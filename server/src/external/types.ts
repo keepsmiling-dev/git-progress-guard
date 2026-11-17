@@ -41,6 +41,28 @@ export interface ExternalPR {
   merged_at: string | null; // 合并时间
 }
 
+/* PR 活跃度趋势只需要这四个字段。刻意不复用 ExternalPR：
+   趋势统计不关心状态、链接、作者，也不需要做「merged 和 merged_at 同生共死」
+   的不变式校验。把两种用途塞进同一个类型，两边都会被迫维护对方的字段 */
+export interface PullRequestTrendItem {
+  id: number;
+  title: string;
+  // UTC ISO 8601
+  created_at: string;
+  // UTC ISO 8601
+  updated_at: string;
+}
+
+/* 供应商分页拉取的一页。hasNext 的来源按平台不同：
+   GitHub / Gitee 没有可靠的翻页头（GitHub 有 Link，但解析它要额外维护
+   一套规则），按「本页条数是否等于 per_page」判断；GitLab 必须读
+   响应头 x-next-page——它的列表长度在 boundary 上不可靠，
+   最后一页也可能正好装满分页大小 */
+export interface PullRequestPage {
+  items: PullRequestTrendItem[];
+  hasNext: boolean;
+}
+
 // 预留工单接口（本期不实现）
 export interface ExternalIssue {
   source: EvidenceSource;
@@ -99,6 +121,20 @@ export interface IExternalProvider {
     repo: string,
     limit: number
   ): Promise<ExternalPR[]>;
+
+  /* 分页拉 PR，给「PR 活跃度趋势」用（GET /api/projects/:id/pr-trends）。
+     和 fetchPullRequests 分开而不是改它的签名：审查那条路径要完整 PR 字段、
+     落快照并做状态不变式校验，趋势只需要时间和 id。合并成一种返回值，
+     要么审查丢字段，要么趋势被逼着实现用不上的校验。
+
+     page 从 1 开始，perPage 上限 100（三个平台的共同上限）。
+     失败直接抛错，调用方（趋势接口）回 500，不返回半页数据。 */
+  fetchPullRequestPage(
+    owner: string,
+    repo: string,
+    page: number,
+    perPage: number
+  ): Promise<PullRequestPage>;
   // 预留后续扩展
   // fetchIssues(limit: number): Promise<ExternalIssue[]>;
 }

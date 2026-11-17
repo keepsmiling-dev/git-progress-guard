@@ -149,3 +149,66 @@ describe('GithubProvider.fetchPullRequests', () => {
     ).rejects.toThrow('仓库不存在或 Token 无效')
   })
 })
+
+/* 趋势接口用的分页方法。GitHub 没有可靠的翻页字段，
+   按「本页条数是否等于 per_page」判断有没有下一页（见适配器注释） */
+describe('GithubProvider.fetchPullRequestPage', () => {
+  const pageOf = (id: number) => ({
+    id,
+    title: `PR ${id}`,
+    created_at: '2026-11-10T02:00:00Z',
+    updated_at: '2026-11-12T03:00:00Z',
+  })
+
+  it('带 page / per_page 请求，并归一化成趋势要的四个字段', async () => {
+    const fetchMock = mockFetch(
+      jsonResponse(200, [pageOf(1), pageOf(2)])
+    )
+
+    const page = await new GithubProvider('ghp_valid').fetchPullRequestPage(
+      'octo',
+      'hello',
+      2,
+      2
+    )
+
+    expect(page.items).toEqual([
+      {
+        id: 1,
+        title: 'PR 1',
+        created_at: '2026-11-10T02:00:00.000Z',
+        updated_at: '2026-11-12T03:00:00.000Z',
+      },
+      {
+        id: 2,
+        title: 'PR 2',
+        created_at: '2026-11-10T02:00:00.000Z',
+        updated_at: '2026-11-12T03:00:00.000Z',
+      },
+    ])
+    /* 恰好装满一页：只能说「可能还有」，调用方再拉一页收尾 */
+    expect(page.hasNext).toBe(true)
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe(
+      'https://api.github.com/repos/octo/hello/pulls' +
+        '?state=all&sort=updated&direction=desc&page=2&per_page=2'
+    )
+    expect(init.headers).toMatchObject({
+      Authorization: 'Bearer ghp_valid',
+    })
+  })
+
+  it('不满一页时 hasNext 为 false', async () => {
+    mockFetch(jsonResponse(200, [pageOf(3)]))
+
+    const page = await new GithubProvider('ghp_valid').fetchPullRequestPage(
+      'octo',
+      'hello',
+      1,
+      100
+    )
+
+    expect(page.hasNext).toBe(false)
+  })
+})

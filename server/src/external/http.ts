@@ -19,7 +19,15 @@ const REQUEST_TIMEOUT_MS = 10_000
    失败带上 status：同一句「401」在不同调用点含义不同——测试连接是
    Token 不行，仓库检测是仓库不存在或没有访问权限，由调用方各自映射 */
 export type ApiResult =
-  | { ok: true; status: number; data: unknown }
+  | {
+      ok: true
+      status: number
+      data: unknown
+      /* 响应头要带出去：GitLab 的分页终点只能从 x-next-page 读，
+         不能靠「本页条数 < per_page」判断（最后一页可能正好装满）。
+         只读、不改，交出去不影响封装 */
+      headers: Headers
+    }
   | { ok: false; status: number; error: string }
 
 /* HTTP/2 下 statusText 常常是空串（Node 的 fetch 走 undici，可能协商到 h2），
@@ -69,8 +77,14 @@ export async function fetchJson(
 
     try {
       /* 成功分支也带上 status：2xx 不等于 200。个别网关会用 202 /
-         204 回一个没有用户对象的响应，适配器要能自己判出来 */
-      return { ok: true, status: res.status, data: (await res.json()) as unknown }
+         204 回一个没有用户对象的响应，适配器要能自己判出来。
+         headers 给 GitLab 的 x-next-page 用（见 ApiResult 的说明） */
+      return {
+        ok: true,
+        status: res.status,
+        data: (await res.json()) as unknown,
+        headers: res.headers,
+      }
     } catch {
       return { ok: false, status: 0, error: '响应不是合法的 JSON' }
     }

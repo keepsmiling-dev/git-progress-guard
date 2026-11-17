@@ -5,10 +5,14 @@ import { GitlabProvider } from './gitlab.provider'
    项目 id 是「整串编码」的 owner%2Frepo。其它行为（超时、非 2xx）
    在 http.ts 里统一处理，这里只在必要时顺带确认一次。 */
 
-function jsonResponse(status: number, body: unknown): Response {
+function jsonResponse(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {}
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
   })
 }
 
@@ -92,5 +96,62 @@ describe('GitlabProvider.checkRepo', () => {
     ).resolves.toEqual({ ok: false, error: '仓库 owner / name 不合法' })
 
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+/* 分页终点只能从响应头 x-next-page 读：GitLab 最后一页也可能正好装满
+   per_page 条，按长度判断会多拉一页 */
+describe('GitlabProvider.fetchPullRequestPage', () => {
+  const MR = {
+    id: 88,
+    title: '趋势用',
+    created_at: '2026-11-10T02:00:00Z',
+    updated_at: '2026-11-12T03:00:00Z',
+  }
+
+  it('x-next-page 有值时 hasNext 为 true，请求用 GitLab 的排序参数', async () => {
+    const fetchMock = mockFetch(
+      jsonResponse(200, [MR], { 'x-next-page': '3' })
+    )
+
+    const page = await new GitlabProvider('glpat_valid').fetchPullRequestPage(
+      'octo',
+      'hello',
+      2,
+      100
+    )
+
+    expect(page.items).toEqual([
+      {
+        id: 88,
+        title: '趋势用',
+        created_at: '2026-11-10T02:00:00.000Z',
+        updated_at: '2026-11-12T03:00:00.000Z',
+      },
+    ])
+    expect(page.hasNext).toBe(true)
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe(
+      'https://gitlab.com/api/v4/projects/octo%2Fhello/merge_requests' +
+        '?state=all&order_by=updated_at&sort=desc&page=2&per_page=100'
+    )
+    expect(init.headers).toMatchObject({
+      'PRIVATE-TOKEN': 'glpat_valid',
+    })
+  })
+
+  it('x-next-page 为空时 hasNext 为 false，即使本页正好装满', async () => {
+    mockFetch(jsonResponse(200, [MR, { ...MR, id: 89 }], { 'x-next-page': '' }))
+
+    const page = await new GitlabProvider('glpat_valid').fetchPullRequestPage(
+      'octo',
+      'hello',
+      1,
+      2
+    )
+
+    expect(page.items).toHaveLength(2)
+    expect(page.hasNext).toBe(false)
   })
 })

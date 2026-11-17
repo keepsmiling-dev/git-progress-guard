@@ -3,12 +3,14 @@ import type {
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
+  PullRequestPage,
   RepoCheckResult,
 } from '../types'
 import {
   ensurePRInvariants,
   isRecord,
   isRepoPathSegment,
+  parsePullRequestTrendItems,
   pullRequestStatus,
   toIsoOrNull,
   userLogin,
@@ -217,6 +219,54 @@ export class GithubProvider implements IExternalProvider {
     }
 
     return prs
+  }
+
+  /* 趋势统计用的分页拉取（见 types.ts 的 IExternalProvider）。
+     一次只取一页，翻不翻下一页由调用方决定——趋势接口要并发拉前两页，
+     所以这里不能自己内部循环。
+
+     GitHub 的翻页信号在 Link 头里，但解析它要处理 rel="next" 的引号、
+     相对地址和最后一页省略 next 的写法；按「本页条数是否等于 per_page」
+     判断已经够用（一页没装满就说明后面没了），少一套要维护的解析 */
+  async fetchPullRequestPage(
+    owner: string,
+    repo: string,
+    page: number,
+    perPage: number
+  ): Promise<PullRequestPage> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+    const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1
+    /* 100 是 GitHub 的上限，超过会被无声地截到 100，
+       而 hasNext 就会按错的 per_page 比较，误判成「还有下一页」 */
+    const safePerPage = Number.isFinite(perPage)
+      ? Math.min(100, Math.max(1, Math.floor(perPage)))
+      : 100
+
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo)) {
+      throw new Error('仓库 owner / name 不合法')
+    }
+
+    const result = await this.get(
+      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
+        `/pulls?state=all&sort=updated&direction=desc` +
+        `&page=${safePage}&per_page=${safePerPage}`
+    )
+    if (!result.ok) {
+      if (result.status === 401 || result.status === 404) {
+        throw new Error('仓库不存在或 Token 无效')
+      }
+      throw new Error(`拉取 Pull Requests 失败：${result.error}`)
+    }
+
+    if (!Array.isArray(result.data)) {
+      throw new Error('拉取 Pull Requests 失败：响应不是数组')
+    }
+
+    return {
+      items: parsePullRequestTrendItems(result.data, 'Pull Requests'),
+      hasNext: result.data.length === safePerPage,
+    }
   }
 
   /* 超时、非 2xx、非 JSON 的处理在 ../http.ts，三个适配器共用一份：
