@@ -186,6 +186,7 @@ const SNAPSHOT: Snapshot = {
   changed_files_stats: [],
   untracked_count: 0,
   error_message: null,
+  external_data: null,
   created_at: '2026-11-11 03:00:00',
 }
 

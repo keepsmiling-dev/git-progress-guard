@@ -1,6 +1,12 @@
 import { evaluateProject, type EvaluateProjectResult } from '../agent/evaluate'
 import { db } from '../db'
+import { getProvider } from '../external/providers/factory'
+import {
+  isPlatform,
+  type ExternalSnapshotData,
+} from '../external/types'
 import { collectSnapshot, type ChangedFileStat } from '../git/collector'
+import { decryptToken } from './crypto'
 import {
   toSnapshotResponse,
   type SnapshotResponse,
@@ -24,9 +30,125 @@ import { calcCompletionRate } from './stats'
    三个值原样落 reviews.trigger_type，报告页据此区分副标题和标签 */
 export type ReviewTrigger = 'manual' | 'scheduled' | 'feedback'
 
+/* branch 和三个外部绑定列都要取：本地审查只用 repo_path，
+   外部审查要知道去哪个平台、哪个仓库拉 PR，以及观察分支 */
+interface ReviewProjectRow {
+  id: number
+  repo_path: string
+  branch: string | null
+  external_platform: string | null
+  repo_owner: string | null
+  repo_name: string | null
+}
+
 const selectProjectForReview = db.prepare(
-  'SELECT id, repo_path FROM projects WHERE id = ?'
+  'SELECT id, repo_path, branch, external_platform, repo_owner, repo_name ' +
+    'FROM projects WHERE id = ?'
 )
+
+/* 外部平台的授权是账号级的（platform_credentials），和 check-remote 同一份。
+   只在这里 SELECT 密文列，且只交给 decryptToken——密文不出后端（铁律 8） */
+const selectCredentialToken = db.prepare(
+  'SELECT access_token_encrypted FROM platform_credentials WHERE platform = ?'
+)
+
+interface CredentialTokenRow {
+  access_token_encrypted: string
+}
+
+/* 一次审查拉多少个 PR。10 个足够覆盖「最近在做什么」，
+   又不会让快照 JSON 和 Evidence Pack 无限膨胀 */
+const EXTERNAL_PR_LIMIT = 10
+
+/* 外部平台的一次「采集」：没有本地命令可跑，只请求平台 API。
+   成功和失败都折成和 GitSnapshotResult 同形的一份事实，
+   后面的落库、提醒同步、AI 评估走同一条路——两条采集路径各写一套落库逻辑，
+   「失败也落快照、不覆盖上次成功」这条规则很快就会只在一个分支里成立 */
+interface ExternalCollection {
+  status: 'success' | 'failed'
+  branch: string | null
+  externalData: string | null
+  errorMessage: string | null
+}
+
+function failedExternal(reason: string): ExternalCollection {
+  return {
+    status: 'failed',
+    branch: null,
+    externalData: null,
+    errorMessage: reason,
+  }
+}
+
+async function collectExternalSnapshot(
+  project: ReviewProjectRow
+): Promise<ExternalCollection> {
+  const platform = project.external_platform
+  if (platform === null || !isPlatform(platform)) {
+    return failedExternal(`不支持的外部平台：${platform ?? '（未设置）'}`)
+  }
+
+  const owner = project.repo_owner?.trim() ?? ''
+  const repo = project.repo_name?.trim() ?? ''
+  if (!owner || !repo) {
+    return failedExternal('外部仓库绑定信息不完整，请重新添加项目')
+  }
+
+  const credential = selectCredentialToken.get(platform) as
+    | CredentialTokenRow
+    | undefined
+  if (!credential) {
+    return failedExternal(`尚未配置 ${platform} 授权，请先在设置页添加`)
+  }
+
+  let accessToken: string
+  try {
+    accessToken = decryptToken(credential.access_token_encrypted)
+  } catch (err) {
+    /* 原因只写日志：错误信息里可能带密文片段（同 routes/projects.ts） */
+    console.error(
+      '[Review] 解密外部平台凭据失败:',
+      err instanceof Error ? err.message : err
+    )
+    return failedExternal('读取授权凭据失败，请重新保存授权')
+  }
+
+  try {
+    const provider = getProvider(platform, accessToken)
+    const prs = await provider.fetchPullRequests(
+      owner,
+      repo,
+      EXTERNAL_PR_LIMIT
+    )
+
+    /* 落库时去掉逐条的 source：平台、仓库坐标和 fetched_at 在外层统一给一次，
+       逐条重复既占空间，又可能因为逐条时间不同而自相矛盾 */
+    const data: ExternalSnapshotData = {
+      platform,
+      repo: `${owner}/${repo}`,
+      fetched_at: new Date().toISOString(),
+      pull_requests: prs.map(({ source: _source, ...rest }) => rest),
+    }
+
+    return {
+      status: 'success',
+      /* 外部项目没有本地 HEAD；观察分支仍然有意义（用户在看哪个分支的 PR，
+         准确说是哪个仓库），用项目配置的 branch 而不是冒一个默认分支名 */
+      branch: project.branch,
+      externalData: JSON.stringify(data),
+      errorMessage: null,
+    }
+  } catch (err) {
+    /* 平台请求失败（Token 失效、限流、网络、响应格式不对）：
+       落 failed 快照，保留原因。调用方照样往下走——提醒同步和 AI 评估
+       都要能看到「这次没采到」 */
+    return failedExternal(
+      err instanceof Error && err.message
+        ? err.message
+        : '拉取外部平台数据失败'
+    )
+  }
+}
 
 /* 一条 INSERT 新增一条，不做任何「先删旧的」或 UPSERT：
    每次审查都要留下独立快照，改写成 upsert 就等于把历史抹了。
@@ -42,12 +164,12 @@ const insertSnapshot = db.prepare(`
   INSERT INTO snapshots (
     project_id, status, branch, head, recent_commits,
     changed_files, changed_files_stats, untracked_count, error_message,
-    completion_rate
+    completion_rate, external_data
   )
   VALUES (
     @projectId, @status, @branch, @head, @recentCommits,
     @changedFiles, @changedFilesStats, @untrackedCount, @errorMessage,
-    @completionRate
+    @completionRate, @externalData
   )
 `)
 
@@ -75,28 +197,66 @@ export async function runReview(
   triggerType: ReviewTrigger
 ): Promise<SnapshotResponse | null> {
   const project = selectProjectForReview.get(projectId) as
-    | { id: number; repo_path: string }
+    | ReviewProjectRow
     | undefined
 
   if (!project) return null
 
-  const result = await collectSnapshot(project.repo_path)
+  /* 判断接入方式只看 external_platform（CLAUDE.md 第五节）：
+     外部项目没有本地仓库可读，collectSnapshot 拿 repo_path 去跑 git
+     只会得到一条 failed 快照 */
+  const isExternal = project.external_platform !== null
+
+  /* 两条采集路径产出同一张快照的字段，落库、提醒同步、AI 评估
+     在下面合流。外部项目没有 HEAD / 提交 / 工作区，这些列一律 NULL */
+  let snapshotValues: {
+    status: 'success' | 'failed'
+    branch: string | null
+    head: string | null
+    recentCommits: string | null
+    changedFiles: string | null
+    changedFilesStats: string | null
+    untrackedCount: number | null
+    errorMessage: string | null
+    externalData: string | null
+  }
+
+  if (isExternal) {
+    const external = await collectExternalSnapshot(project)
+    snapshotValues = {
+      status: external.status,
+      branch: external.branch,
+      head: null,
+      recentCommits: null,
+      changedFiles: null,
+      changedFilesStats: null,
+      untrackedCount: null,
+      errorMessage: external.errorMessage,
+      externalData: external.externalData,
+    }
+  } else {
+    const result = await collectSnapshot(project.repo_path)
+    snapshotValues = {
+      status: result.status,
+      branch: result.branch,
+      head: result.head,
+      recentCommits: toJsonColumn(result.recentCommits),
+      changedFiles: toJsonColumn(result.changedFiles),
+      changedFilesStats: toJsonColumn(result.changedFilesStats),
+      untrackedCount: result.untrackedCount,
+      errorMessage: result.errorMessage,
+      externalData: null,
+    }
+  }
 
   /* 失败快照不写完成率：快照差异只比成功快照，失败快照永远当不了
      下一轮 previous 的起点，写一个没人读的数只是给这张表添噪声 */
   const completionRate =
-    result.status === 'success' ? calcCompletionRate(project.id) : null
+    snapshotValues.status === 'success' ? calcCompletionRate(project.id) : null
 
   const info = insertSnapshot.run({
     projectId: project.id,
-    status: result.status,
-    branch: result.branch,
-    head: result.head,
-    recentCommits: toJsonColumn(result.recentCommits),
-    changedFiles: toJsonColumn(result.changedFiles),
-    changedFilesStats: toJsonColumn(result.changedFilesStats),
-    untrackedCount: result.untrackedCount,
-    errorMessage: result.errorMessage,
+    ...snapshotValues,
     completionRate,
   })
 

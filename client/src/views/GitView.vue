@@ -38,10 +38,10 @@
              第一行前半是采集口径（仍是副标题的灰色），后半是失败结论（危险色）；
              第二行是原因全文，本行独立成段，不留 </template> 前的空白 -->
         <template v-else-if="latest?.status === 'failed'">
-          {{ repoName }} · 本地只读采集 · <span class="page-subtitle-fail"><van-icon name="warn-o" class="page-subtitle-fail-icon" />本次采集失败</span>
+          {{ repoName }} · {{ sourceLabel }} · <span class="page-subtitle-fail"><van-icon name="warn-o" class="page-subtitle-fail-icon" />{{ failureLabel }}</span>
           <span class="page-subtitle-reason">{{ failureReason }}</span>
         </template>
-        <template v-else>{{ repoName }} · 本地只读采集 · 上次成功审查 {{ lastSuccessText }}</template>
+        <template v-else>{{ repoName }} · {{ sourceLabel }} · 上次成功审查 {{ lastSuccessText }}</template>
       </p>
     </header>
 
@@ -64,8 +64,11 @@
     <div v-if="ready" class="two-columns">
       <!-- ========== 左栏 ========== -->
       <div class="left-column">
-        <!-- ---------- 工作区文件 ---------- -->
-        <section class="block file-card">
+        <!-- ---------- 工作区文件（本地仓库） / Pull Requests（外部平台） ----------
+             同一块位置按接入方式换一张表：外部项目没有本地工作区，
+             显示「工作区干净」是假结论（铁律 7）。两张表的骨架共用
+             .file-table 的样式，只有列定义和状态色不同 -->
+        <section v-if="!isExternal" class="block file-card">
           <header class="card-header">
             <h2 class="card-title">工作区文件</h2>
             <!-- 这句是卡片的口径说明，不是按钮，所以用 span 不用 button。
@@ -115,6 +118,51 @@
                     <span class="file-change-del">-{{ file.stat.deletions }}</span>
                   </template>
                   <span v-else class="history-empty">—</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ---------- Pull Requests（外部平台） ---------- -->
+        <section v-if="isExternal" class="block file-card pr-card">
+          <header class="card-header">
+            <h2 class="card-title">Pull Requests</h2>
+            <span class="card-hint">只读取 PR 元数据</span>
+          </header>
+
+          <div class="card-body">
+            <!-- 空状态区分三种：还没审查过 / 最近一次拉取失败 / 拉到了但仓库
+                 确实没有 PR。只有最后一种能说「暂无 PR」 -->
+            <div v-if="prRows.length === 0" class="file-empty">
+              {{ prEmptyText }}
+            </div>
+
+            <div v-else class="file-table pr-table">
+              <div class="file-table-head">
+                <div>编号</div>
+                <div>标题</div>
+                <div>作者</div>
+                <div>状态</div>
+              </div>
+
+              <div
+                v-for="pr in prRows"
+                :key="pr.number"
+                class="file-table-row"
+              >
+                <a
+                  class="pr-number"
+                  :href="pr.url"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >#{{ pr.number }}</a>
+                <div class="pr-title" :title="pr.title">{{ pr.title }}</div>
+                <div class="pr-author" :title="pr.author">{{ pr.author || '—' }}</div>
+                <div>
+                  <span class="pr-status" :class="`pr-status--${pr.status}`">
+                    {{ prStatusText[pr.status] ?? pr.status }}
+                  </span>
                 </div>
               </div>
             </div>
@@ -188,8 +236,8 @@
 
       <!-- ========== 右栏 ========== -->
       <aside class="right-column">
-        <!-- ---------- 最近提交 ---------- -->
-        <section class="block commit-card">
+        <!-- ---------- 最近提交（本地仓库） ---------- -->
+        <section v-if="!isExternal" class="block commit-card">
           <!-- 这张卡片设计稿上没有右侧按钮 -->
           <header class="card-header">
             <h2 class="card-title">最近提交</h2>
@@ -232,25 +280,90 @@
             </button>
 
             <!-- 近 14 天提交活动。后端没有按天统计提交的接口
-                 （快照只留最近 20 条提交，覆盖不了 14 天窗口），这一块保留假数据 -->
+                 （快照只留最近 20 条提交，覆盖不了 14 天窗口），这一块保留假数据。
+                 柱状图本体是 MiniBarChart（PR 活跃度趋势也用它），
+                 这里只留和提交列表之间的间距 -->
             <div class="activity">
-              <!-- 柱子底部那条横线是 .activity-chart 的 border-bottom，
-                   不是单独一个元素：柱子贴着容器下沿排，
-                   一起改高度时线和柱子的底边不会分家 -->
-              <div class="activity-chart">
-                <div
-                  v-for="(bar, index) in activityBars"
-                  :key="index"
-                  class="activity-bar"
-                  :class="`activity-bar--${bar.level}`"
-                  :style="{ height: `${bar.height}%` }"
-                ></div>
+              <MiniBarChart :values="activityValues" :from-label="activityFrom" />
+            </div>
+          </div>
+        </section>
+
+        <!-- ---------- 数据来源（外部平台） ----------
+             外部项目没有本地提交和工作区，这张卡片交代「这次的数据是
+             从哪个平台、哪个仓库、什么时候拉到的」，让上面的 PR 列表
+             有出处。字段全部来自最近一条带 external_data 的快照 -->
+        <section v-if="isExternal" class="block commit-card">
+          <header class="card-header">
+            <h2 class="card-title">数据来源</h2>
+          </header>
+
+          <div class="card-body source-body">
+            <p class="note-line">
+              <span class="icon">🔗</span>
+              <strong>平台：</strong>
+              <!-- 有仓库坐标时整串做成外链：仓库名本身就是用户最想点开的东西，
+                   再单放一个小图标等于把点击区缩成一个 12px 的箭头。
+                   新窗口打开，不把当前审查页冲掉 -->
+              <a
+                v-if="externalRepoUrl"
+                :href="externalRepoUrl"
+                target="_blank"
+                rel="noreferrer noopener"
+                class="source-link"
+                :class="`source-link--${externalPlatform}`"
+              >
+                <span class="platform-mark" aria-hidden="true">
+                  {{ externalPlatformMeta?.mark }}
+                </span>
+                <span class="source-link-text">{{ externalRepoLabel }}</span>
+                <span class="source-link-arrow" aria-hidden="true">↗</span>
+              </a>
+              <span v-else>{{ externalRepoLabel || '—' }}</span>
+            </p>
+            <p class="note-line">
+              <span class="icon">🕒</span>
+              <strong>拉取时间：</strong>{{ externalFetchedText }}
+            </p>
+            <p class="note-line">
+              <span class="icon">📄</span>
+              <strong>PR 数量：</strong>{{ prRows.length }} 个（最近 10 个）
+            </p>
+            <p class="source-note">
+              外部平台项目只读取 PR 元数据，不读取仓库代码、不拉取本地分支。
+            </p>
+
+            <!-- ---------- PR 活跃度趋势 ----------
+                 数据来自 GET /api/projects/:id/pr-trends：后端现拉 PR 列表，
+                 按 created_at 和项目时区切成 14 天。图只画「新建」的 PR，
+                 不是「有更新」的 PR——老 PR 改个字不该在今天冒出一根柱子。
+                 加载中 / 失败 / 无活动都在图表位置原地换一句话，
+                 卡片高度由右栏决定，不会跟着跳 -->
+            <div class="pr-activity">
+              <div class="pr-activity-header">
+                <h3 class="pr-activity-title">PR 活跃度趋势</h3>
+                <!-- 后端最多翻 3 页（300 条）。窗口内可能还有没统计到的 PR，
+                     标出来，免得把这个数当成完整统计 -->
+                <span v-if="prTrend?.is_truncated" class="trend-tag">
+                  仅统计最近 300 条
+                </span>
               </div>
 
-              <div class="activity-axis">
-                <span>{{ activityFrom }}</span>
-                <span>今天</span>
-              </div>
+              <p v-if="prTrendLoading" class="pr-activity-state">加载中...</p>
+              <p
+                v-else-if="prTrendError"
+                class="pr-activity-state pr-activity-state--error"
+              >
+                {{ prTrendError }}
+              </p>
+              <p v-else-if="!prTrendHasActivity" class="pr-activity-state">
+                近期无 PR 活动
+              </p>
+              <MiniBarChart
+                v-else
+                :values="prTrendCounts"
+                :from-label="prTrendFromLabel"
+              />
             </div>
           </div>
         </section>
@@ -274,7 +387,17 @@
 
           <!-- 还在加载时两行都不渲染：这时说「无变化」是在陈述一个还没得到的结果 -->
           <template v-else-if="!diffPending">
-            <p class="note-line">
+            <!-- 外部项目的差异接口也能比两次快照，但结果是空的：
+               那边没有提交 / 文件变更，所以只报当前 PR 构成，
+               不摆一句「Git：无变化」，那会读成「什么都没发生」 -->
+            <p v-if="isExternal" class="note-line">
+              <span class="icon">🔗</span>
+              <strong>外部：</strong>
+              <span :class="prRows.length > 0 ? 'text-active' : 'text-inactive'">
+                {{ externalSummaryText }}
+              </span>
+            </p>
+            <p v-else class="note-line">
               <span class="icon">📌</span>
               <strong>Git：</strong>
               <span :class="gitSummaryText ? 'text-active' : 'text-inactive'">
@@ -290,7 +413,10 @@
             </p>
           </template>
 
-          <p>本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。</p>
+          <p v-if="isExternal">
+            外部平台只读采集，不读取仓库代码、不执行任何写操作。PR 合并状态仅作参考，不代表任务完成。
+          </p>
+          <p v-else>本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。</p>
         </NoteTip>
       </aside>
     </div>
@@ -307,6 +433,10 @@ import 'vant/es/icon/style/index'
 import 'vant/es/toast/style/index'
 import { ApiError } from '@/api/error'
 import {
+  getProjectPrTrends,
+  type PrTrendsResult,
+} from '@/api/projects'
+import {
   getProjectReviews,
   type ReviewListItem,
 } from '@/api/reviews'
@@ -317,6 +447,7 @@ import {
   type DiffResult,
   type Snapshot,
 } from '@/api/snapshots'
+import MiniBarChart from '@/components/common/MiniBarChart.vue'
 import NoteTip from '@/components/common/NoteTip.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 import { useProjectStore } from '@/stores/project'
@@ -330,9 +461,80 @@ import { useProjectStore } from '@/stores/project'
 const route = useRoute()
 const projectStore = useProjectStore()
 const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
-const repoName = computed(
-  () => projectStore.projects.find((item) => item.id === projectId.value)?.name ?? '当前项目',
+/* 当前项目整条记录。除了名字，外部项目还要读 external_platform /
+   repo_owner / repo_name——列表里已经有了，不为这几列再发一个请求 */
+const currentProject = computed(
+  () => projectStore.projects.find((item) => item.id === projectId.value) ?? null,
 )
+const repoName = computed(() => currentProject.value?.name ?? '当前项目')
+
+/* 接入方式只看 external_platform（CLAUDE.md 第五节）。
+   本地项目的三个绑定列都是 null，外部项目三个一起有值 */
+/* 主判据是项目行的 external_platform；项目列表还没回来时（深链接首次进入），
+   用快照里有没有 external_data 兜底，免得先闪一屏本地仓库的卡片 */
+const isExternal = computed(
+  () =>
+    currentProject.value?.external_platform != null ||
+    latest.value?.external_data != null ||
+    snapshots.value.some((item) => item.external_data != null)
+)
+
+/* 副标题里的采集口径。外部项目读的是平台 API，不是本地仓库——
+   写「本地只读采集」会让人以为系统读了本机代码 */
+const sourceLabel = computed(() => (isExternal.value ? '外部平台只读采集' : '本地只读采集'))
+const failureLabel = computed(() => (isExternal.value ? '本次拉取失败' : '本次采集失败'))
+
+/* 三个平台的展示信息。host 用来拼仓库地址，mark 是标识块里的短字母
+   （不用品牌 SVG：GitHub 的猫、GitLab 的狐狸路径都很长，放进这个
+   18px 的小方块里看不清，短字母加品牌色已经能区分） */
+interface PlatformMeta {
+  name: string
+  mark: string
+  host: string
+}
+
+const PLATFORM_META: Record<string, PlatformMeta> = {
+  github: { name: 'GitHub', mark: 'GH', host: 'github.com' },
+  gitee: { name: 'Gitee', mark: 'G', host: 'gitee.com' },
+  gitlab: { name: 'GitLab', mark: 'GL', host: 'gitlab.com' },
+}
+
+/* 平台以项目行为准；项目列表还没回来时退回快照里记的平台 */
+const externalPlatform = computed(
+  () =>
+    currentProject.value?.external_platform ??
+    externalSnapshot.value?.external_data?.platform ??
+    ''
+)
+
+const externalPlatformMeta = computed(
+  () => PLATFORM_META[externalPlatform.value] ?? null
+)
+
+/* owner/repo。优先项目行的两列（它们是绑定事实），项目列表没回来时
+   从快照的 external_data.repo 拆——那是当初拉取时存下的同一个值 */
+const externalRepoPath = computed(() => {
+  const project = currentProject.value
+  if (project?.repo_owner && project.repo_name) {
+    return `${project.repo_owner}/${project.repo_name}`
+  }
+  return externalSnapshot.value?.external_data?.repo ?? ''
+})
+
+/* 仓库地址。三个平台都是「https://<host>/<owner>/<repo>」，
+   没有平台元信息或仓库坐标时返回空串，模板据此退回纯文本，
+   不拼一个点进去 404 的链接 */
+const externalRepoUrl = computed(() => {
+  const meta = externalPlatformMeta.value
+  if (meta === null || externalRepoPath.value === '') return ''
+  return `https://${meta.host}/${externalRepoPath.value}`
+})
+
+const externalRepoLabel = computed(() => {
+  const meta = externalPlatformMeta.value
+  if (meta === null || externalRepoPath.value === '') return ''
+  return `${meta.name} · ${externalRepoPath.value}`
+})
 
 /* ---------- 状态 ---------- */
 /* latest 是**最近一条**快照，不论采集成功还是失败：统计方块、几张表
@@ -392,6 +594,61 @@ const lastSuccessText = computed(() => {
    （collector.ts 的 failed() 就是拿它构造的），兜一个文案是防后端漏给：
    整行空着看起来像这一行本来就不该有字，而不是「原因没记下来」 */
 const failureReason = computed(() => latest.value?.error_message ?? '原因未记录')
+
+/* ---------- 外部平台的 PR 数据 ---------- */
+/* 最近一条带 PR 数据的快照。latest 是失败快照时 external_data 为 null，
+   往前翻列表找回上一次成功的那条（和副标题的「上次成功审查」同一口径）：
+   列表里那一行确实代表过去某次的真实状态，副标题也会说明本次失败 */
+const externalSnapshot = computed<Snapshot | null>(() => {
+  if (!isExternal.value) return null
+  if (latest.value?.external_data != null) return latest.value
+  return snapshots.value.find((item) => item.external_data != null) ?? null
+})
+
+const prRows = computed(
+  () => externalSnapshot.value?.external_data?.pull_requests ?? []
+)
+
+/* PR 状态的中文映射。和其余枚举一样，认不出的值原样显示
+   （CLAUDE.md 铁律 10：状态用英文存，界面映射中文） */
+const prStatusText: Record<string, string> = {
+  open: '待合并',
+  merged: '已合并',
+  closed: '已关闭',
+}
+
+/* 拉取时间。external_data 里的时间是平台原样的 UTC ISO，
+   不走 parseUtc（那个函数给库里 'YYYY-MM-DD HH:mm:ss' 用的） */
+const externalFetchedText = computed(() => {
+  const fetched = externalSnapshot.value?.external_data?.fetched_at
+  if (fetched === undefined) return '暂无'
+  const at = parseIso(fetched)
+  return at === null ? fetched : formatMoment(at)
+})
+
+const externalSummaryText = computed(() => {
+  if (externalSnapshot.value === null) {
+    return latest.value?.status === 'failed'
+      ? '本次拉取失败，暂无可用的 PR 数据'
+      : '暂无 PR 数据'
+  }
+
+  const merged = prRows.value.filter((pr) => pr.status === 'merged').length
+  const open = prRows.value.filter((pr) => pr.status === 'open').length
+  const closed = prRows.value.length - merged - open
+  return `共 ${prRows.value.length} 个 PR（${open} 个待合并 · ${merged} 个已合并 · ${closed} 个已关闭）`
+})
+
+/* 空状态文案。和本地工作区那张表同一个原则（铁律 7）：
+   没观测到 ≠ 观测到「没有」。只有成功拉到且列表为空时才说「没有 PR」 */
+const prEmptyText = computed<string>(() => {
+  const snapshot = latest.value
+  if (snapshot === null) return '还没有审查记录，暂无 PR 数据'
+  if (snapshot.status !== 'success' || snapshot.external_data === null) {
+    return '本次拉取失败，未读到 PR 数据'
+  }
+  return '这个仓库最近没有拉取到 PR'
+})
 
 /* ---------- 加载 ---------- */
 async function load(): Promise<void> {
@@ -595,6 +852,13 @@ function parseUtc(createdAt: string): Date | null {
   return Number.isNaN(ms) ? null : new Date(ms)
 }
 
+/* 外部平台 API 给的就是带 Z 的 UTC ISO 8601，直接交给 Date 解析；
+   不能走 parseUtc——那个会再拼一个 Z，解析结果是 Invalid Date */
+function parseIso(iso: string): Date | null {
+  const ms = Date.parse(iso)
+  return Number.isNaN(ms) ? null : new Date(ms)
+}
+
 /* "09:00"。手写补零而不用 toLocaleTimeString：后者在部分环境里会把午夜
    输出成 "24:00"（hour12: false 的已知差异），而这一列要和「今天」拼在一起 */
 function formatClock(date: Date): string {
@@ -689,6 +953,40 @@ function changeBreakdown(files: string[]): string {
 
 /* ---------- 统计方块 ---------- */
 const stats = computed<StatsItem[]>(() => {
+  /* 外部项目没有本地分支 / 工作区 / 未跟踪文件，换成 PR 维度的四个数。
+     没拉到数据时全部显示破折号，不把「没观测到」写成 0（铁律 7） */
+  if (isExternal.value) {
+    const external = externalSnapshot.value
+    const prs = prRows.value
+    const at = external === null ? null : parseIso(external.created_at)
+    const merged = prs.filter((pr) => pr.status === 'merged').length
+    const open = prs.filter((pr) => pr.status === 'open').length
+
+    return [
+      {
+        label: 'PR 总数',
+        value: external === null ? '—' : String(prs.length),
+        sub: external === null ? '—' : '最近 10 个',
+      },
+      {
+        label: '待合并',
+        value: external === null ? '—' : String(open),
+        sub: external === null ? '—' : 'open',
+        compact: true,
+      },
+      {
+        label: '已合并',
+        value: external === null ? '—' : String(merged),
+        sub: external === null ? '—' : '合并不等于任务完成',
+      },
+      {
+        label: '上次审查',
+        value: at === null ? '—' : formatClock(at),
+        sub: at === null ? '—' : formatDay(at),
+      },
+    ]
+  }
+
   const snapshot = latest.value
   /* 只有采集成功的那条快照带得动事实。失败的那条里除 error_message 外
      所有字段都是 null（collector.ts 的 failed()），一条快照都没有时更是什么都没有。
@@ -997,8 +1295,8 @@ function toggleCommits(): void {
 }
 
 /* ---------- 近 14 天提交活动（仍是假数据） ---------- */
-/* 14 根柱子，对应 9月15日 到 9月28日（今天）。
-   height 是柱高占图表高度的百分比，level 只定深浅。
+/* 14 个数对应最近 14 天（含今天）每天的大致提交量，交给 MiniBarChart
+   归一化成柱高和深浅。
 
    这一块接不了后端：快照里的 recent_commits 现在带日期了，但只有最近
    20 条，覆盖不了 14 天窗口（忙的仓库一天就能超过 20 条），也没有按天
@@ -1007,30 +1305,83 @@ function toggleCommits(): void {
 
    这张图画的是**提交活动**，不是进度：铁律 1 说 Git 活动不等于业务进度，
    所以它不参与任何计算，卡片下面那句说明也是写这件事 */
-interface ActivityBar {
-  level: 'low' | 'mid' | 'high'
-  height: number
+const activityValues: number[] = [3, 4, 6, 2, 5, 9, 4, 3, 6, 2, 4, 8, 5, 7]
+
+/* 「M月D日」。daysAgo 是往前推的天数，0 即今天。
+   横轴两端用它算：右端固定「今天」，左端是 14 根柱子里的第一根，
+   也就是 13 天前（含今天正好 14 天） */
+function dayLabel(daysAgo: number): string {
+  const date = new Date()
+  date.setDate(date.getDate() - daysAgo)
+  return `${date.getMonth() + 1}月${date.getDate()}日`
 }
 
-const activityBars: ActivityBar[] = [
-  { level: 'low', height: 30 },
-  { level: 'low', height: 44 },
-  { level: 'high', height: 64 },
-  { level: 'low', height: 22 },
-  { level: 'mid', height: 52 },
-  { level: 'high', height: 88 },
-  { level: 'mid', height: 46 },
-  { level: 'low', height: 28 },
-  { level: 'mid', height: 58 },
-  { level: 'low', height: 18 },
-  { level: 'low', height: 38 },
-  { level: 'high', height: 76 },
-  { level: 'mid', height: 54 },
-  { level: 'high', height: 68 },
-]
+const activityFrom = dayLabel(13)
 
-/* 横轴左端。右端固定是「今天」，跟着数据走，不写死日期 */
-const activityFrom = '9月15日'
+/* ---------- PR 活跃度趋势（外部项目） ---------- */
+/* 数据来自 GET /api/projects/:id/pr-trends（server/src/routes/projects.ts）。
+   后端现拉 PR 列表再按项目时区切日，不读快照：快照只留最近 10 个 PR，
+   覆盖不了 14 天窗口。 */
+const prTrend = ref<PrTrendsResult | null>(null)
+const prTrendLoading = ref(false)
+const prTrendError = ref('')
+
+/* 图表有没有东西可画：14 天全 0 和「接口返回空数组」都算没活动。
+   MiniBarChart 本身能处理空数组（画一条空基线），
+   但一张空基线图会被读成「数据没加载出来」，换一句文案更清楚 */
+const prTrendHasActivity = computed(
+  () =>
+    prTrend.value !== null &&
+    prTrend.value.counts.length > 0 &&
+    prTrend.value.counts.some((count) => count > 0)
+)
+
+/* 给模板一个非空数组：模板里的 v-else-if 走的是 computed，
+   TS 没法据此把 prTrend 收窄成非 null，这里统一兜底 */
+const prTrendCounts = computed(() => prTrend.value?.counts ?? [])
+
+/* 横轴左端的展示文案。days 已经由后端按项目时区切好，
+   这里只把 'YYYY-MM-DD' 重排成 'M月D日'——不再转 Date 再按本地时区取值，
+   那等于把同一个日期按第二个时区解释一遍，可能差一天 */
+const prTrendFromLabel = computed(() => {
+  const first = prTrend.value?.days[0]
+  if (first === undefined) return ''
+  const [, month = '', day = ''] = first.split('-')
+  return `${Number(month)}月${Number(day)}日`
+})
+
+/* 拉 PR 趋势。失败 / 超时只把这一段换成红字，不影响页面上其他卡片——
+   统计方块、审查历史都不依赖它 */
+async function loadPrTrends(id: number): Promise<void> {
+  prTrendLoading.value = true
+  prTrendError.value = ''
+
+  try {
+    const result = await getProjectPrTrends(id)
+    /* 请求最长可以跑 15 秒，期间地址可能已经切到另一个项目；
+       A 的响应不能落到 B 的卡片上 */
+    if (projectId.value !== id) return
+    prTrend.value = result
+  } catch {
+    if (projectId.value !== id) return
+    prTrend.value = null
+    prTrendError.value = '拉取 PR 数据失败'
+  } finally {
+    if (projectId.value === id) prTrendLoading.value = false
+  }
+}
+
+/* 只在确认是外部项目后拉：本地项目这条接口会回 400，白跑一次请求。
+   isExternal 依赖项目列表和快照两路数据，哪一路后到都会让它翻转，
+   所以监听它本身，而不是绑在某个加载函数的末尾 */
+watch(
+  () => [projectId.value, isExternal.value] as const,
+  ([id, external]) => {
+    if (!external || !Number.isInteger(id) || id <= 0) return
+    void loadPrTrends(id)
+  },
+  { immediate: true },
+)
 </script>
 
 <style scoped lang="scss">
@@ -1493,6 +1844,218 @@ const activityFrom = '9月15日'
   }
 }
 
+/* ---------- Pull Requests 表（外部平台） ---------- */
+/* 四列：编号 / 标题 / 作者 / 状态。标题吃掉剩余宽度（minmax(0, …) 防止
+   长标题把整行撑宽），其余三列按内容取固定比例 */
+.pr-table {
+  --cols: minmax(0, 1fr) minmax(0, 6fr) minmax(0, 2fr) minmax(0, 1.4fr);
+}
+
+.pr-number {
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: 12px;
+  color: $color-primary;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $color-primary;
+    outline-offset: 2px;
+  }
+}
+
+.pr-title,
+.pr-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-title {
+  color: $color-text-primary;
+}
+
+.pr-author {
+  font-size: 12px;
+  color: $color-text-secondary;
+}
+
+/* PR 状态色块。语义和审查结论一致：open 是主色（还在进行）、
+   merged 用绿色（已落地）、closed 用中性灰（改动未被采纳，不是失败） */
+.pr-status {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  border-radius: 4px;
+
+  &--open {
+    color: $color-primary;
+    background: rgba($color-primary, 0.08);
+  }
+
+  &--merged {
+    color: $color-success;
+    background: rgba($color-success, 0.1);
+  }
+
+  &--closed {
+    color: $color-text-regular;
+    background: $color-hover-bg;
+  }
+}
+
+/* 右栏「数据来源」卡片：三行元信息 + 一句口径说明。
+   不参与 commit-list 的滚动逻辑，内容少，直接按内容排 */
+/* 行间距。display / padding 由 .commit-card .card-body 提供 */
+.source-body {
+  gap: 8px;
+}
+
+.source-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: $color-text-secondary;
+}
+
+/* ---------- PR 活跃度趋势 ---------- */
+/* 钉在卡片底部：上面几行元信息靠上排，由 margin-top: auto 吃掉中间的
+   剩余高度，把这一段推到卡片下沿（卡片的 flex: 1 让它撑满右栏）。
+   内容多到撑满时 auto 归零，图表自然跟在说明后面、随卡片一起滚 */
+.pr-activity {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid $color-border;
+}
+
+/* 标题左、标签右，两端对齐 */
+.pr-activity-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.pr-activity-title {
+  /* h3 默认有 margin */
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: $color-text-primary;
+}
+
+/* 「仅统计最近 300 条」小标签。灰色、不抢眼：它只是提醒，
+   不是状态；不用主色，免得和真实数据的强调色混在一起 */
+.trend-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: $color-text-secondary;
+  background: $color-hover-bg;
+  border-radius: 4px;
+}
+
+/* 图表的加载 / 失败 / 空态。占的是图表的位置，行高接近作图区的
+   一半，卡片高度由右栏决定，不会因为换了一句话就跳 */
+.pr-activity-state {
+  margin: 0;
+  padding: 16px 0;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  color: $color-text-secondary;
+
+  &--error {
+    color: $color-danger;
+  }
+}
+
+/* 平台 + 仓库的外链。整串（标识块、文字、↗）都是点击区，
+   颜色由平台修饰类给，悬停只加下划线、不换色 */
+.source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  /* 放进 .note-line 的 flex 行里时要能被压窄，否则长仓库名会把右栏撑破 */
+  min-width: 0;
+  font-size: 13px;
+  /* 认不出的平台（老库脏值）先给主文字色，下面三个修饰类再覆盖 */
+  color: $color-text-primary;
+  text-decoration: none;
+
+  &:hover .source-link-text {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+.source-link-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 外链指示。不参与收缩，仓库名再长也留着它 */
+.source-link-arrow {
+  flex: 0 0 auto;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+/* 平台标识块：18px 圆角小方块，白字。
+   文字色和底色都取所在修饰类的那一个品牌色，换平台时两处一起变 */
+.platform-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  /* 认不出的平台用中性灰，修饰类再换成品牌色 */
+  background: $color-text-secondary;
+  border-radius: 4px;
+}
+
+.source-link--github {
+  color: $color-brand-github;
+
+  .platform-mark {
+    background: $color-brand-github;
+  }
+}
+
+.source-link--gitee {
+  color: $color-brand-gitee;
+
+  .platform-mark {
+    background: $color-brand-gitee;
+  }
+}
+
+.source-link--gitlab {
+  color: $color-brand-gitlab;
+
+  .platform-mark {
+    background: $color-brand-gitlab;
+  }
+}
+
+
 /* 审查历史表：文字列整列灰色（只有「采集」自带颜色）。
    主色留给上面那张表——这一张是历史记录，不该和当前状态抢眼 */
 .history-table-row {
@@ -1647,55 +2210,11 @@ const activityFrom = '9月15日'
 
 /* ---------- 近 14 天提交活动 ---------- */
 /* 和上方列表之间 12px。margin 而不是 gap：这是卡片内容区里两段中的后一段，
-   用 gap 要给整个 .card-body 加，会把内边距那部分的间距也一起改掉 */
+   用 gap 要给整个 .card-body 加，会把内边距那部分的间距也一起改掉。
+   柱子、横轴的样式都在 MiniBarChart 里，和 PR 活跃度趋势共用一份 */
 .activity {
   flex: 0 0 auto;
   margin-top: 12px;
-}
-
-/* 柱子贴着容器下沿排（align-items: flex-end），
-   容器下沿那条 1px 线就是基线。
-   高度 56px 是给柱子的作图区，不含下面那行日期 */
-.activity-chart {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  height: 56px;
-  border-bottom: 1px solid $color-border;
-}
-
-/* 柱子：宽度由 flex 平分（basis 0，和内容无关），高度由行内 style 给百分比。
-   min-width: 0 不能省，否则柱子会被 gap 挤出容器 */
-.activity-bar {
-  flex: 1 1 0%;
-  min-width: 0;
-  /* 只有上方两个角是圆的：下面的两条直角贴着基线，
-     画成圆角会在基线上露出两个缺口 */
-  border-radius: 2px 2px 0 0;
-
-  /* 三档深浅。都从主色派生，不新增色值变量。
-     颜色只在这里各写一次，柱高（行内 style）和颜色（这个类）互不干扰 */
-  &--low {
-    background: rgba($color-primary, 0.28);
-  }
-
-  &--mid {
-    background: rgba($color-primary, 0.58);
-  }
-
-  &--high {
-    background: $color-primary;
-  }
-}
-
-/* 横轴：左「9月15日」右「今天」，两端对齐 */
-.activity-axis {
-  display: flex;
-  justify-content: space-between;
-  /* 和基线之间留 6px */
-  margin-top: 6px;
-  font-size: 11px;
-  color: $color-text-secondary;
 }
 
 /* ---------- 说明区 ---------- */
@@ -1830,6 +2349,13 @@ const activityFrom = '9月15日'
   .history-table-head,
   .history-table-row {
     min-width: 560px;
+  }
+
+  /* PR 表 4 列（编号 / 标题 / 作者 / 状态）。标题列要留够能认出是哪个 PR，
+     480px 扣掉首尾内边距和 3 个列间距后标题约 260px，比文件表的 420px 宽一档 */
+  .pr-table .file-table-head,
+  .pr-table .file-table-row {
+    min-width: 480px;
   }
 
   /* 第一列钉在左边：横向滚动时它不动，滚到右边仍知道这一行说的是谁。

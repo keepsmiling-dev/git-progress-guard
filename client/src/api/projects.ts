@@ -39,17 +39,29 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 外部托管平台绑定（FR-13）。本地仓库三个都是 null；
+     外部项目三个一起有值。判断接入方式只看 external_platform */
+  external_platform: string | null
+  repo_owner: string | null
+  repo_name: string | null
   created_at: string
   updated_at: string
 }
 
-/* name 和 repoPath 必填。branch / timezone 省略时后端补默认值 */
+/* name 和 repoPath 必填。branch / timezone 省略时后端补默认值。
+
+   外部托管平台多带三个字段，后端据此在同一行里写入绑定：
+   platform + repoOwner + repoName 必须一起给。这时 repoPath 传
+   `${owner}/${repo}`，只作唯一标识，不是本地路径 */
 export interface CreateProjectInput {
   name: string
   repoPath: string
   branch?: string
   timezone?: string
   description?: string
+  platform?: string
+  repoOwner?: string
+  repoName?: string
 }
 
 export function getProjects(): Promise<Project[]> {
@@ -106,6 +118,45 @@ export function getProjectsOverview(): Promise<OverviewItem[]> {
   return request<OverviewItem[]>(`${BASE_URL}/overview`)
 }
 
+/* PR 活跃度趋势（GET /api/projects/:id/pr-trends）。
+
+   days 是项目时区下按自然日切出来的 'YYYY-MM-DD'，最早在前、今天在最后；
+   counts 与它逐项对应。不要在前端拿 days 去 new Date() 再按浏览器本地
+   时区取日期——那是把已经切好的「项目时区日期」又按另一个时区解释一遍，
+   会整体偏一天。展示时直接拆字符串重排格式即可。
+
+   is_truncated：后端最多翻 3 页（300 条 PR），这个标记为 true 表示
+   窗口内可能还有没统计到的 PR，图上要提示「仅统计最近 300 条」 */
+export interface PrTrendsResult {
+  days: string[]
+  counts: number[]
+  is_truncated: boolean
+}
+
+/* 15 秒。后端会并发拉 3 页外部平台 API，单次请求后端自己限时 10 秒；
+   在最坏情况下（第 3 页也要拉）给前端留足余量，避免连接还活着就被
+   提前掐断。用 AbortController 而不是 AbortSignal.timeout：
+   后者在部分浏览器版本里没有，AbortController 到处都有 */
+const PR_TRENDS_TIMEOUT_MS = 15_000
+
+export async function getProjectPrTrends(
+  projectId: number
+): Promise<PrTrendsResult> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), PR_TRENDS_TIMEOUT_MS)
+
+  try {
+    return await request<PrTrendsResult>(
+      `${BASE_URL}/${projectId}/pr-trends`,
+      { signal: controller.signal }
+    )
+  } finally {
+    /* 成功、失败、超时都要清：不清的话这个定时器会拖住测试进程，
+       也会让已经完成的请求多一次无意义的 abort 调用 */
+    clearTimeout(timer)
+  }
+}
+
 export function createProject(data: CreateProjectInput): Promise<Project> {
   return request<Project>(BASE_URL, {
     method: 'POST',
@@ -155,6 +206,48 @@ export interface CheckRepoResult {
    所以失败了也不会留下痕迹，可以随便重试 */
 export function checkProjectRepo(data: CheckRepoInput): Promise<CheckRepoResult> {
   return request<CheckRepoResult>(`${BASE_URL}/check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  })
+}
+
+/* 远端仓库检测（外部托管平台）。请求体用 snake_case，和后端
+   server/src/routes/projects.ts 的 /check-remote 对齐；后端也接受
+   repoOwner / repoName，这里按接口文档的写法来，不依赖别名 */
+export interface CheckRemoteInput {
+  platform: string
+  repo_owner: string
+  repo_name: string
+}
+
+/* 成功时后端返回仓库基本信息；失败时 HTTP 仍是 200，带 ok: false。
+   写成可辨识联合而不是一堆可选字段：调用方判完 result.ok 就能直接读
+   default_branch，不用在每个字段前再怀疑一次「它到底有没有值」。
+   注意：401 / 404 都被后端归并成「仓库不存在或 Token 无效」，
+   前端原样展示，不自己再猜一遍原因 */
+export interface CheckRemoteSuccess {
+  ok: true
+  full_name: string
+  html_url: string
+  default_branch: string
+  recent_push: string | null
+  private: boolean
+}
+
+export interface CheckRemoteFailure {
+  ok: false
+  error: string
+}
+
+export type CheckRemoteResult = CheckRemoteSuccess | CheckRemoteFailure
+
+/* 不落库的只读检测：用设置页保存的账号级 Token 请求 GitHub。
+   失败不是异常，调用方要判 result.ok，不能只看 Promise 有没有 reject */
+export function checkRemoteRepo(
+  data: CheckRemoteInput
+): Promise<CheckRemoteResult> {
+  return request<CheckRemoteResult>(`${BASE_URL}/check-remote`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),

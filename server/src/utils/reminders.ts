@@ -86,6 +86,9 @@ interface ProjectReminderConfig {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 非空说明是外部平台项目：采集失败那条提醒的文案要跟着换，
+     否则用户会去检查一个根本不存在的本地仓库路径 */
+  external_platform: string | null
 }
 
 interface StaleTask {
@@ -214,7 +217,7 @@ function parseChangedFiles(raw: string | null): string[] {
    一次查齐，不在下面分几次读同一行 */
 const selectProjectConfig = db.prepare(`
   SELECT timezone, milestone_reminder_days, task_stale_days,
-         review_failed_reminder_enabled
+         review_failed_reminder_enabled, external_platform
   FROM projects WHERE id = ?
 `)
 
@@ -360,8 +363,16 @@ function computeRisks(projectId: number): ReminderRisk[] {
             source_id: `snapshot:${latest.id}` as const,
             type: 'git_collection_failed',
             level: 'danger',
-            title: '代码采集失败',
-            message: '最新一次 Git 状态采集失败，请检查仓库路径或权限。',
+            /* 外部项目没有本地仓库，「请检查仓库路径」会把人指向一个
+               不存在的目录；按 external_platform 换一套文案 */
+            title:
+              config?.external_platform != null
+                ? '外部数据拉取失败'
+                : '代码采集失败',
+            message:
+              config?.external_platform != null
+                ? '最新一次外部平台 PR 拉取失败，请检查授权或仓库权限。'
+                : '最新一次 Git 状态采集失败，请检查仓库路径或权限。',
           },
         ]
       : []

@@ -66,6 +66,16 @@ export function todayIn(
   return zonedNow(timezone, now).date
 }
 
+/* 某个时刻在项目时区里的日历日期，'YYYY-MM-DD'。
+
+   外部平台的时间字段（created_at 等）是带 Z 的 UTC 时刻，
+   要按项目时区切日时必须走这里。不要用 toISOString().slice(0, 10)：
+   那是 UTC 日期，'Asia/Shanghai' 下 00:30 创建的东西会被算到前一天，
+   和界面上展示的「今天」对不上（铁律 9） */
+export function dateIn(timezone: string | null, at: Date): string {
+  return zonedParts(timezone, at).date
+}
+
 /* 项目时区里的当前时刻，Evidence Pack 的 local_now 用，'YYYY-MM-DD HH:mm' */
 export function localNowIn(
   timezone: string | null,
@@ -98,8 +108,13 @@ export function parseUtcText(utcText: string): Date | null {
    解析不了就原样返回：宁可让模型看到一条可疑的时间，
    也不让整次评估因为一个字段变成「评估不可用」 */
 export function toLocalIn(timezone: string | null, utcText: string): string {
-  const parsed = parseUtcText(utcText)
-  if (parsed === null) return utcText
+  /* 两种入参：库里的 'YYYY-MM-DD HH:MM:SS'，以及外部平台原样存下的
+     UTC ISO 8601（'2026-11-16T08:00:00.000Z'，见 snapshots.external_data）。
+     后者本身带时区标记，不能再拼一个 Z——拼出来是非法字符串，
+     这里会静默退回原值，模型看到一串 UTC 和一堆本地时间混在一起 */
+  const parsed =
+    /Z$|[+-]\d{2}:\d{2}$/.test(utcText) ? new Date(utcText) : parseUtcText(utcText)
+  if (parsed === null || Number.isNaN(parsed.getTime())) return utcText
   const zoned = zonedParts(timezone, parsed, true)
   return `${zoned.date} ${zoned.time}`
 }

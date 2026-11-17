@@ -11,12 +11,19 @@ import fs from 'node:fs'
    （package.json 里 type: commonjs，tsx 把 import 转成 require），
    tsconfig 的 module 也是 commonjs，写 import.meta.url 直接编译不过
    （TS1470）。__dirname 由 @types/node 声明，运行时也真有 */
-const dbPath = path.join(__dirname, '..', 'data.db')
+/* 跑测试时用内存库，绝不碰真实的 server/data.db。
+   起因是 2026-11-16：vitest 换 root / --dir 后 vi.mock('../db') 会静默失效，
+   测试里的 DELETE FROM tasks 就打在真库上，整张任务表被清空。
+   换成内存库后，同样的失效最多让测试之间互相污染，不会动到用户数据。 */
+const dbPath = process.env.VITEST ? ':memory:' : path.join(__dirname, '..', 'data.db')
 
 /* SQLite 不会自己建目录，父目录不存在时 new Database() 直接
    报 SQLITE_CANTOPEN。现在路径是 server/，这个目录一定存在，
-   这一行是防着以后把库挪进子目录；recursive 对已存在的目录是空操作 */
-fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+   这一行是防着以后把库挪进子目录；recursive 对已存在的目录是空操作。
+   内存库没有目录可建，跳过 */
+if (dbPath !== ':memory:') {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+}
 
 /* timeout 交给 better-sqlite3 设 busy_timeout：另一条连接正在写时，
    这里最多等 5 秒再报 SQLITE_BUSY，而不是立刻失败。手动审查、定时审查
@@ -56,6 +63,15 @@ db.exec(`
     milestone_reminder_days INTEGER NOT NULL DEFAULT 7,
     task_stale_days INTEGER NOT NULL DEFAULT 5,
     review_failed_reminder_enabled INTEGER NOT NULL DEFAULT 1,
+    /* FR-13 外部托管平台绑定（2026-11-17 加）。三个列要么一起有值、
+       要么一起为 NULL（本地仓库）。external_platform 是判断「这条项目
+       是不是外部项目」的唯一依据；repo_path 对外部项目存 owner/repo，
+       只作唯一标识，不是本地路径。
+       Token 不在这里：账号级授权在 platform_credentials，
+       project_integrations 已不参与这条链路 */
+    external_platform TEXT,
+    repo_owner TEXT,
+    repo_name TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -131,6 +147,12 @@ db.exec(`
        previous 的起点，这一列对它没有读者；也和其他数据列一律为 NULL
        的约定一致（失败快照只交代失败） */
     completion_rate INTEGER,
+    /* 外部托管平台（FR-13）本次拉到的 PR 列表，JSON：
+       { platform, repo, fetched_at, pull_requests: [...] }
+       （形状见 server/src/external/types.ts 的 ExternalSnapshotData）。
+       本地仓库的快照与失败快照为 NULL——外部项目没有提交和工作区变更，
+       这条快照里除完成率外的事实全在这个字段里 */
+    external_data TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
@@ -265,6 +287,74 @@ db.exec(`
   /* 「已处理」按处理时间倒序分组 */
   CREATE INDEX IF NOT EXISTS idx_reminders_resolved
     ON reminders (project_id, resolved_at DESC, id DESC);
+
+  /* 外部数据接入配置（FR-13，P2）：项目与 GitHub / GitLab 仓库的绑定关系。
+     一张表只放「连哪个平台的哪个仓库」和同步状态，不放任何工单 / PR / CI
+     明细——那些是每次拉取时现查的远端数据，落库会立刻过期。
+
+     access_token_encrypted 存的是密文（加密工具见 server/src/security/）：
+     明文 token 不得落库、不得进日志、更不得进 Evidence Pack（铁律 8）。
+     这一列只给远端采集用，任何拼 pack 的代码都不许读它。
+
+     platform 目前只有 'github' / 'gitlab'，用英文枚举落库，界面映射中文
+     （同铁律 10）。enabled 默认 0：配好了不等于授权生效，必须用户显式打开，
+     对应需求文档 FR-13 的「需单独授权」。
+
+     last_sync_at / last_sync_status 记录最近一次拉取的结果（success / failed），
+     用于设置页展示「上次同步于 …」；失败原因不落这张表，进提醒工单，
+     避免一列表格既是状态又是错误日志。
+
+     删项目级联删除：集成配置是项目的附属物，项目没了配置就没有意义。 */
+  CREATE TABLE IF NOT EXISTS project_integrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'github',
+    repo_owner TEXT NOT NULL,
+    repo_name TEXT NOT NULL,
+    access_token_encrypted TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    last_sync_at TEXT,
+    last_sync_status TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+
+  /* 所有读取都按项目查（设置页、审查前取配置），按 project_id 建索引。
+     不加 (project_id, platform) 唯一约束：首版没定死「一个项目只能接一个
+     仓库」，同一个项目挂多个 GitHub 仓库是合理诉求，等真有这个需求再收紧 */
+  CREATE INDEX IF NOT EXISTS idx_project_integrations_project
+    ON project_integrations (project_id);
+
+  /* 全局平台授权（2026-11-16 调整 FR-13 架构）：Token 是账号级的，不跟项目走。
+     一个 GitHub 账号授权一次，所有接 GitHub 仓库的项目复用它——创建项目时
+     那个「已授权平台」下拉框列的就是这张表。
+
+     platform 唯一：一个平台只允许一份授权。重复授权走覆盖更新，不会在
+     设置页里列出两条 GitHub。唯一约束自带索引（按 platform 查），
+     不需要再单独建。
+
+     account_name 是授权账号的展示名（如 paddie），只给界面回显用，
+     不参与任何鉴权判断；取不到时允许 NULL。
+
+     project_integrations 保留但暂时不再使用：它「按项目存 token」的模型
+     已被这张表取代。等确认没有代码读它之后再删，现在删会连带丢掉已有的
+     授权密文。
+
+     access_token_encrypted 只存密文（server/src/utils/crypto.ts 的
+     AES-256-CTR）。明文不得落库、不得进日志、不得出现在接口响应里
+     （接口只回「已配置 / 未配置」），更不得进 Evidence Pack（铁律 8）。
+     这一列只有采集适配器拼请求头时读。 */
+  CREATE TABLE IF NOT EXISTS platform_credentials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL UNIQUE,
+    account_name TEXT,
+    access_token_encrypted TEXT NOT NULL,
+    /* 写成 TEXT + datetime('now')，和库里其他表一致：SQLite 的 DATETIME
+       只是类型名，CURRENT_TIMESTAMP 存出来的也是同样格式的 UTC 字符串。
+       updated_at 不会自动刷新，UPDATE 时要显式写（同其他表） */
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `)
 
 /* 老库迁移：resolved_reminders 已废弃，先把历史行搬进 reminders，再删旧表。
@@ -333,6 +423,11 @@ const projectColumnMigrations = [
     name: 'review_failed_reminder_enabled',
     definition: 'INTEGER NOT NULL DEFAULT 1',
   },
+  /* 外部平台绑定，2026-11-17 加。老库里的行读出来是 NULL，语义就是
+     「本地仓库」——这正是老数据的真实情况，不需要回填 */
+  { name: 'external_platform', definition: 'TEXT' },
+  { name: 'repo_owner', definition: 'TEXT' },
+  { name: 'repo_name', definition: 'TEXT' },
 ] as const
 
 for (const column of projectColumnMigrations) {
@@ -485,6 +580,9 @@ const snapshotColumnMigrations = [
      出来的是「今天」的统计，挂到一条旧快照上会让模型和时间对不上，
      界面也显示「—」而不是一个看起来像当时事实的数字 */
   { name: 'changed_files_stats', definition: 'TEXT' },
+  /* 外部平台快照的 PR 数据，2026-11-17 加。老快照读出来是 NULL，
+     语义是「本地仓库快照」——老数据全是本地的，不需要回填 */
+  { name: 'external_data', definition: 'TEXT' },
 ] as const
 
 for (const column of snapshotColumnMigrations) {

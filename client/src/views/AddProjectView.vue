@@ -10,7 +10,7 @@
            .page-header 是横排的，两个文字元素直接放进来会并排 -->
       <div class="page-header-text">
         <h1 class="page-title">添加项目</h1>
-        <p class="page-subtitle">连接一个本地 Git 仓库，系统会按计划采集状态。</p>
+        <p class="page-subtitle">连接一个本地 Git 仓库，或接入 GitHub 等托管平台。</p>
       </div>
 
       <button type="button" class="btn btn--ghost" @click="handleCancel">取消</button>
@@ -107,6 +107,8 @@ function createEmptyForm(): ProjectForm {
   return {
     name: '',
     repoPath: '',
+    repoOwner: '',
+    repoName: '',
     /* 默认分支走常量而不是再写一遍 'main'：Step1Connect 的分支下拉列表里
        也有它，两处是同一个值 */
     branch: DEFAULT_BRANCH,

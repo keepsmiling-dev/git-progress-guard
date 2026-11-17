@@ -149,6 +149,8 @@ GitProgressGuard/
 | prompt_versions | 提示词版本与原文，按 `reviews.rule_version` 反查 |
 | corrections | 用户纠错记录（M3 基础设施） |
 | reminders | 提醒 / 工单，待处理和已处理同一张表，支持搜索、筛选、批量操作 |
+| platform_credentials | 全局（账号级）平台授权凭据，`platform` 唯一 |
+| project_integrations | 外部接入配置（2026-11-16 起暂不使用，待清理） |
 
 ### 关键约束
 
@@ -173,6 +175,14 @@ GitProgressGuard/
 - snapshots 的 `completion_rate`：成功快照落库时写 `calcCompletionRate` 的结果（0-100 整数），
   失败快照与老库历史行是 NULL。Evidence Pack 的 `completion_rate.previous` 只读这一列，
   不得反查历史任务推算——`completed_at` 撤回后会清空、取消状态只有当前值，反推会偏
+- snapshots 的 `external_data`（2026-11-17 加）：JSON，外部平台项目本次拉到的 PR 列表
+  `{ platform, repo, fetched_at, pull_requests: [...] }`；本地快照、失败快照、老库行是 NULL。
+  外部项目的一次审查不跑 git（`branch` 取观察分支，HEAD / 提交 / 工作区字段全 NULL），
+  走 `getProvider(platform, token).fetchPullRequests(owner, repo, 10)`；拉取失败照常落
+  `failed` 快照并记 `error_message`。Evidence Pack 里对应 `external_evidence`，
+  PR 引用是 `pr:<platform>:<number>`，`merged` 不等于任务完成（铁律 3）
+- 外部平台的 Token 只从 `platform_credentials` 解密后交给适配器，不落快照、不进 pack、
+  不进日志；CI 状态本期不采集，`ci_status` 恒为 `'none'`（表示未采集，不是通过）
 - reviews 的 `trigger_type`：`manual / scheduled / feedback`；反馈重评**只 INSERT 新行**，
   `parent_review_id` 指向被反馈的旧报告，绝不 UPDATE 旧行；重评不采新快照
 - corrections 的 `review_id`（M3 补）：这条反馈在哪份报告上提的，和 `parent_review_id`
@@ -195,6 +205,17 @@ GitProgressGuard/
   文案。`resolved_at` 未处理为 NULL（UTC）
 - 旧表 `resolved_reminders` 已废弃：老库启动时迁移进 `reminders` 后删除，
   不要再引用或新建
+- `platform_credentials` 存账号级 Token（全局，不跟项目走），`platform` 唯一，
+  重复授权走覆盖更新。`project_integrations` 从 2026-11-16 起暂不使用，
+  不要往里写；它按项目存 token 的模型已被取代
+- projects 的外部平台绑定（2026-11-17 加）：`external_platform` / `repo_owner` /
+  `repo_name` 三列同生共死，一起有值或一起为 NULL。判断「是不是外部项目」只看
+  `external_platform IS NOT NULL`；外部项目的 `repo_path` 存 `${owner}/${repo}`，
+  只作唯一标识，不是本地路径。绑定由 `POST /api/projects` 和建项目同一条 INSERT
+  写入，不拆成「先建项目再建集成」两次请求——那种做法失败时会留下绑不上仓库的
+  半成品项目，重试还会撞 `repo_path` 唯一约束
+- `platform_credentials.access_token_encrypted` 只存密文（`utils/crypto.ts`），
+  接口只回「已配置 / 未配置」，任何拼 Evidence Pack 的代码都不许读它
 - 所有时间存 UTC；但发给 AI 的 Evidence Pack 里所有时间必须是项目时区的本地时间
   （`utils/time.ts` 的 `toLocalIn`），包里不放任何 UTC 时间；窗口跨度用 UTC 绝对时刻相减
 - JSON 字段写入前 `JSON.stringify`，读取后 `JSON.parse`
@@ -389,6 +410,7 @@ cd client && npm i <package>
 | `docs/决策记录.md` | 技术选型和变更     |
 | `docs/接口清单.md` | 接口路径和方法 |
 | `docs/Agent设计规范.md` | M3 AI 评估契约：Evidence Pack、输出 Schema、校验 |
+| `docs/外部接入规范.md` | FR-13 外部接入契约：适配器分层、字段约定、安全底线 |
 | `CLAUDE.md`        | 本文件，AI 上下文  |
 
 

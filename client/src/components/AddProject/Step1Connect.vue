@@ -1,22 +1,49 @@
 <template>
-  <!-- 第 1 步：左栏填项目信息，右栏回显连接检查的结果。
+  <!-- 添加项目第 1 步：左栏填项目信息，右栏回显连接检查的结果。
        表单内容不在这里存（走 v-model 拿容器的那份）：从第 2 步退回来时
        这个组件是 v-if 卸掉重建的，存自己身上会被清空 -->
   <div class="form-columns">
-    <!-- 两栏外观都是白底卡片，但不共用同一个卡片类——右边这几行是只读
-         回显，将来不会跟着左边的字段布局走，硬套一个类反而要在里面加例外 -->
     <section class="panel">
       <div class="panel-header">
         <h2 class="panel-title">项目信息</h2>
       </div>
 
-      <!-- 四个字段平铺写，不用 v-for 套配置数组：每个字段各挂各的 v-model
-           和错误提示，数组到那时反而得回过来塞 key -->
+      <!-- 字段按接入方式分组：项目名称 / 观察分支 / 说明两种方式共用，
+           仓库路径和「已授权平台」各自一套。共用字段不复制两份——
+           复制之后两边的 v-model 会分别绑到不同的 ref 上，切换时值就分叉了 -->
       <div class="panel-body">
-        <!-- label 的 for 和 input 的 id 一一对应，点文字就能聚焦到输入框。
-             星号写在 label 文字后面、中间不留空格：那个间距交给
-             .field-required 的 margin-left，免得又碰上模板空白被压缩的问题 -->
+        <!-- 接入方式放最上面：它决定下面显示哪一套字段。
+             用原生 button 拼单选组而不是 van-radio-group：Vant 按需引入
+             要额外带一份组件样式，而这里只有两个选项，视觉也简单。
+             role=radio + aria-checked 让读屏仍然能当成单选组来念 -->
         <div class="field">
+          <span id="source-type-label" class="field-label">接入方式</span>
+          <div
+            class="source-switch"
+            role="radiogroup"
+            aria-labelledby="source-type-label"
+          >
+            <button
+              v-for="option in SOURCE_OPTIONS"
+              :key="option.value"
+              type="button"
+              class="source-option"
+              :class="{ 'source-option--active': sourceType === option.value }"
+              role="radio"
+              :aria-checked="sourceType === option.value"
+              :disabled="locked"
+              @click="switchSourceType(option.value)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 项目名称：两种接入方式共用 -->
+        <div class="field">
+          <!-- label 的 for 和 input 的 id 一一对应，点文字就能聚焦到输入框。
+               星号写在 label 文字后面、中间不留空格：那个间距交给
+               .field-required 的 margin-left，免得又碰上模板空白被压缩的问题 -->
           <label class="field-label" for="project-name">项目名称<span class="field-required">*</span></label>
           <input
             id="project-name"
@@ -31,10 +58,45 @@
           <p class="field-error" role="alert">{{ errors.name }}</p>
         </div>
 
-        <div class="field">
+        <!-- 已授权平台：仅外部托管平台。选项来自设置页的全局授权
+             （GET /api/settings/credentials），没授权就没得选。
+             列表为空时下拉禁用，下面换成「去设置页」的入口而不是校验错误——
+             这不是用户填错了，是还没配 Token -->
+        <div v-if="sourceType === 'external'" class="field">
+          <label class="field-label" for="platform">已授权平台<span class="field-required">*</span></label>
+          <select
+            id="platform"
+            v-model="platform"
+            class="field-control"
+            :disabled="locked || platformsLoading || authorizedPlatforms.length === 0"
+          >
+            <option value="">{{ platformPlaceholder }}</option>
+            <option v-for="item in authorizedPlatforms" :key="item.value" :value="item.value">
+              {{ item.label }}
+            </option>
+          </select>
+          <!-- 读取中 / 读取失败 / 一条授权都没有 / 校验错误共用这一行 16px 的提示位，
+               几者切换时高度不变。空状态整句做成 button：需求要求「点击这段文字」
+               跳转，只给后半句加链接的话，点前半句会没反应 -->
+          <p v-if="platformsLoading" class="field-hint">正在读取已授权平台...</p>
+          <p v-else-if="platformsError" class="field-hint">
+            <button type="button" class="field-link field-link--muted" @click="loadAuthorizedPlatforms">
+              授权列表加载失败，点击重试
+            </button>
+          </p>
+          <p v-else-if="authorizedPlatforms.length === 0" class="field-hint">
+            <button type="button" class="field-link field-link--muted" @click="goSettings">
+              尚未授权？去设置页面配置 Token -&gt;
+            </button>
+          </p>
+          <p v-else class="field-error" role="alert">{{ errors.platform }}</p>
+        </div>
+
+        <!-- 本地仓库路径：仅本地仓库 -->
+        <div v-if="sourceType === 'local'" class="field">
           <label class="field-label" for="repo-path">本地仓库路径<span class="field-required">*</span></label>
           <!-- input 和「浏览」并排。包一层 .field-row 而不是改 .field 的
-               flex-direction——另外三个字段仍然是上下排列的 -->
+               flex-direction——另外几个字段仍然是上下排列的 -->
           <div class="field-row">
             <input
               id="repo-path"
@@ -53,6 +115,55 @@
           <p class="field-error" role="alert">{{ errors.repoPath }}</p>
         </div>
 
+        <!-- 外部仓库：所有者和仓库名分开两栏。合成 owner/repo 只发生在
+             点「检测仓库」的那一刻（handleCheckRepo），表单里始终是两段，
+             用户不用再去记斜杠和整条链接的写法 -->
+        <div v-else class="field">
+          <div class="repo-split">
+            <div class="field">
+              <label class="field-label" for="repo-owner">仓库所有者 (Owner)<span class="field-required">*</span></label>
+              <input
+                id="repo-owner"
+                v-model="form.repoOwner"
+                class="field-control"
+                type="text"
+                placeholder="如 keepsmiling"
+                :disabled="locked"
+              />
+              <p class="field-error" role="alert">{{ errors.repoOwner }}</p>
+            </div>
+            <div class="field">
+              <label class="field-label" for="repo-name">仓库名 (Repo)<span class="field-required">*</span></label>
+              <input
+                id="repo-name"
+                v-model="form.repoName"
+                class="field-control"
+                type="text"
+                placeholder="如 git-progress-guard"
+                :disabled="locked"
+              />
+              <p class="field-error" role="alert">{{ errors.repoName }}</p>
+            </div>
+          </div>
+          <!-- 检测按钮单独一行：两栏各占一半，再挤进一个按钮
+               三栏就都太窄了。左对齐，和上面的输入框同一条左边缘。
+               检测在途时禁用并换文案：光变灰说明不了「已经点到了」。
+               点击后真实请求 POST /api/projects/check-remote（见 handleCheckRepo） -->
+          <div class="repo-actions">
+            <button
+              type="button"
+              class="field-button field-button--primary"
+              :disabled="locked || isChecking"
+              @click="handleCheckRepo"
+            >
+              {{ isChecking ? '检测中...' : '检测仓库' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 观察分支：共用。M1 的假数据：Git 采集还没做，读不到仓库里的
+             真实分支，先摆几个常见的。正式的分支列表要从仓库读（git branch），
+             不是硬编码 -->
         <div class="field">
           <label class="field-label" for="branch">观察分支</label>
           <!-- 用原生 select 而不是自己搭下拉：键盘、读屏、移动端的
@@ -67,6 +178,7 @@
           </select>
         </div>
 
+        <!-- 说明：共用 -->
         <div class="field">
           <label class="field-label" for="description">说明</label>
           <!-- textarea 只多一个 --tall（72px），其余样式和上面三个共用 -->
@@ -99,10 +211,12 @@
                建完之后那 1.5 秒（advancing）也走这条禁用：文案不跟着换，
                还是「下一步」——绿框已经说了「正在进入下一步」，
                按钮这里是系统在替你按 -->
+          <!-- 外部模式的条件（平台、路径格式、检测结果）由 canGoNext 统一判断，
+               缺哪条就把按钮灰在那儿，原因写在左边那行提示里 -->
           <button
             type="button"
             class="btn btn--primary"
-            :disabled="submitting || advancing"
+            :disabled="submitting || advancing || !canGoNext"
             @click="handleNext"
           >
             {{ submitting ? '提交中...' : '下一步' }}
@@ -143,17 +257,30 @@
            会把缩进里的换行也当成断行，写在标签之间会多出一空行 -->
       <NoteTip
         class="check-note note-tip--panel"
-        :class="{ 'note-tip--error': checkError, 'note-tip--success': connectSuccess }"
+        :class="{ 'note-tip--error': checkError, 'note-tip--success': noteSuccess }"
       >{{ noteText }}</NoteTip>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { showToast } from 'vant'
+/* Toast 的样式按需引入。外观覆盖在文件末尾那段非 scoped 的 style 里
+   （Toast 是 teleport 到 body 上的，scoped 选择器够不着它） */
+import 'vant/es/toast/style/index'
 import { ApiError } from '@/api/error'
-import { checkProjectRepo, createProject, type CheckRepoResult } from '@/api/projects'
+import {
+  checkProjectRepo,
+  checkRemoteRepo,
+  createProject,
+  type CheckRemoteSuccess,
+  type CheckRepoResult,
+} from '@/api/projects'
+import { getCredentials, type PlatformCredential } from '@/api/settings'
 import NoteTip from '@/components/common/NoteTip.vue'
+import { useProjectStore } from '@/stores/project'
 import { DEFAULT_BRANCH, type ProjectForm } from './form'
 
 const props = defineProps<{
@@ -175,11 +302,333 @@ const form = defineModel<ProjectForm>('form', { required: true })
    退回来时表单当然是有内容的，但能不能改只取决于库里那条记录 */
 const locked = computed(() => props.projectId !== null)
 
+/* ---------- 接入方式 ---------- */
+/* 本地仓库沿用原有流程；外部托管平台（FR-13）先用
+   POST /api/projects/check-remote 探仓库，检测通过后才允许建项目。
+   两种方式都走 POST /api/projects，外部多带 platform / repoOwner / repoName
+   三个字段，后端在同一行里写入绑定（见 server/src/routes/projects.ts） */
+type SourceType = 'local' | 'external'
+
+const SOURCE_OPTIONS: { value: SourceType; label: string }[] = [
+  { value: 'local', label: '本地 Git 仓库' },
+  { value: 'external', label: '外部托管平台' },
+]
+
+/* 存在组件内而不是 ProjectForm：项目一旦建出来（local 分支）表单就锁了，
+   这个值不需要跨步骤保留；external 分支也走不到第 2 步 */
+const sourceType = ref<SourceType>('local')
+
+/* ---------- 已授权平台（来自设置页的全局凭据） ---------- */
+interface PlatformOption {
+  label: string
+  value: string
+  /* 账号名单独存一份：选中平台后要拿它回填仓库所有者。
+     从 label 里抠括号属于二次解析，账号名里万一带括号或空格就会抠错 */
+  account: string
+}
+
+const platform = ref('')
+
+/* 挂载时拉一次。不缓存进 store：用户可能刚在设置页增删过授权，
+   进这个页面就该看到最新的那几项 */
+const authorizedPlatforms = ref<PlatformOption[]>([])
+/* 初始为 true：列表还没回来之前，下拉框不能显示成「暂未授权任何平台」，
+   那会让用户以为要去配置一遍 */
+const platformsLoading = ref(true)
+/* 拉取失败的原因。和「空列表」分开存：「还没配 Token」和
+   「后端连不上」要用户做的事完全不同 */
+const platformsError = ref('')
+
+/* label 形如 "GITHUB (paddie)"。账号名允许为空（设置页没填），
+   这时候只显示平台名，不拼一个 "(null)" 出来 */
+function toPlatformOption(credential: PlatformCredential): PlatformOption {
+  const platformName = credential.platform.toUpperCase()
+  const account = credential.account_name?.trim()
+  return {
+    label: account ? `${platformName} (${account})` : platformName,
+    value: credential.platform,
+    account: account ?? '',
+  }
+}
+
+async function loadAuthorizedPlatforms(): Promise<void> {
+  platformsLoading.value = true
+  platformsError.value = ''
+  try {
+    authorizedPlatforms.value = (await getCredentials()).map(toPlatformOption)
+
+    /* 列表变了之后，选中的平台可能已经不在了（用户回设置页删掉了）。
+       留着这个值会让「下一步」以为平台已选，实际拿的是一个失效平台 */
+    if (
+      platform.value &&
+      !authorizedPlatforms.value.some((option) => option.value === platform.value)
+    ) {
+      platform.value = ''
+    }
+  } catch (err) {
+    /* 拉不到就当作没有授权，失败原因单独存一份给下面那行提示用 */
+    authorizedPlatforms.value = []
+    platformsError.value =
+      err instanceof Error && err.message ? err.message : '加载已授权平台失败'
+  } finally {
+    platformsLoading.value = false
+  }
+}
+
+onMounted(() => {
+  void loadAuthorizedPlatforms()
+})
+
+/* 下拉框的空值文案跟着状态走：读取中 / 失败 / 没有授权 / 请选择 */
+const platformPlaceholder = computed(() => {
+  if (platformsLoading.value) return '正在读取授权信息...'
+  if (platformsError.value) return '授权列表加载失败'
+  if (authorizedPlatforms.value.length === 0) return '暂未授权任何平台'
+  return '请选择已授权平台'
+})
+
+/* ---------- 外部仓库探测（真实请求） ---------- */
+/* 点击后请求 POST /api/projects/check-remote：后端用设置页保存的 Token
+   真的访问所选平台的仓库接口（GitHub / GitLab / Gitee）。
+   结果只有两种——成功带回默认分支，失败带回原因。
+   这里不造任何结论：失败时右侧面板必须变红，不能摆一个假的「存在」 */
+const isChecking = ref(false)
+/* 成功时的仓库信息；null 表示还没成功检测过 */
+const remoteResult = ref<CheckRemoteSuccess | null>(null)
+/* 失败原因，后端原样带回（如「仓库不存在或 Token 无效」） */
+const remoteError = ref('')
+/* 「检测通过了没有」。模板和校验里多处要用，从成功结果推出来 */
+const repoChecked = computed(() => remoteResult.value !== null)
+
+/* 请求序号。用户可能在响应回来前又改了 Owner / Repo 或重新发起检测，
+   旧请求的结果必须作废——否则慢的那次后到，会把已经不属于当前输入的
+   仓库报成成功。只认最后一次发起的序号，不用 AbortController 也能兜住 */
+let checkSeq = 0
+
+/* 回到「没检测过」。适用于切接入方式、改 Owner / Repo 和组件卸载。
+   序号一加，在途请求回来时会被识别为过期结果并丢弃 */
+function resetExternalCheck(): void {
+  checkSeq += 1
+  isChecking.value = false
+  remoteResult.value = null
+  remoteError.value = ''
+  /* 卡片底部那块红色说明是这次检测的结论，一起清掉 */
+  checkError.value = ''
+}
+
+/* ---------- 项目名称联动 ---------- */
+/* 用户是否亲手改过项目名。改过就不再被仓库名覆盖——仓库是他为了
+   换个目标才改的，名字可能是他特意起的。
+   配合 autoFillingName：自动填充也会触发 form.name 的 watch，
+   不打个标记就会被当成「用户改过」，下一次仓库名变化就不再联动了 */
+const nameTouched = ref(false)
+let autoFillingName = false
+
+/* 同步触发：上面的赋值必须在 autoFillingName 还开着的时候被看到。
+   默认的 pre 要等下一个 tick，那时标记已经收回了 */
+watch(
+  () => form.value.name,
+  () => {
+    if (autoFillingName) {
+      autoFillingName = false
+      return
+    }
+    nameTouched.value = true
+  },
+  { flush: 'sync' }
+)
+
+/* 仓库名有值、项目名又没被手改过时才联动。空的仓库名不清项目名：
+   用户可能只是删掉旧的准备重打，这时候把名字一起清掉是在帮倒忙 */
+watch(
+  () => form.value.repoName,
+  (repoName) => {
+    if (sourceType.value !== 'external') return
+    if (nameTouched.value) return
+
+    const next = repoName.trim()
+    if (!next || form.value.name === next) return
+
+    autoFillingName = true
+    form.value.name = next
+    autoFillingName = false
+  }
+)
+
+/* 选中平台后把账号名带进仓库所有者，省去用户看着下拉框再手敲一遍。
+   只在所有者还是空的时候填：用户自己写过的（哪怕和账号名不同）不覆盖；
+   平台被清空（切接入方式）时也什么都不做 */
+watch(platform, (value) => {
+  if (!value) return
+
+  const selected = authorizedPlatforms.value.find(
+    (option) => option.value === value
+  )
+  if (!selected?.account) return
+  if (form.value.repoOwner.trim()) return
+
+  form.value.repoOwner = selected.account
+})
+
+/* 右侧详情和将来发给后端的完整仓库名。两段都有值才算数，
+   只有一段时显示「未检测」，不拼一个缺了半边的 owner/ */
+const fullRepoName = computed(() => {
+  const owner = form.value.repoOwner.trim()
+  const repo = form.value.repoName.trim()
+  return owner && repo ? `${owner}/${repo}` : ''
+})
+
+async function handleCheckRepo(): Promise<void> {
+  if (locked.value) return
+
+  /* 没有平台就没有 Token 可用，后端也只会回 400。在这里先拦住，
+     省一次请求也让提示更直接 */
+  if (!platform.value) {
+    showToast({
+      message: '请先选择已授权平台',
+      className: 'repo-check-toast',
+    })
+    return
+  }
+
+  /* 两段都填了才检测。拆成两个输入框之后没有「格式」可判：
+     斜杠、协议、.git 后缀这些容易写错的部分已经从输入里消失了 */
+  if (!form.value.repoOwner.trim() || !form.value.repoName.trim()) {
+    showToast({
+      message: '请填写完整的 Owner 和 Repo',
+      className: 'repo-check-toast',
+    })
+    return
+  }
+
+  /* 连点：前一次还在等结果，不再发第二个请求 */
+  if (isChecking.value) return
+
+  /* 开始新一次检测。上一次的结论先收回：否则等待期间右边会同时
+     写着「检测中」和上一次留下的绿点 / 红字 */
+  const seq = ++checkSeq
+  remoteResult.value = null
+  remoteError.value = ''
+  checkError.value = ''
+  isChecking.value = true
+
+  try {
+    const result = await checkRemoteRepo({
+      platform: platform.value,
+      repo_owner: form.value.repoOwner.trim(),
+      repo_name: form.value.repoName.trim(),
+    })
+
+    /* 过期结果：用户已经改了仓库或切走了。丢弃，连 isChecking 也不要
+       动——那已经是下一次检测的状态了 */
+    if (seq !== checkSeq) return
+
+    if (result.ok) {
+      remoteResult.value = result
+      /* 分支用远端真实的默认分支，不再猜 main。
+         用户之后仍然可以手动改成 develop / release，不会被这里覆盖 */
+      form.value.branch = result.default_branch
+
+      /* 项目名兜底：用户把名字清空过的话，上面那个 watch 会因为
+         nameTouched 不再联动。这里只在名字确实为空时填，不覆盖任何已有值，
+         也不打 nameTouched——这仍然是自动填的，下次换仓库还该跟着变 */
+      if (!form.value.name.trim()) {
+        autoFillingName = true
+        form.value.name = form.value.repoName.trim()
+        autoFillingName = false
+      }
+    } else {
+      /* 后端说不行就是不行，原样展示它的原因（如「仓库不存在或 Token 无效」）。
+         绝不在失败时摆出「存在」或任何绿色结论 */
+      remoteError.value = result.error
+      checkError.value = result.error
+      /* 观察分支退回默认值：上一次成功检测可能把它改成了那个仓库的默认分支，
+         留着会让用户以为这次检测也读到了分支 */
+      form.value.branch = DEFAULT_BRANCH
+    }
+  } catch (err) {
+    if (seq !== checkSeq) return
+
+    /* 请求本身失败（后端没起、500、网络断了）：同样是检测失败，
+       不能静默吞掉，否则用户点完什么都没有 */
+    const message =
+      err instanceof Error && err.message ? err.message : '检测失败'
+    remoteError.value = message
+    checkError.value = message
+    /* 和 ok: false 同样处理：这次没探到任何分支信息，别留着上次的 */
+    form.value.branch = DEFAULT_BRANCH
+  } finally {
+    /* 只有最后一次发起的检测才有资格关掉「检测中」 */
+    if (seq === checkSeq) isChecking.value = false
+  }
+}
+
+/* 所有者或仓库名一改，上一次的检测结论就过期了：右边还绿着「存在」、
+   项目名还是旧仓库的，用户却已经准备保存另一个仓库。
+   这里只复位检测状态，不动项目名——那可能是用户刚改过的 */
+watch(
+  [() => form.value.repoOwner, () => form.value.repoName],
+  () => {
+    if (sourceType.value !== 'external') return
+    if (isChecking.value || remoteResult.value || remoteError.value) {
+      resetExternalCheck()
+    }
+  },
+  { flush: 'sync' }
+)
+
+const router = useRouter()
+const projectStore = useProjectStore()
+
+/* 设置页挂在 /projects/:id/settings 下，必须带一个 id。
+   添加项目时还没有新项目，借用侧栏记住的「上次在哪个项目」；
+   一个项目都没有时它停在占位值 1，设置页会自己显示加载失败，但路由本身是通的。
+
+   ?tab=platform 让设置页直接停在「平台集成」那一屏，而不是默认的审查计划——
+   用户是被那句「去设置页面配置 Token」带过来的，落到别处还得自己找 Tab */
+function goSettings(): void {
+  void router.push({
+    name: 'settings',
+    params: { id: projectStore.currentProjectId },
+    query: { tab: 'platform' },
+  })
+}
+
+/* 切换接入方式：清掉两种来源各自的临时数据，别把本地路径带进
+   Owner / Repo 输入框。项目名保留——它是两种方式共用的字段，清掉反而
+   要用户重填。连接检查的结果也一起复位，那些红点是上一种方式的结论 */
+function switchSourceType(next: SourceType): void {
+  if (next === sourceType.value || locked.value) return
+
+  sourceType.value = next
+  platform.value = ''
+  form.value.repoPath = ''
+  form.value.repoOwner = ''
+  form.value.repoName = ''
+  form.value.branch = DEFAULT_BRANCH
+  form.value.description = ''
+  errors.value = {
+    name: '',
+    repoPath: '',
+    repoOwner: '',
+    repoName: '',
+    platform: '',
+  }
+  submitError.value = ''
+  connectSuccess.value = false
+  resetExternalCheck()
+  resetCheck()
+}
+
 /* ---------- 观察分支 ---------- */
-/* M1 的假数据：Git 采集还没做，读不到仓库里的真实分支，先摆几个常见的。
-   正式的分支列表要从仓库读（git branch），不是硬编码。
-   TODO: Git 采集完成后，改为从后端读取真实分支列表 */
-const branchOptions = [DEFAULT_BRANCH, 'master', 'develop', 'release']
+/* 本地模式仍是固定候选（还没读仓库）；外部模式把远端返回的默认分支
+   排到最前面。不放进列表的话，select 的 v-model 会得到一个没有对应
+   option 的值，界面上直接显示空白——用户看不出默认分支到底是什么 */
+const branchOptions = computed(() => {
+  const base = [DEFAULT_BRANCH, 'master', 'develop', 'release']
+  const detected = remoteResult.value?.default_branch
+  return detected && !base.includes(detected) ? [detected, ...base] : base
+})
 
 /* ---------- 表单校验 ---------- */
 /* 校验提示，每个字段一条，空串表示通过。
@@ -188,19 +637,53 @@ const branchOptions = [DEFAULT_BRANCH, 'master', 'develop', 'release']
 interface FormErrors {
   name: string
   repoPath: string
+  repoOwner: string
+  repoName: string
+  platform: string
 }
 
-const errors = ref<FormErrors>({ name: '', repoPath: '' })
+const errors = ref<FormErrors>({
+  name: '',
+  repoPath: '',
+  repoOwner: '',
+  repoName: '',
+  platform: '',
+})
 
 /* 逐项校验，返回每个字段的提示文案。纯函数：不改 state，
    也不读 errors——「无错就清空」是下面那句整体赋值顺手做完的，
-   不用再单独写一遍重置 */
+   不用再单独写一遍重置。
+
+   本地用 repoPath（绝对路径），外部用 repoOwner + repoName 两段，
+   两套字段只在各自的分支里出提示 */
 function validate(): FormErrors {
+  const repoPathMissing = !form.value.repoPath.trim()
+  const isExternal = sourceType.value === 'external'
+
   return {
     /* 带 trim：只有空格的名字不算填了。不 trim 的话 '   ' 能过校验，
        存进去就是个没有名字的项目 */
     name: form.value.name.trim() ? '' : '项目名称必填',
-    repoPath: form.value.repoPath.trim() ? '' : '本地仓库路径必填',
+    repoPath:
+      isExternal || !repoPathMissing ? '' : '本地仓库路径必填',
+    repoOwner:
+      isExternal && !form.value.repoOwner.trim() ? '仓库所有者必填' : '',
+    repoName: isExternal && !form.value.repoName.trim() ? '仓库名必填' : '',
+    /* 列表本身为空时下拉是禁用的，用户没法选；这里仍然给一句话，
+       避免点「下一步」时只看到下拉在灰着、不知道该去哪儿授权。
+       读取中不报「尚未授权」——那时还不知道有没有，按钮也已经灰着了 */
+    platform:
+      sourceType.value !== 'external'
+        ? ''
+        : platformsLoading.value
+          ? '正在读取已授权平台'
+          : platformsError.value
+            ? '授权列表加载失败，请检查后端服务'
+            : authorizedPlatforms.value.length === 0
+              ? '尚未授权任何平台，请先去设置页配置 Token'
+              : platform.value
+                ? ''
+                : '请选择已授权平台',
   }
 }
 
@@ -225,6 +708,14 @@ const submitError = ref('')
    就会拿着同一个 repoPath 去建第二个项目，换回来一条「已存在」的红字 */
 const connectSuccess = ref(false)
 
+/* 底部提示框要不要变绿。本地模式认「项目已建成」，外部模式认
+   「仓库检测通过」——两者都表示这一步已经通了，只是没真的落库 */
+const noteSuccess = computed(
+  () =>
+    connectSuccess.value ||
+    (sourceType.value === 'external' && repoChecked.value)
+)
+
 /* 正卡在上述那 1.5 秒里，还没切步骤 */
 const advancing = ref(false)
 
@@ -241,15 +732,168 @@ onBeforeUnmount(() => {
     clearTimeout(advanceTimer)
     advanceTimer = null
   }
+  /* 探测的定时器同理：回调里会改 form，组件没了它照样会跑 */
+  resetExternalCheck()
 })
+
+/* 外部模式下「还差什么才能点下一步」，空串表示已经齐了。
+   按钮是 disabled 的，点不动就发不出 Toast，所以这条原因直接显示在
+   按钮左边那行提示里——用户不用点也知道缺的是哪一项。
+   顺序按用户填写的先后排：先授权/选平台，再填路径，最后检测 */
+const externalBlockReason = computed(() => {
+  if (sourceType.value !== 'external') return ''
+
+  if (platformsLoading.value) return '正在读取已授权平台...'
+  if (platformsError.value) {
+    return '授权列表加载失败，请检查后端服务或前往设置页重试'
+  }
+  if (authorizedPlatforms.value.length === 0) {
+    return '尚未授权任何平台，请先前往设置页配置 Token'
+  }
+  if (!platform.value) return '请选择已授权平台'
+  if (!form.value.repoOwner.trim() || !form.value.repoName.trim()) {
+    return '请填写完整的 Owner 和 Repo'
+  }
+  if (isChecking.value) return '正在检测仓库...'
+  /* 检测失败后提示直接说原因：用户刚点过按钮，再让他「请先点击」是在
+     装看不见。原因来自后端，不在这里改写 */
+  if (remoteError.value) return `检测失败：${remoteError.value}`
+  if (!repoChecked.value) return '请先点击「检测仓库」'
+  return ''
+})
+
+/* 下一步能不能点。本地仓库保持原样：点下去时才做校验和后端连接检查，
+   失败的红字钉在输入框下面；外部模式没有后端兜底，只能在前端把条件摆全 */
+const canGoNext = computed(
+  () => sourceType.value !== 'external' || externalBlockReason.value === ''
+)
 
 /* 卡片底部那一行提示。三个来源按优先级排：后端报的错最优先——
    它说的是「这次点击失败了」，盖过任何别的状态都不会错 */
 const hintText = computed(() => {
   if (submitError.value) return submitError.value
   if (locked.value) return '项目已创建，修改请去设置页'
+  if (sourceType.value === 'external') {
+    /* 条件齐了才说「已连接」——没检测前什么都没查过 */
+    return externalBlockReason.value || CONNECTED_NOTE
+  }
   return '下一步设置里程碑和任务。'
 })
+
+/* 项目落库之后的共同收尾：说明框变绿报个信，停 1.5 秒再进第 2 步。
+   立刻切走的话，右边那张卡片连同刚变绿的一行连一眼都来不及看，
+   用户看到的只是「点了一下，页面变了」 */
+function scheduleAdvance(projectId: number): void {
+  connectSuccess.value = true
+  advancing.value = true
+  advanceTimer = setTimeout(() => {
+    /* 先解锁再报信：万一外层没跟着切步骤（被别的地方挡住了），
+       按钮也不该永远停在禁用上 */
+    advancing.value = false
+    advanceTimer = null
+    emit('created', projectId)
+  }, ADVANCE_DELAY)
+}
+
+/* 把 catch 到的错误落到界面上，返回给 Toast 用的文案。
+   createProject 抛的是 ApiError，后端 400 带 field，这里按字段名分派
+   （见 src/api/error.ts 与 server/src/routes/projects.ts）。
+
+   认字段名而不是认中文文案：字段名是接口约定，
+   「repoPath 已存在」这种句子改一个字，认文案的写法就静默失效了 */
+function applySubmitError(err: unknown): string {
+  /* 不是 Error 的兜底（比如 fetch 内部抛了个普通对象）：
+     直接取 .message 会渲染出 "undefined" 给用户看 */
+  const message = err instanceof Error && err.message ? err.message : '创建项目失败'
+
+  if (err instanceof ApiError && err.field === 'name') {
+    errors.value.name = err.message
+    return err.message
+  }
+  if (err instanceof ApiError && err.field === 'repoPath') {
+    /* 本地模式把它钉到路径输入框下面；外部模式没有这个输入框，
+       底部提示和 Toast 是唯一能显示它的地方 */
+    if (sourceType.value === 'local') {
+      errors.value.repoPath = err.message
+      return err.message
+    }
+    submitError.value = '该仓库已经添加过，请勿重复添加'
+    return submitError.value
+  }
+
+  /* 其余（服务没起、网关错误、500、platform 未授权）改哪个框都没用，
+     留在卡片底部的 submitError 里 */
+  submitError.value = message
+  return message
+}
+
+/* 本地仓库：先检查路径和分支，通过了才建项目。没通过就停在这里：
+   继续往下走的话，右边那几行红点用户一眼都看不到就已经跳走了，
+   而项目已经建出来——下次进这个页面才发现路径是坏的 */
+async function saveLocalProject(): Promise<void> {
+  submitting.value = true
+  try {
+    if (!(await runCheck())) {
+      return
+    }
+
+    const project = await createProject({
+      name: form.value.name.trim(),
+      repoPath: form.value.repoPath.trim(),
+      branch: form.value.branch,
+      /* 空说明传 undefined 而不是空串：少传一个字段更贴近「用户没填」，
+         后端两种情况都存 NULL，但这里不替它做转换 */
+      description: form.value.description.trim() || undefined,
+    })
+
+    scheduleAdvance(project.id)
+  } catch (err) {
+    applySubmitError(err)
+  } finally {
+    /* 放 finally 而不是成功分支里：失败路径必须把按钮解禁，
+       否则用户改完路径也点不动。成功那条路上按钮由 advancing 继续管着 */
+    submitting.value = false
+  }
+}
+
+/* 外部托管平台：检测通过后建项目，并在同一次请求里写入平台绑定。
+   三个绑定字段一起传，后端要么全部落库、要么整条 INSERT 失败——
+   不会留下「项目建了、绑定没写」的半成品 */
+async function saveExternalProject(): Promise<void> {
+  const repoOwner = form.value.repoOwner.trim()
+  const repoName = form.value.repoName.trim()
+
+  submitting.value = true
+  try {
+    const project = await createProject({
+      name: form.value.name.trim(),
+      /* repo_path 对外部项目只是唯一标识，不是本地路径：
+         采集永远拿它当目录去读时就错了，所以外部项目要靠
+         external_platform 区分（见 server/src/routes/projects.ts） */
+      repoPath: `${repoOwner}/${repoName}`,
+      branch: form.value.branch,
+      description: form.value.description.trim() || undefined,
+      platform: platform.value,
+      repoOwner,
+      repoName,
+    })
+
+    /* 第 4 步的成功回执读的是 form.repoPath。外部模式没有这个输入框，
+       这里补上，回执上才不会显示一片空白 */
+    form.value.repoPath = `${repoOwner}/${repoName}`
+
+    scheduleAdvance(project.id)
+  } catch (err) {
+    /* 停留在当前页，除了底部那行提示再 Toast 一次：
+       外部模式没有本地路径那种「哪里红了看哪里」的落点 */
+    showToast({
+      message: applySubmitError(err),
+      className: 'repo-check-toast',
+    })
+  } finally {
+    submitting.value = false
+  }
+}
 
 async function handleNext(): Promise<void> {
   /* 退回来时项目已经在库里了：这一步没什么可做的，直接放行。
@@ -272,61 +916,20 @@ async function handleNext(): Promise<void> {
     return
   }
 
-  submitting.value = true
-  try {
-    /* 先检查连接，通过了才建项目。没通过就停在这里：
-       继续往下走的话，右边那几行红点用户一眼都看不到就已经跳走了，
-       而项目已经建出来——下次进这个页面才发现路径是坏的 */
-    if (!(await runCheck())) {
+  if (sourceType.value === 'external') {
+    /* 兜底：按钮已经按同样几条置灰了，这里再判一次。
+       禁用态挡得住鼠标，挡不住脚本触发和将来别的入口。
+       检测没通过就不建项目——存一条平台访问不到的记录没有意义 */
+    const blocked = externalBlockReason.value
+    if (blocked) {
+      showToast({ message: blocked, className: 'repo-check-toast' })
       return
     }
-
-    const project = await createProject({
-      name: form.value.name.trim(),
-      repoPath: form.value.repoPath.trim(),
-      branch: form.value.branch,
-      /* 空说明传 undefined 而不是空串：少传一个字段更贴近「用户没填」，
-         后端两种情况都存 NULL，但这里不替它做转换 */
-      description: form.value.description.trim() || undefined,
-    })
-
-    /* 到这里才算真的成功：检查通过、项目也落库了。
-       先让说明框变绿报个信，停 1.5 秒再进第 2 步——立刻切走的话，
-       右边那张卡片连同刚变绿的一行连一眼都来不及看，
-       用户看到的只是「点了一下，页面变了」 */
-    connectSuccess.value = true
-    advancing.value = true
-    advanceTimer = setTimeout(() => {
-      /* 先解锁再报信：万一外层没跟着切步骤（被别的地方挡住了），
-         按钮也不该永远停在禁用上 */
-      advancing.value = false
-      advanceTimer = null
-      emit('created', project.id)
-    }, ADVANCE_DELAY)
-  } catch (err) {
-    /* createProject 抛的是 ApiError，后端 400 带 field，这里按字段名分派
-       （见 src/api/error.ts 与 server/src/routes/projects.ts）。
-
-       字段级错误钉到对应的输入框下面，和必填校验的提示同一个位置，
-       用户一眼知道该改哪个框；其余（服务没起、网关错误、500）
-       改哪个框都没用，留在卡片底部的 submitError 里。
-
-       认字段名而不是认中文文案：字段名是接口约定，
-       「repoPath 已存在」这种句子改一个字，认文案的写法就静默失效了 */
-    if (err instanceof ApiError && err.field === 'repoPath') {
-      errors.value.repoPath = err.message
-    } else if (err instanceof ApiError && err.field === 'name') {
-      errors.value.name = err.message
-    } else {
-      /* 不是 Error 的兜底（比如 fetch 内部抛了个普通对象）：
-         直接取 .message 会渲染出 "undefined" 给用户看 */
-      submitError.value = err instanceof Error ? err.message : '创建项目失败'
-    }
-  } finally {
-    /* 放 finally 而不是成功分支里：失败路径必须把按钮解禁，
-       否则用户改完路径也点不动。成功那条路上按钮由 advancing 继续管着 */
-    submitting.value = false
+    await saveExternalProject()
+    return
   }
+
+  await saveLocalProject()
 }
 
 /* ---------- 连接检查 ---------- */
@@ -335,8 +938,9 @@ async function handleNext(): Promise<void> {
 type CheckKey = 'pathAccessible' | 'isGitRepo' | 'branchExists'
 
 /* idle 是「还没查过」，和「查过了没通过」是两回事——两者都显示灰色系的话，
-   用户会把没查过的当成查过。所以这里是三档，不是一个 active 布尔 */
-type CheckStatus = 'idle' | 'pass' | 'fail'
+   用户会把没查过的当成查过。checking 是外部模式真实请求在途时的状态，
+   蓝点、文案「检测中...」，只在外部那三项里出现 */
+type CheckStatus = 'idle' | 'checking' | 'pass' | 'fail'
 
 interface CheckState {
   status: CheckStatus
@@ -376,6 +980,11 @@ interface CheckItemConfig {
      颜色不跟着文案走，只跟着 status */
   passText: string
   failText: string
+  /* 第二行灰色详情取哪个表单值。不写就显示「未检测」。
+     用枚举而不是回调函数：配置数组要能直接比较、直接看，回调会让这里
+     多出一堆看不见的依赖。外部模式的仓库名 / platform 各有自己的
+     取法（见 externalDetailOf），枚举值相同、来源不同 */
+  detail?: 'repoPath' | 'branch' | 'platform'
   /* 没通过时给用户的一句话。
 
      写在前端，而不是直接用后端返回的 errors：那边给的是 git 的原文
@@ -385,13 +994,15 @@ interface CheckItemConfig {
   failReason: string
 }
 
-const CHECK_ITEMS: CheckItemConfig[] = [
+/* 本地仓库的三项检查（第四项「远端连接」没有后端检查，恒为未检测） */
+const LOCAL_CHECK_ITEMS: CheckItemConfig[] = [
   {
     key: 'pathAccessible',
     label: '路径可访问',
     passText: '通过',
     failText: '未通过',
     failReason: '路径不存在或无法访问',
+    detail: 'repoPath',
   },
   {
     key: 'isGitRepo',
@@ -406,6 +1017,7 @@ const CHECK_ITEMS: CheckItemConfig[] = [
     passText: '识别到',
     failText: '未识别',
     failReason: '分支不存在',
+    detail: 'branch',
   },
   /* 两个文案先摆着：远端检查接上后端时，只要把 key 补上，
      亮起来的文案不用现想 */
@@ -417,6 +1029,33 @@ const CHECK_ITEMS: CheckItemConfig[] = [
   },
 ]
 
+/* 外部托管平台的检查项。状态不再恒为「未检测」，而是推出来的：
+   授权看全局授权列表，仓库和远端看这一次检测有没有成功（见 externalStatuses）。
+   列出来是为了让右侧卡片的布局和本地模式一致，而不是在 external 模式下
+   展示「路径可访问」这种本地仓库才有的概念 */
+const EXTERNAL_CHECK_ITEMS: CheckItemConfig[] = [
+  {
+    label: '平台已授权',
+    passText: '已授权',
+    failText: '未授权',
+    failReason: '尚未配置授权平台',
+    detail: 'platform',
+  },
+  {
+    label: '仓库可访问',
+    passText: '存在',
+    failText: '检测失败',
+    failReason: '仓库不存在或无权限',
+    detail: 'repoPath',
+  },
+  {
+    label: '远端连接',
+    passText: '正常',
+    failText: '连接失败',
+    failReason: '',
+  },
+]
+
 /* 提示框的固定说明。检查没通过时整条被 checkError 换掉，
    创建成功时换成 SUCCESS_NOTE */
 const DEFAULT_NOTE =
@@ -424,12 +1063,24 @@ const DEFAULT_NOTE =
 
 const SUCCESS_NOTE = '连接成功，正在进入下一步...'
 
-/* 三档，按优先级取：报错最优先——它说的是「这次点击失败了」，
+/* 外部模式的两句话：没检测时说明该点哪儿；检测通过后交代保存之后会发生
+   什么。分开写而不是合并成一句，是因为前者是操作指引、后者是结果说明。
+   一句都不提「Token」：token 存不存、怎么存是设置页的事，这里不打扰用户 */
+const EXTERNAL_NOTE = '尚未检测：填写 Owner 和 Repo 后点击「检测仓库」。'
+
+const CONNECTED_NOTE =
+  '已连接外部托管平台。保存后，系统将只读拉取该仓库的 PR 与 CI 状态，不涉及本地代码。'
+
+/* 按优先级取：报错最优先——它说的是「这次点击失败了」，
    盖过任何别的状态都不会错。checkError 和 connectSuccess 不会同时为真
    （失败路径在建项目之前就 return 了），顺序写出来只是不想留个「万一」 */
 const noteText = computed(() => {
   if (checkError.value) return checkError.value
   if (connectSuccess.value) return SUCCESS_NOTE
+  if (sourceType.value === 'external') {
+    if (isChecking.value) return '正在连接平台检测，请稍候...'
+    return repoChecked.value ? CONNECTED_NOTE : EXTERNAL_NOTE
+  }
   return DEFAULT_NOTE
 })
 
@@ -442,24 +1093,118 @@ interface CheckRow {
   detail: string
 }
 
-/* 状态文字：查过之后才分通过 / 没通过，没查过一律「未检测」 */
+/* 状态文字：查过之后才分通过 / 没通过，没查过一律「未检测」，
+   在途时说明还在等 */
 function textOf(item: CheckItemConfig, status: CheckStatus): string {
   if (status === 'idle') return '未检测'
+  if (status === 'checking') return '检测中...'
   return status === 'pass' ? item.passText : item.failText
 }
 
-/* 第二行的灰色详情，显示的是「这一项检查的是哪个值」——
-   路径和分支是用户填的，其余两项没有可显示的值。
+/* 本地模式的第二行灰色详情，显示的是「这一项检查的是哪个值」——
+   取值对象由 item.detail 指明，没指的项显示「未检测」。
    原来这里写死了 C:/Users/xxx/repo 这个示例路径：接上真检查之后，
    一个假路径会和真结果并排显示，所以换成表单里实际填的那个 */
 function detailOf(item: CheckItemConfig): string {
-  if (item.key === 'pathAccessible') return form.value.repoPath.trim() || '未检测'
-  if (item.key === 'branchExists') return form.value.branch || '未检测'
+  if (item.detail === 'repoPath') return form.value.repoPath.trim() || '未检测'
+  if (item.detail === 'branch') return form.value.branch || '未检测'
   return '未检测'
 }
 
-const checkItems = computed<CheckRow[]>(() =>
-  CHECK_ITEMS.map((item) => {
+/* 外部模式的三项状态，顺序和 EXTERNAL_CHECK_ITEMS 一一对应。
+   「平台已授权」必须认选中的那个平台——以前只看列表里有没有任何授权，
+   选了 GitHub 但只授权了 GitLab 也会亮绿，是假结论。
+   仓库和远端都跟着这一次真实检测走：成功才绿，失败就红。 */
+function externalStatuses(): CheckStatus[] {
+  const selectedAuthorized =
+    platform.value !== '' &&
+    authorizedPlatforms.value.some(
+      (option) => option.value === platform.value
+    )
+
+  const repoStatus: CheckStatus = isChecking.value
+    ? 'checking'
+    : remoteResult.value
+      ? 'pass'
+      : remoteError.value
+        ? 'fail'
+        : 'idle'
+
+  return [
+    platformsLoading.value
+      ? 'idle'
+      : !platform.value
+        ? 'idle'
+        : selectedAuthorized
+          ? 'pass'
+          : 'fail',
+    repoStatus,
+    repoStatus,
+  ]
+}
+
+/* 最近推送时间。后端给的是 UTC ISO（带 Z），添加项目时还没有「项目时区」
+   可依，先按浏览器本地时区显示；项目建出来之后再按项目时区展示 */
+function formatPushTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  )
+}
+
+/* 外部模式的第二行详情。检测成功后显示远端真实信息，
+   检测失败时显示后端原话——用户才知道是仓库名写错了还是 Token 不行。
+   这里没有任何写死的「默认分支：main，最近提交：2 小时前」 */
+function externalDetailOf(item: CheckItemConfig, status: CheckStatus): string {
+  if (item.detail === 'repoPath') {
+    if (status === 'pass' && remoteResult.value) {
+      const push = remoteResult.value.recent_push
+        ? `，最近推送：${formatPushTime(remoteResult.value.recent_push)}`
+        : ''
+      return `默认分支：${remoteResult.value.default_branch}${push}`
+    }
+    if (status === 'fail' && remoteError.value) return remoteError.value
+    return fullRepoName.value || '未检测'
+  }
+
+  if (item.detail === 'platform') {
+    if (platformsLoading.value) return '正在读取授权信息'
+    if (!platform.value) {
+      return authorizedPlatforms.value.length === 0 ? '未授权' : '未选择平台'
+    }
+    const selected = authorizedPlatforms.value.find(
+      (option) => option.value === platform.value
+    )
+    return selected?.label ?? '所选平台未授权'
+  }
+
+  if (status === 'pass') return '只读连接，不会修改仓库'
+  if (status === 'fail') return '未能连接远端'
+  if (status === 'checking') return '正在连接平台检测...'
+  return '未检测'
+}
+
+const checkItems = computed<CheckRow[]>(() => {
+  if (sourceType.value === 'external') {
+    const statuses = externalStatuses()
+    return EXTERNAL_CHECK_ITEMS.map((item, index) => {
+      /* statuses 是按同一份配置的顺序生成的，这里再兜一次默认值，
+         避免将来两边顺序错位时渲染出 undefined */
+      const status = statuses[index] ?? 'idle'
+
+      return {
+        label: item.label,
+        statusClass: status === 'idle' ? '' : `check-status--${status}`,
+        text: textOf(item, status),
+        detail: externalDetailOf(item, status),
+      }
+    })
+  }
+
+  return LOCAL_CHECK_ITEMS.map((item) => {
     /* 没有 key 的那一项（远端连接）恒为 idle。
        读 checkResults 要带 !：模板里那三行是写死的，但类型上 key 是可选的 */
     const status: CheckStatus = item.key
@@ -469,20 +1214,21 @@ const checkItems = computed<CheckRow[]>(() =>
     return {
       label: item.label,
       /* idle 时给空串而不是 check-status--idle：灰色写在基类上，
-         修饰类只留给「变了色」的那两档 */
+         修饰类只留给「变了色」的那几档 */
       statusClass: status === 'idle' ? '' : `check-status--${status}`,
       text: textOf(item, status),
       detail: detailOf(item),
     }
   })
-)
+})
 
-/* 把一次检查结果落到卡片上。按 CHECK_ITEMS 的顺序走，
-   卡片上哪一项在前，错误就按哪个顺序列，两边不会错位 */
+/* 把一次检查结果落到卡片上。按 LOCAL_CHECK_ITEMS 的顺序走，
+   卡片上哪一项在前，错误就按哪个顺序列，两边不会错位。
+   只有本地模式会走到这里（外部模式没有后端检查） */
 function applyCheckResult(result: CheckRepoResult): void {
   const lines: string[] = []
 
-  CHECK_ITEMS.forEach((item) => {
+  LOCAL_CHECK_ITEMS.forEach((item) => {
     if (!item.key) return
 
     const ok = result[item.key]
@@ -505,10 +1251,11 @@ function applyCheckResult(result: CheckRepoResult): void {
   checkError.value = lines.join('\n')
 }
 
-/* 回到「未检测」。用在请求本身没成功的时候（服务没起、500）：
+/* 回到「未检测」。用在请求本身没成功的时候（服务没起、500），
+   以及切换接入方式的时候：两种来源的检查项不一样，旧结论不能留着。
    那三项确实没被检测过，标红等于替后端编一个结论出来 */
 function resetCheck(): void {
-  CHECK_ITEMS.forEach((item) => {
+  LOCAL_CHECK_ITEMS.forEach((item) => {
     if (item.key) {
       checkResults.value[item.key] = { status: 'idle', message: '' }
     }
@@ -657,6 +1404,85 @@ $check-dot-gap: 6px;
   color: $color-danger;
 }
 
+/* ---------- 接入方式切换 ---------- */
+/* 两个选项等宽并排。用 border + 背景区分选中态，而不是只靠文字颜色：
+   手机上颜色差一档不容易看出来，整块的底色变化更醒目 */
+.source-switch {
+  display: flex;
+  gap: 8px;
+}
+
+.source-option {
+  /* 平分宽度，文字长短不同也保持两块一样大 */
+  flex: 1;
+  height: 36px;
+  /* button 默认用系统 UI 字体，中文会跟页面其他文字不一致 */
+  font-family: inherit;
+  font-size: 13px;
+  color: $color-text-regular;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+  cursor: pointer;
+
+  /* 键盘 Tab 到按钮上时给一个明确的焦点框。鼠标点击不会触发它，
+     所以桌面端外观不受影响 */
+  &:focus-visible {
+    outline: 2px solid $color-primary;
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    color: $color-text-disabled;
+    background: $color-bg-sidebar;
+    cursor: not-allowed;
+  }
+}
+
+/* 选中态。主色边框 + 浅主色底，和未选中的白底形成一整块的对比 */
+.source-option--active {
+  color: $color-primary;
+  background: $color-primary-light;
+  border-color: $color-primary;
+  font-weight: 600;
+}
+
+/* ---------- 空状态提示 ---------- */
+/* 和 .field-error 同高同字号，两者切换时下面的字段不会跳。
+   颜色用次级灰而不是红：没授权不是填错，是还没配置 */
+.field-hint {
+  margin: 0;
+  height: 16px;
+  line-height: 16px;
+  font-size: 12px;
+  color: $color-text-secondary;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* 整句做成按钮：点哪儿都能跳设置页，而不是只有后半句是链接。
+   去掉 button 的默认外观，只保留文字和主轴色 */
+.field-link {
+  padding: 0;
+  font: inherit;
+  color: $color-primary;
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid $color-primary;
+    outline-offset: 2px;
+  }
+}
+
+/* 空状态的跳转入口用次级灰：它说的是「还没配」，不是当前该做的动作。
+   下划线保留，点得动的暗示还在 */
+.field-link--muted {
+  color: $color-text-secondary;
+}
+
 /* 字段下方的校验提示位。
    关键在高度是固定 16px 而不是「有内容才撑开」：出错和不出错占的位置
    一模一样，所以提示出现时下方内容一像素都不动，没有跳动。
@@ -680,6 +1506,29 @@ $check-dot-gap: 6px;
   overflow: hidden;
   /* 不用加左 margin：.field 是 flex 列、交叉轴 flex-start，
      提示和上面的 input 本来就同一条左边缘 */
+}
+
+/* 外部仓库的两栏（Owner / Repo）。不复用 .field-row：
+   那个类里的 .field-control 规则是给「输入框 + 行内按钮」准备的，
+   套到这一层会把输入框的 flex 主轴搞错。
+   两栏各占一半；min-width: 0 允许被内容压窄，否则长 placeholder
+   会把其中一栏撑得比另一半宽 */
+.repo-split {
+  display: flex;
+  /* 两栏都有 label + input + 提示位，高度一致；用 flex-start 是为了
+     将来一边多出一行时两栏各自贴顶，而不是互相拉齐 */
+  align-items: flex-start;
+  gap: 8px;
+
+  > .field {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+/* 检测按钮自己一行，左对齐 */
+.repo-actions {
+  display: flex;
 }
 
 /* 三个控件共用：两个 input、说明的 textarea、观察分支的 select。
@@ -717,7 +1566,7 @@ $check-dot-gap: 6px;
   padding: 8px 12px;
 }
 
-/* 输入框 + 行内按钮并排的一行（目前只有「本地仓库路径」）。
+/* 输入框 + 行内按钮并排的一行（本地「浏览」、外部「检测仓库」都用它）。
    align-items: center 现在是兜底不是必需——两边都是 36px，
    center 和 stretch 结果一样；留着是为了哪天某一侧高度变了
    仍能对齐中线，而不是把矮的那个拉变形 */
@@ -764,6 +1613,24 @@ $check-dot-gap: 6px;
     color: $color-text-secondary;
     background: $color-bg-sidebar;
     cursor: not-allowed;
+  }
+}
+
+/* 深蓝主按钮（外部模式的「检测仓库」）。尺寸和「浏览」完全一样，
+   只换配色：两个按钮出现在同一种行里，高度、圆角、字号不该有差别 */
+.field-button--primary {
+  color: #fff;
+  background: $color-primary;
+  border-color: $color-primary;
+
+  /* 检测在途：保留主色底、压暗表示点不动。
+     灰掉会像「这个功能不可用」，和「正在查」是两回事。
+     这里必须写在基类之后，两条选择器优先级相同，靠顺序取胜 */
+  &:disabled {
+    color: #fff;
+    background: $color-primary;
+    cursor: not-allowed;
+    opacity: 0.6;
   }
 }
 
@@ -827,6 +1694,12 @@ $check-dot-gap: 6px;
 
 .check-status--fail {
   color: $color-danger;
+}
+
+/* 蓝点：外部仓库检测在途。和绿 / 红分开，用户一眼能看出系统还在等，
+   而不是已经给出了结论 */
+.check-status--checking {
+  color: $color-primary;
 }
 
 .check-dot {
@@ -923,5 +1796,52 @@ $check-dot-gap: 6px;
      以及两者之间 8px 的间距，本来就是窄屏要的值，这里不覆盖。
      36px 低于 CLAUDE.md 说的 44px 触控下限，但输入框点中之后走的是
      键盘，不是反复点按的按钮，保持 36px 更省竖向空间 */
+}
+
+/* ---------- 移动端（≤768px） ---------- */
+@media (max-width: $breakpoint-md) {
+  /* 接入方式是纯点按的切换按钮，按 CLAUDE.md 的触控下限放到 44px。
+     两个并排仍然放得下：320px 视口下每个约 140px，六个字在 13px 字号下
+     不到 90px */
+  .source-option {
+    height: 44px;
+  }
+
+  /* 「检测仓库」是纯点按按钮（输入框点中之后走键盘，不在此列），
+     按 CLAUDE.md 的触控下限放到 44px。和同行的输入框不等高，
+     但这一档本来就允许控件高度不同，手感优先 */
+  .field-button--primary {
+    height: 44px;
+  }
+}
+</style>
+
+<!-- 仓库路径为空时的提示。这一段不写 scoped：Toast 是 teleport 到 body 上的，
+     scoped 选择器要求节点带本组件的 data-v 属性，弹到 body 上的那一块没有，
+     永远匹配不上。类名带 repo-check 前缀，不会波及页面上的其他元素。
+     （样式本身按需引入，见 script 顶部的 vant/es/toast/style） -->
+<style lang="scss">
+@use '@/styles/variables' as *;
+
+/* 和 GitView / Step4Done 的 Toast 同一套外观：白底、细边框、主文字色。
+   选择器写成 .van-toast.xxx（两个类）而不是单独的 .repo-check-toast：
+   Vant 的 .van-toast 也是单类，谁覆盖谁取决于样式注入的先后，
+   那样会在打包顺序变化时悄悄失效 */
+.van-toast.repo-check-toast {
+  --van-toast-background: #{$color-bg-page};
+  --van-toast-text-color: #{$color-text-primary};
+
+  /* 默认是 88×88 的方块，这句提示塞进去要折行。
+     改由文字撑开，只给一个上限：窄屏下不超过一屏宽减两侧留白 */
+  width: max-content;
+  max-width: min(300px, calc(100vw - 48px));
+  min-height: 0;
+  padding: 16px 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: $color-text-primary;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
 }
 </style>

@@ -28,6 +28,34 @@ export interface ChangedFileStat {
   deletions: number
 }
 
+/* ---------- 外部平台快照（FR-13） ---------- */
+
+/* 一条拉取到的 PR。时间字段是平台 API 原样的 UTC ISO 8601
+   （'2026-11-16T08:00:00.000Z'），不是库里其余表的 'YYYY-MM-DD HH:mm:ss' */
+export interface StoredPullRequest {
+  number: number
+  title: string
+  url: string
+  /* open / merged / closed。merged 只说明 PR 被合并，不代表任务完成 */
+  status: string
+  author: string
+  /* 本次没有采集检查状态时是 'none'，不是通过 */
+  ci_status: string
+  created_at: string
+  updated_at: string
+  merged_at: string | null
+}
+
+/* snapshots.external_data 的形状。只有外部平台项目的成功快照有值；
+   本地快照与失败快照为 null */
+export interface ExternalSnapshotData {
+  platform: string
+  /* owner/repo */
+  repo: string
+  fetched_at: string
+  pull_requests: StoredPullRequest[]
+}
+
 export interface Snapshot {
   id: number
   project_id: number
@@ -46,6 +74,8 @@ export interface Snapshot {
   changed_files_stats: ChangedFileStat[] | null
   untracked_count: number | null
   error_message: string | null
+  /* 外部平台本次拉到的 PR 列表；本地快照和失败快照为 null */
+  external_data: ExternalSnapshotData | null
   created_at: string
 }
 

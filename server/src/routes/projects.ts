@@ -3,10 +3,14 @@ import cron from 'node-cron'
 import { evaluateProject } from '../agent/evaluate'
 import { buildEvidencePack } from '../agent/pack'
 import { db } from '../db'
+import type { Platform } from '../external/types'
+import { getProvider } from '../external/providers/factory'
 import { getGitDashboardData } from '../git/collector'
 import { initScheduler } from '../jobs/scheduler'
+import { decryptToken } from '../utils/crypto'
 import { toSnapshotResponse } from '../utils/response'
 import { getLatestSnapshot } from '../utils/snapshots'
+import { dateIn, todayIn } from '../utils/time'
 import {
   badRequest,
   parseId,
@@ -32,6 +36,12 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 外部托管平台绑定（FR-13）。本地仓库三个都是 NULL；
+     外部项目三个一起有值。判断「是不是外部项目」只看 external_platform，
+     不要去切 repo_path 里有没有斜杠——本地路径在 Windows 上也有反斜杠 */
+  external_platform: string | null
+  repo_owner: string | null
+  repo_name: string | null
   created_at: string
   updated_at: string
 }
@@ -42,9 +52,26 @@ const router = Router()
 const selectAll = db.prepare('SELECT * FROM projects ORDER BY id ASC')
 const selectById = db.prepare('SELECT * FROM projects WHERE id = ?')
 const insertProject = db.prepare(`
-  INSERT INTO projects (name, repo_path, branch, timezone, description)
-  VALUES (@name, @repoPath, @branch, @timezone, @description)
+  INSERT INTO projects (name, repo_path, branch, timezone, description,
+                        external_platform, repo_owner, repo_name)
+  VALUES (@name, @repoPath, @branch, @timezone, @description,
+          @platform, @repoOwner, @repoName)
 `)
+/* 账号级授权（FR-13）。只在这一处 SELECT 密文列，且只交给 decryptToken ——
+   密文不出后端、不进日志、不进响应（铁律 8） */
+const selectCredentialToken = db.prepare(
+  'SELECT access_token_encrypted FROM platform_credentials WHERE platform = ?'
+)
+
+interface CredentialTokenRow {
+  access_token_encrypted: string
+}
+
+const EXTERNAL_PLATFORMS: readonly Platform[] = ['github', 'gitlab', 'gitee']
+
+function isExternalPlatform(value: string): value is Platform {
+  return (EXTERNAL_PLATFORMS as readonly string[]).includes(value)
+}
 
 // better-sqlite3 抛出的错误带 code 字段，唯一约束冲突是客户端问题
 function isUniqueViolation(err: unknown): boolean {
@@ -91,17 +118,325 @@ router.post('/', (req, res) => {
   const timezone = toNullableText(body.timezone) ?? 'Asia/Shanghai'
   const description = toNullableText(body.description)
 
+  /* 外部托管平台的绑定（FR-13）。三个字段要么都给、要么都不给：
+     只给 platform 不知道拉哪个仓库，只给 owner/repo 不知道去哪个平台。
+     它们直接写在 projects 行上、和建项目同一条 INSERT 完成——
+     分成「先建项目、再建绑定」两次请求的话，第二次失败会留下一条
+     绑不上仓库的项目，而重试又会撞上 repo_path 唯一约束。
+     不写 project_integrations：那张表是按项目存 Token 的旧模型，
+     2026-11-16 起已被账号级的 platform_credentials 取代 */
+  const platform = toNullableText(body.platform)
+  let repoOwner: string | null = null
+  let repoName: string | null = null
+
+  if (platform) {
+    if (!isExternalPlatform(platform)) {
+      badRequest(
+        res,
+        `platform 只支持 ${EXTERNAL_PLATFORMS.join(' / ')}`,
+        'platform'
+      )
+      return
+    }
+
+    repoOwner = toRequiredText(body.repo_owner) ?? toRequiredText(body.repoOwner)
+    if (!repoOwner) {
+      badRequest(res, 'repo_owner 为必填项', 'repo_owner')
+      return
+    }
+
+    repoName = toRequiredText(body.repo_name) ?? toRequiredText(body.repoName)
+    if (!repoName) {
+      badRequest(res, 'repo_name 为必填项', 'repo_name')
+      return
+    }
+
+    /* 和 check-remote 同一道前置条件：没授权，这个项目存下来也拉不到
+       任何数据。前端已经限定只能选已授权平台，这里是后端的兜底 */
+    if (!selectCredentialToken.get(platform)) {
+      badRequest(
+        res,
+        `尚未配置 ${platform} 授权，请先在设置页添加`,
+        'platform'
+      )
+      return
+    }
+  } else if (
+    body.repo_owner !== undefined ||
+    body.repoOwner !== undefined ||
+    body.repo_name !== undefined ||
+    body.repoName !== undefined
+  ) {
+    badRequest(res, 'platform 为必填项', 'platform')
+    return
+  }
+
   try {
-    const info = insertProject.run({ name, repoPath, branch, timezone, description })
+    const info = insertProject.run({
+      name,
+      repoPath,
+      branch,
+      timezone,
+      description,
+      platform,
+      repoOwner,
+      repoName,
+    })
     const project = selectById.get(Number(info.lastInsertRowid)) as Project
     res.status(201).json(project)
   } catch (err) {
     if (isUniqueViolation(err)) {
-      badRequest(res, 'repoPath 已存在', 'repoPath')
+      /* 外部项目的 repo_path 是 owner/repo，说「repoPath 已存在」
+         用户看不出指的是哪个仓库；field 仍报 repoPath，
+         前端按这个字段名分派 */
+      badRequest(
+        res,
+        platform ? '该仓库已添加过' : 'repoPath 已存在',
+        'repoPath'
+      )
       return
     }
     console.error('POST /api/projects failed:', err)
     res.status(500).json({ error: '创建项目失败' })
+  }
+})
+
+/* POST /api/projects/check-remote
+   添加外部项目之前探一次仓库：用账号级 Token 请求各平台的仓库接口
+   （GitHub / GitLab / Gitee，走 ../external/providers/factory），
+   回答「这个仓库存不存在、当前 Token 能不能访问、默认分支是什么」。
+   和 POST /check 一样不落库——用户还没决定要不要存这个项目，
+   检测失败不该留下任何记录。
+
+   请求体：`{ platform, repo_owner, repo_name }`（同时接受 camelCase 的
+   repoOwner / repoName，添加项目表单用的就是这两个名字）。
+   远端失败回 200 + `{ ok: false, error }`，和 POST /check 的定位一致：
+   这是「检查没通过」，不是「请求不成立」。 */
+router.post('/check-remote', async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>
+
+  const platform = toRequiredText(body.platform)
+  if (!platform) {
+    badRequest(res, 'platform 为必填项', 'platform')
+    return
+  }
+  if (!isExternalPlatform(platform)) {
+    badRequest(res, `platform 只支持 ${EXTERNAL_PLATFORMS.join(' / ')}`, 'platform')
+    return
+  }
+  const owner = toRequiredText(body.repo_owner) ?? toRequiredText(body.repoOwner)
+  if (!owner) {
+    badRequest(res, 'repo_owner 为必填项', 'repo_owner')
+    return
+  }
+
+  const repo = toRequiredText(body.repo_name) ?? toRequiredText(body.repoName)
+  if (!repo) {
+    badRequest(res, 'repo_name 为必填项', 'repo_name')
+    return
+  }
+
+  /* 没有授权就不用发请求了：没 Token 的请求对私有仓库必是 404，
+     对公开仓库又能通，用户会以为「检测通过」就万事俱备，
+     到审查时才在认证上栽跟头。这里直接把前置条件说清楚。 */
+  const credential = selectCredentialToken.get(platform) as
+    | CredentialTokenRow
+    | undefined
+  if (!credential) {
+    badRequest(
+      res,
+      `尚未配置 ${platform} 授权，请先在设置页添加`,
+      'platform'
+    )
+    return
+  }
+
+  let accessToken: string
+  try {
+    accessToken = decryptToken(credential.access_token_encrypted)
+  } catch (err) {
+    /* 最常见的是换过 ENCRYPTION_KEY。只把原因写日志，不回给前端——
+       错误信息里可能带密文片段；明文 Token 更不会出现在这里 */
+    console.error(
+      'POST /api/projects/check-remote failed to decrypt credential:',
+      err instanceof Error ? err.message : err
+    )
+    res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
+    return
+  }
+
+  try {
+    const provider = getProvider(platform, accessToken)
+    res.json(await provider.checkRepo(owner, repo))
+  } catch (err) {
+    console.error(
+      'POST /api/projects/check-remote failed:',
+      err instanceof Error ? err.message : err
+    )
+    res.status(500).json({ error: '检测远端仓库失败' })
+  }
+})
+
+/* ---------- PR 活跃度趋势 ----------
+   前端右侧「PR 活跃度趋势」图的数据：最近 14 天里每天新建的 PR 数。
+   单独一个接口而不是塞进 git-dashboard：那个接口读本地仓库，
+   这个要打外部平台 API，慢在一个数量级上，混在一起会把整页拖住。 */
+const PR_TREND_DAYS = 14
+const PR_TREND_PAGE_SIZE = 100
+const PR_TREND_MAX_PAGES = 3
+
+/* 14 天的日期轴，从最早到「今天」，'YYYY-MM-DD'。
+
+   起点是**项目时区**的今天（todayIn），再往前推 13 个日历日：
+   含今天正好 14 天。推日期用 UTC 零点的毫秒数做加减——这里操作的是
+   「日历日」而不是时刻，不存在夏令时平移的问题，也不会因为服务器
+   本地时区不同而算歪 */
+function buildTrendDays(timezone: string, now: Date): string[] {
+  const today = todayIn(timezone, now)
+  const [yearText = '', monthText = '', dayText = ''] = today.split('-')
+  const todayUtc = Date.UTC(
+    Number(yearText),
+    Number(monthText) - 1,
+    Number(dayText)
+  )
+
+  return Array.from({ length: PR_TREND_DAYS }, (_, index) => {
+    const date = new Date(todayUtc - (PR_TREND_DAYS - 1 - index) * 86_400_000)
+    return date.toISOString().slice(0, 10)
+  })
+}
+
+/* GET /api/projects/:id/pr-trends
+   `{ days: string[], counts: number[], is_truncated: boolean }`
+
+   拉取策略：
+   - 先并发拉第 1、2 页（每页 100，平台侧按 updated_at 倒序）；
+   - 翻页排序靠 updated_at，**每日数量只认 created_at**。用 updated_at
+     会让一个三年前建、今天改了个标题的老 PR 被算进今天，
+     图上出现一根凭空冒出来的柱子；
+   - 第 2 页末尾（目前最老的一条）已经早于 14 天前就停；
+     否则两页都装满时再拉第 3 页；
+   - 最多 300 条。第 3 页装满且末尾仍在窗口内，标 is_truncated，
+     前端提示「仅统计最近 300 条」——这时不能把 counts 当成完整统计。
+
+   时区切日必须走 Intl（utils/time.ts 的 dateIn）。按字符串截取
+   '2026-11-16T23:30:00Z'.slice(0, 10) 得到的是 UTC 日期，东八区
+   已经过了午夜，那一条会被算到昨天，整张图每天都会偏。 */
+router.get('/:id/pr-trends', async (req, res) => {
+  const id = parseId(req.params.id)
+  if (id === null) {
+    res.status(404).json({ error: '项目不存在' })
+    return
+  }
+
+  const project = selectById.get(id) as Project | undefined
+  if (!project) {
+    res.status(404).json({ error: '项目不存在' })
+    return
+  }
+
+  /* 本地项目没有 PR：回 400 而不是一张全 0 的图。
+     全 0 会被读成「这 14 天没有 PR 活动」，而事实是这个项目根本不采集 PR */
+  const platform = project.external_platform
+  if (platform === null) {
+    badRequest(res, '只有外部平台项目支持 PR 趋势统计', 'external_platform')
+    return
+  }
+  if (!isExternalPlatform(platform)) {
+    badRequest(res, `不支持的外部平台：${platform}`, 'external_platform')
+    return
+  }
+
+  const owner = project.repo_owner?.trim() ?? ''
+  const repo = project.repo_name?.trim() ?? ''
+  if (!owner || !repo) {
+    badRequest(res, '外部仓库绑定信息不完整，请重新添加项目', 'repo_owner')
+    return
+  }
+
+  const credential = selectCredentialToken.get(platform) as
+    | CredentialTokenRow
+    | undefined
+  if (!credential) {
+    badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+    return
+  }
+
+  let accessToken: string
+  try {
+    accessToken = decryptToken(credential.access_token_encrypted)
+  } catch (err) {
+    /* 原因只写日志：错误信息里可能带密文片段（同 check-remote） */
+    console.error(
+      'GET /api/projects/:id/pr-trends failed to decrypt credential:',
+      err instanceof Error ? err.message : err
+    )
+    res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
+    return
+  }
+
+  try {
+    const provider = getProvider(platform, accessToken)
+    const now = new Date()
+    const cutoff = now.getTime() - PR_TREND_DAYS * 86_400_000
+
+    /* 两页并发：串行拉的话，一次至少两轮往返，
+       前端 15 秒超时很容易被网络抖一下吃掉 */
+    const [firstPage, secondPage] = await Promise.all([
+      provider.fetchPullRequestPage(owner, repo, 1, PR_TREND_PAGE_SIZE),
+      provider.fetchPullRequestPage(owner, repo, 2, PR_TREND_PAGE_SIZE),
+    ])
+
+    let items = [...firstPage.items, ...secondPage.items]
+    let truncated = false
+
+    /* 两页都装满（200 条）才可能需要第 3 页；末尾已经早于窗口起点时，
+       后面的 PR 只会更老（平台按 updated_at 倒序），不用再拉 */
+    const oldest = items[items.length - 1]
+    if (
+      items.length >= PR_TREND_PAGE_SIZE * 2 &&
+      oldest !== undefined &&
+      Date.parse(oldest.updated_at) >= cutoff
+    ) {
+      const thirdPage = await provider.fetchPullRequestPage(
+        owner,
+        repo,
+        PR_TREND_MAX_PAGES,
+        PR_TREND_PAGE_SIZE
+      )
+      items = items.concat(thirdPage.items)
+
+      const last = items[items.length - 1]
+      truncated =
+        items.length >= PR_TREND_PAGE_SIZE * PR_TREND_MAX_PAGES &&
+        last !== undefined &&
+        Date.parse(last.updated_at) >= cutoff
+    }
+
+    const days = buildTrendDays(project.timezone, now)
+    const indexByDay = new Map(days.map((day, index) => [day, index]))
+    const counts = new Array<number>(days.length).fill(0)
+
+    for (const item of items) {
+      const createdAt = new Date(item.created_at)
+      if (Number.isNaN(createdAt.getTime())) continue
+
+      /* 按项目时区切日，再和日期轴比对。窗口外的 PR（翻页顺带拉到的
+         老数据）在这里自然落空，不参与统计 */
+      const index = indexByDay.get(dateIn(project.timezone, createdAt))
+      if (index !== undefined) counts[index] = (counts[index] ?? 0) + 1
+    }
+
+    res.json({ days, counts, is_truncated: truncated })
+  } catch (err) {
+    /* 平台失败（Token 失效、限流、网络、响应格式不对）一律 500：
+       前端只需要知道「这次没拿到」，细节留在后端日志里。
+       注意不打印 URL——Gitee 的 Token 在 query 里 */
+    console.error(
+      'GET /api/projects/:id/pr-trends failed:',
+      err instanceof Error ? err.message : err
+    )
+    res.status(500).json({ error: '拉取 PR 趋势失败' })
   }
 })
 

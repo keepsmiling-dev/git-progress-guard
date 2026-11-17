@@ -5,6 +5,8 @@
    toLocalIn 转换）。包内不再带 UTC 时间——模型会把包里所有时间放在同一
    坐标里比较，混入一个 UTC 就会算出「相差 8 小时」的结论（铁律 9）。 */
 
+import type { Platform } from '../external/types'
+
 export type TaskStatus =
   | 'not_started'
   | 'in_progress'
@@ -14,13 +16,16 @@ export type TaskStatus =
 
 export type MilestoneStatus = 'not_started' | 'in_progress' | 'done'
 
-/** 证据引用命名空间，与白名单共用一份定义 */
+/** 证据引用命名空间，与白名单共用一份定义。
+    外部 PR 用 `pr:<platform>:<number>`：平台内 PR 编号唯一，
+    但三个平台的 #12 是三条不同的记录，必须带上平台 */
 export type SourceId =
   | `task:${number}`
   | `milestone:${number}`
   | `snapshot:${number}`
   | `correction:${number}`
   | `commit:${string}` // 7 位短 hash
+  | `pr:${Platform}:${number}`
 
 /** 本次实际发送的数据类别，写入 reviews.data_scope，前端原样展示。
     由 pack.ts 按包里真实有的实体推出来（deriveDataScope），不是固定清单 */
@@ -91,6 +96,11 @@ export interface EvidencePack {
     last_success_snapshot: SnapshotEvidence | null // 仅当 latest 是 failed 时出现，否则 null
     diff: SnapshotDiffEvidence | null
   }
+
+  /* 外部托管平台项目本次拉到的 PR。本地仓库项目为 null（不是空数组：
+     「没有外部接入」和「接了但最近没有 PR」是两件事）。
+     只放 PR 的标题、状态、时间和链接，不放 diff / 文件内容（铁律 8） */
+  external_evidence: ExternalEvidence | null
 
   system_reminders: ReminderEvidence[]
   user_corrections: CorrectionEvidence[] // 最近 3 条，created_at DESC, id DESC
@@ -185,6 +195,27 @@ export interface SnapshotEvidence {
   changed_lines: { insertions: number; deletions: number } | null
   untracked_count: number | null
   error_message: string | null // failed 时的原因
+}
+
+/** 外部平台本次拉到的 PR 列表。status 是平台事实：
+    merged 只说明 PR 被合并，不等于对应任务完成（铁律 3 同样适用于外部证据） */
+export interface PullRequestEvidence {
+  source_id: SourceId // pr:<platform>:<number>
+  number: number
+  title: string
+  url: string //
+  status: 'open' | 'merged' | 'closed'
+  author: string
+  created_at: string // 项目时区本地时间
+  updated_at: string // 项目时区本地时间
+  merged_at: string | null // 项目时区本地时间；未合并为 null
+}
+
+export interface ExternalEvidence {
+  platform: Platform
+  repo: string // owner/repo
+  fetched_at: string // 项目时区本地时间
+  pull_requests: PullRequestEvidence[]
 }
 
 export interface SnapshotDiffEvidence {

@@ -155,6 +155,25 @@ export interface EvidencePack {
     diff: SnapshotDiffEvidence | null
   }
 
+  /** 外部托管平台项目本次拉到的 PR；本地项目为 null（不是空数组）。
+      2026-11-17 加，见 2.9 */
+  external_evidence: {
+    platform: 'github' | 'gitlab' | 'gitee'
+    repo: string                                    // owner/repo
+    fetched_at: string                              // 项目时区本地时间
+    pull_requests: Array<{
+      source_id: SourceId                           // pr:<platform>:<number>
+      number: number
+      title: string
+      url: string
+      status: 'open' | 'merged' | 'closed'
+      author: string
+      created_at: string                            // 项目时区本地时间
+      updated_at: string                            // 项目时区本地时间
+      merged_at: string | null                      // 项目时区本地时间；未合并为 null
+    }>
+  } | null
+
   system_reminders: ReminderEvidence[]
   user_corrections: CorrectionEvidence[] // 最近 3 条，created_at DESC, id DESC
 }
@@ -281,6 +300,7 @@ export interface CorrectionEvidence {
 | `git_evidence.latest_snapshot` | `snapshots` | 最新一条，成功失败都算；`commits` 恒为空，不传历史提交 |
 | `git_evidence.last_success_snapshot` | `snapshots` | 最新一条 `success`，仅当 latest 为 failed 时出现 |
 | `git_evidence.diff` | `snapshots` ×2 | 与 `GET /api/projects/:id/diffs` 同口径；pack 组装器直接查库，不复用 HTTP 路由的响应 |
+| `external_evidence` | `snapshots.external_data` | 外部项目优先取最近一条带 PR 数据的快照；最近一条 `failed` 时退回上一次成功的（与 `last_success_snapshot` 同口径）。本地项目为 `null`。时间从 UTC ISO 转项目时区（2.9） |
 | `meta.review_window` | `snapshots` ×2 / `reviews` | 正常审查取 `diff` 的两端（首次审查只给终点）；`duration_text` 由服务端按量级换成分钟 / 小时 / 天。反馈重评按 `parent_review_id` 找到父报告挂的快照，复原它当时的两端 |
 | `system_reminders` | `reminders` 表里当前的 `status = 'pending'` 行 | `runReview` 在评估前先 `syncReminders`，直接读表（`listPendingReminderEvidence`），和 GET 接口同一份数据 |
 | `user_corrections` | `corrections` | `ORDER BY created_at DESC, id DESC LIMIT 3`（同秒兜底） |
@@ -298,6 +318,7 @@ export interface CorrectionEvidence {
 | `snapshot:` | `snapshot:57` | 主键 | `latest` / `last_success` / `diff.from` / `diff.to`、提醒 |
 | `commit:` | `commit:a1b2c3d` | 提交行的前 7 位（与 M2 `commitKey` 一致，缩写长度不固定） | `diff.commits_added` |
 | `correction:` | `correction:9` | 主键 | `user_corrections` |
+| `pr:` | `pr:github:12` | `<platform>:<PR 编号>`：编号只在平台内唯一 | `external_evidence.pull_requests` |
 
 提交只认前 7 位：`git log --oneline` 的缩写长度会变，整行字符串不能稳定做引用键。
 
@@ -311,8 +332,24 @@ export interface CorrectionEvidence {
 | `diff.commits_added` | 5 | 同上，另给 `commits_added_count` 记完整数量 |
 | `user_corrections` | 3 | 最新 3 条 |
 | `changed_files` | 不传文件名 | 只传数量与增删行数合计（`changed_files_count` / `changed_lines`）：FR-10 要求最小化采集，文件名属于敏感路径范畴。逐文件的 `changed_files_stats` 只服务界面，不进 pack |
+| `external_evidence.pull_requests` | 10 | 和快照拉取的上限一致（`runReview` 的 `EXTERNAL_PR_LIMIT`），按平台更新时间倒序取最近 10 个；不传 diff、文件内容，只传 PR 元数据 |
 
 任何一项超限都要在 `meta` 之外可诊断——M3 落地时把被截断的数量打进服务端日志，不塞进 pack。
+
+### 2.9 外部平台证据（2026-11-17）
+
+外部托管平台项目（`projects.external_platform` 非空）没有本地仓库，
+一次审查不跑 git，改为请求平台 API 拉最近 10 个 PR：
+
+- 落库：`snapshots.external_data`（形状见 `docs/数据模型.md`），
+  快照的 `branch` 用项目观察分支，`head` / 提交 / 工作区字段全部为 `NULL`；
+- 进包：`external_evidence`，每条 PR 的 `source_id` 是 `pr:<platform>:<number>`；
+- 采集失败：快照 `status = 'failed'`、`error_message` 记原因，包里的
+  `external_evidence` 退回上一次成功快照的数据（没有就是 `null`），
+  模型必须按「本次拉取失败」降级分析；
+- 业务边界：PR `merged` **不等于任务完成**（铁律 3），它只是佐证；
+  `closed` 且未合并表示改动未被采纳，不是失败；
+- 隐私：只发标题、状态、作者、链接和时间，不发 diff、文件路径或代码内容（铁律 8）。
 
 ### 2.6 数据缺失的表达
 
@@ -597,6 +634,10 @@ export function buildWhitelist(pack: EvidencePack): Set<string> {
     if (diff.to) ids.add(diff.to.source_id)
     for (const commit of diff.commits_added) ids.add(commit.source_id)
     for (const task of diff.tasks_completed) ids.add(task.source_id)
+  }
+
+  for (const pr of pack.external_evidence?.pull_requests ?? []) {
+    ids.add(pr.source_id)
   }
 
   for (const reminder of pack.system_reminders) ids.add(reminder.source_id)

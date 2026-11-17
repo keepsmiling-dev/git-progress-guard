@@ -5,6 +5,7 @@
    多了一条谁都不想要的依赖。挪到这里，两边都往下依赖。
    见 docs/决策记录.md「2026-10-16 抽公共模块」。 */
 
+import type { ExternalSnapshotData } from '../external/types'
 import type { ChangedFileStat } from '../git/collector'
 
 /* snapshots 表的一行。recent_commits / changed_files / changed_files_stats
@@ -24,6 +25,8 @@ export interface SnapshotRow {
   error_message: string | null
   /* 采集那一刻的计划完成率（0-100）。失败快照和老库里的历史快照为 NULL */
   completion_rate: number | null
+  /* 外部平台快照的 PR 数据，JSON 字符串。本地快照与失败快照为 NULL */
+  external_data: string | null
   created_at: string
 }
 
@@ -32,11 +35,12 @@ export interface SnapshotRow {
 export interface SnapshotResponse
   extends Omit<
     SnapshotRow,
-    'recent_commits' | 'changed_files' | 'changed_files_stats'
+    'recent_commits' | 'changed_files' | 'changed_files_stats' | 'external_data'
   > {
   recent_commits: string[] | null
   changed_files: string[] | null
   changed_files_stats: ChangedFileStat[] | null
+  external_data: ExternalSnapshotData | null
 }
 
 /* 没有 try/catch 兜 JSON.parse：这三列只由 reviews.ts 的 toJsonColumn 写入，
@@ -62,5 +66,6 @@ export function toSnapshotResponse(row: SnapshotRow): SnapshotResponse {
     changed_files_stats: parseJsonColumn<ChangedFileStat[]>(
       row.changed_files_stats
     ),
+    external_data: parseJsonColumn<ExternalSnapshotData>(row.external_data),
   }
 }
