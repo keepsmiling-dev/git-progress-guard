@@ -18,10 +18,11 @@
         <h1 class="page-title">{{ project === null ? '—' : project.name }}</h1>
 
         <div class="page-header-actions">
-          <!-- 两个按钮还没接：「编辑计划」的内容是这一页的第二个 Tab，
-               「查看审查报告」落在审查报告页。M1 暂不绑定点击事件 -->
-          <button type="button" class="btn btn--ghost">编辑计划</button>
-          <button type="button" class="btn btn--primary">查看审查报告</button>
+          <!-- 两个按钮都跳出本页，去各自独立的页面：
+               「编辑计划」→ /projects/:id/plan，「查看审查报告」→ /projects/:id/report
+               （审查历史列表）。项目 id 从地址里带过去，目标页面自己会再拉一遍数据 -->
+          <button type="button" class="btn btn--ghost" @click="goPlan">编辑计划</button>
+          <button type="button" class="btn btn--primary" @click="goReport">查看审查报告</button>
         </div>
       </div>
 
@@ -126,7 +127,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 /* 统计方块的形状也跟着组件走：四个方块拼出来的东西直接喂给 StatsCard，
    字段名只在那一个地方定义 */
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
@@ -149,8 +150,22 @@ import { useProjectStore } from '@/stores/project'
    数据不会跟着换。眼下没有从这一页跳到另一个项目的入口，
    但那是路由的事，不该由这个组件替它兜着 */
 const route = useRoute()
+const router = useRouter()
 
 const projectId = computed(() => Number(route.params.id))
+
+/* ---------- 标题区两个按钮的出口 ---------- */
+/* 都跳到 /projects/:id 下的独立页面（路由名见 router/index.ts）。
+   按 name + params 拼地址，不手写模板字符串：路径一改，这里跟着走 */
+function goPlan(): void {
+  router.push({ name: 'plan', params: { id: projectId.value } })
+}
+
+/* 「查看审查报告」落到审查历史列表（name: 'report'），不是单份报告：
+   这里只知道自己有报告，不知道要看哪一份，列表页会按 id 倒序列出来 */
+function goReport(): void {
+  router.push({ name: 'report', params: { id: projectId.value } })
+}
 
 /* ---------- 五块数据 ---------- */
 /* 每块三样：数据、在途标志、失败原因。
