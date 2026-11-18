@@ -11,13 +11,7 @@ import { decryptToken } from '../utils/crypto'
 import { toSnapshotResponse } from '../utils/response'
 import { getLatestSnapshot } from '../utils/snapshots'
 import { dateIn, todayIn } from '../utils/time'
-import {
-  badRequest,
-  parseId,
-  requireProject,
-  toNullableText,
-  toRequiredText,
-} from '../utils/http'
+import { badRequest, parseId, requireProject, toNullableText, toRequiredText } from '../utils/http'
 
 export interface Project {
   id: number
@@ -60,7 +54,7 @@ const insertProject = db.prepare(`
 /* 账号级授权（FR-13）。只在这一处 SELECT 密文列，且只交给 decryptToken ——
    密文不出后端、不进日志、不进响应（铁律 8） */
 const selectCredentialToken = db.prepare(
-  'SELECT access_token_encrypted FROM platform_credentials WHERE platform = ?'
+  'SELECT access_token_encrypted FROM platform_credentials WHERE platform = ?',
 )
 
 interface CredentialTokenRow {
@@ -75,10 +69,7 @@ function isExternalPlatform(value: string): value is Platform {
 
 // better-sqlite3 抛出的错误带 code 字段，唯一约束冲突是客户端问题
 function isUniqueViolation(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    (err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE'
-  )
+  return err instanceof Error && (err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE'
 }
 
 // GET /api/projects
@@ -131,11 +122,7 @@ router.post('/', (req, res) => {
 
   if (platform) {
     if (!isExternalPlatform(platform)) {
-      badRequest(
-        res,
-        `platform 只支持 ${EXTERNAL_PLATFORMS.join(' / ')}`,
-        'platform'
-      )
+      badRequest(res, `platform 只支持 ${EXTERNAL_PLATFORMS.join(' / ')}`, 'platform')
       return
     }
 
@@ -154,11 +141,7 @@ router.post('/', (req, res) => {
     /* 和 check-remote 同一道前置条件：没授权，这个项目存下来也拉不到
        任何数据。前端已经限定只能选已授权平台，这里是后端的兜底 */
     if (!selectCredentialToken.get(platform)) {
-      badRequest(
-        res,
-        `尚未配置 ${platform} 授权，请先在设置页添加`,
-        'platform'
-      )
+      badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
       return
     }
   } else if (
@@ -189,11 +172,7 @@ router.post('/', (req, res) => {
       /* 外部项目的 repo_path 是 owner/repo，说「repoPath 已存在」
          用户看不出指的是哪个仓库；field 仍报 repoPath，
          前端按这个字段名分派 */
-      badRequest(
-        res,
-        platform ? '该仓库已添加过' : 'repoPath 已存在',
-        'repoPath'
-      )
+      badRequest(res, platform ? '该仓库已添加过' : 'repoPath 已存在', 'repoPath')
       return
     }
     console.error('POST /api/projects failed:', err)
@@ -239,15 +218,9 @@ router.post('/check-remote', async (req, res) => {
   /* 没有授权就不用发请求了：没 Token 的请求对私有仓库必是 404，
      对公开仓库又能通，用户会以为「检测通过」就万事俱备，
      到审查时才在认证上栽跟头。这里直接把前置条件说清楚。 */
-  const credential = selectCredentialToken.get(platform) as
-    | CredentialTokenRow
-    | undefined
+  const credential = selectCredentialToken.get(platform) as CredentialTokenRow | undefined
   if (!credential) {
-    badRequest(
-      res,
-      `尚未配置 ${platform} 授权，请先在设置页添加`,
-      'platform'
-    )
+    badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
     return
   }
 
@@ -259,7 +232,7 @@ router.post('/check-remote', async (req, res) => {
        错误信息里可能带密文片段；明文 Token 更不会出现在这里 */
     console.error(
       'POST /api/projects/check-remote failed to decrypt credential:',
-      err instanceof Error ? err.message : err
+      err instanceof Error ? err.message : err,
     )
     res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
     return
@@ -271,7 +244,7 @@ router.post('/check-remote', async (req, res) => {
   } catch (err) {
     console.error(
       'POST /api/projects/check-remote failed:',
-      err instanceof Error ? err.message : err
+      err instanceof Error ? err.message : err,
     )
     res.status(500).json({ error: '检测远端仓库失败' })
   }
@@ -294,11 +267,7 @@ const PR_TREND_MAX_PAGES = 3
 function buildTrendDays(timezone: string, now: Date): string[] {
   const today = todayIn(timezone, now)
   const [yearText = '', monthText = '', dayText = ''] = today.split('-')
-  const todayUtc = Date.UTC(
-    Number(yearText),
-    Number(monthText) - 1,
-    Number(dayText)
-  )
+  const todayUtc = Date.UTC(Number(yearText), Number(monthText) - 1, Number(dayText))
 
   return Array.from({ length: PR_TREND_DAYS }, (_, index) => {
     const date = new Date(todayUtc - (PR_TREND_DAYS - 1 - index) * 86_400_000)
@@ -354,9 +323,7 @@ router.get('/:id/pr-trends', async (req, res) => {
     return
   }
 
-  const credential = selectCredentialToken.get(platform) as
-    | CredentialTokenRow
-    | undefined
+  const credential = selectCredentialToken.get(platform) as CredentialTokenRow | undefined
   if (!credential) {
     badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
     return
@@ -369,7 +336,7 @@ router.get('/:id/pr-trends', async (req, res) => {
     /* 原因只写日志：错误信息里可能带密文片段（同 check-remote） */
     console.error(
       'GET /api/projects/:id/pr-trends failed to decrypt credential:',
-      err instanceof Error ? err.message : err
+      err instanceof Error ? err.message : err,
     )
     res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
     return
@@ -402,7 +369,7 @@ router.get('/:id/pr-trends', async (req, res) => {
         owner,
         repo,
         PR_TREND_MAX_PAGES,
-        PR_TREND_PAGE_SIZE
+        PR_TREND_PAGE_SIZE,
       )
       items = items.concat(thirdPage.items)
 
@@ -434,7 +401,7 @@ router.get('/:id/pr-trends', async (req, res) => {
        注意不打印 URL——Gitee 的 Token 在 query 里 */
     console.error(
       'GET /api/projects/:id/pr-trends failed:',
-      err instanceof Error ? err.message : err
+      err instanceof Error ? err.message : err,
     )
     res.status(500).json({ error: '拉取 PR 趋势失败' })
   }
@@ -460,11 +427,7 @@ function isPositiveInteger(value: unknown): value is number {
 }
 
 /* 这几个字段改了要重载调度器。放在一处，PUT 里判断完就不用再写第二遍 */
-const SCHEDULE_COLUMNS = [
-  'auto_review_enabled',
-  'cron_expression',
-  'timezone',
-] as const
+const SCHEDULE_COLUMNS = ['auto_review_enabled', 'cron_expression', 'timezone'] as const
 
 // PUT /api/projects/:id
 router.put('/:id', (req, res) => {
@@ -545,11 +508,7 @@ router.put('/:id', (req, res) => {
   if (body.auto_review_enabled !== undefined) {
     const enabled = body.auto_review_enabled
     if (enabled !== 0 && enabled !== 1) {
-      badRequest(
-        res,
-        'auto_review_enabled 只能是 0 或 1',
-        'auto_review_enabled'
-      )
+      badRequest(res, 'auto_review_enabled 只能是 0 或 1', 'auto_review_enabled')
       return
     }
     patch.auto_review_enabled = enabled
@@ -594,7 +553,7 @@ router.put('/:id', (req, res) => {
       badRequest(
         res,
         'review_failed_reminder_enabled 只能是 0 或 1',
-        'review_failed_reminder_enabled'
+        'review_failed_reminder_enabled',
       )
       return
     }
@@ -635,7 +594,7 @@ router.put('/:id', (req, res) => {
      只改名字却重启一遍定时器，会在日志里留下一次毫无意义的注册记录，
      也平白多一次「旧任务刚停、新任务还没注册」的窗口 */
   const scheduleChanged = SCHEDULE_COLUMNS.some(
-    (column) => patch[column] !== undefined && patch[column] !== existing[column]
+    (column) => patch[column] !== undefined && patch[column] !== existing[column],
   )
 
   if (scheduleChanged) {
@@ -649,7 +608,7 @@ router.put('/:id', (req, res) => {
         `[Projects] 项目 ${id}（${updated.name}）定时配置已更新：` +
           `auto_review_enabled=${updated.auto_review_enabled}, ` +
           `cron_expression=${updated.cron_expression ?? 'NULL'}, ` +
-          `timezone=${updated.timezone}，调度器已重载`
+          `timezone=${updated.timezone}，调度器已重载`,
       )
     } catch (err) {
       console.error('[Projects] 调度器重载失败，重启后端后配置才会生效:', err)
@@ -694,7 +653,7 @@ router.get('/:projectId/git-dashboard', async (req, res) => {
     if (!dashboard.ok) {
       console.error(
         `GET /api/projects/${project.id}/git-dashboard failed:`,
-        dashboard.error ?? '未知错误'
+        dashboard.error ?? '未知错误',
       )
       res.status(500).json({ error: '读取仓库信息失败' })
       return
@@ -756,7 +715,7 @@ router.get('/:id/debug-evaluate', async (req, res) => {
       await evaluateProject(project.id, {
         snapshotId: snapshot.id,
         triggerType: 'manual',
-      })
+      }),
     )
   } catch (err) {
     console.error('GET /api/projects/:id/debug-evaluate failed:', err)

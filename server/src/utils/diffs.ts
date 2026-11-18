@@ -44,7 +44,7 @@ const selectCompletedTasks = db.prepare(`
 export function selectTasksCompletedBetween(
   projectId: number,
   startUtc: string | null,
-  endUtc: string | null
+  endUtc: string | null,
 ): DiffTask[] {
   if (startUtc === null || endUtc === null) return []
   return selectCompletedTasks.all(projectId, startUtc, endUtc) as DiffTask[]
@@ -75,11 +75,7 @@ function commitKey(line: string): string {
 }
 
 /* 在 current 里、但不在 previous 里的项 */
-function addedIn(
-  current: string[],
-  previous: string[],
-  key: (item: string) => string
-): string[] {
+function addedIn(current: string[], previous: string[], key: (item: string) => string): string[] {
   const seen = new Set(previous.map(key))
   return current.filter((item) => !seen.has(key(item)))
 }
@@ -156,13 +152,11 @@ export function computeSnapshotDiff(projectId: number): SnapshotDiff {
   const completedTasks = selectTasksCompletedBetween(
     projectId,
     previous.created_at,
-    current.created_at
+    current.created_at,
   )
-  const addedTasks = countAddedTasks.get(
-    projectId,
-    previous.created_at,
-    current.created_at
-  ) as { count: number }
+  const addedTasks = countAddedTasks.get(projectId, previous.created_at, current.created_at) as {
+    count: number
+  }
 
   return {
     status: 'diff',

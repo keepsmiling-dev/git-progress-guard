@@ -38,10 +38,15 @@
              第一行前半是采集口径（仍是副标题的灰色），后半是失败结论（危险色）；
              第二行是原因全文，本行独立成段，不留 </template> 前的空白 -->
         <template v-else-if="latest?.status === 'failed'">
-          {{ repoName }} · {{ sourceLabel }} · <span class="page-subtitle-fail"><van-icon name="warn-o" class="page-subtitle-fail-icon" />{{ failureLabel }}</span>
+          {{ repoName }} · {{ sourceLabel }} ·
+          <span class="page-subtitle-fail"
+            ><van-icon name="warn-o" class="page-subtitle-fail-icon" />{{ failureLabel }}</span
+          >
           <span class="page-subtitle-reason">{{ failureReason }}</span>
         </template>
-        <template v-else>{{ repoName }} · {{ sourceLabel }} · 上次成功审查 {{ lastSuccessText }}</template>
+        <template v-else
+          >{{ repoName }} · {{ sourceLabel }} · 上次成功审查 {{ lastSuccessText }}</template
+        >
       </p>
     </header>
 
@@ -94,11 +99,7 @@
                 <div>变更</div>
               </div>
 
-              <div
-                v-for="file in fileRows"
-                :key="file.path"
-                class="file-table-row"
-              >
+              <div v-for="file in fileRows" :key="file.path" class="file-table-row">
                 <div class="file-name">{{ file.path }}</div>
                 <div>
                   <!-- 圆点那一套（OverviewView 的 .status）在这里不适用：
@@ -146,17 +147,10 @@
                 <div>状态</div>
               </div>
 
-              <div
-                v-for="pr in prRows"
-                :key="pr.number"
-                class="file-table-row"
-              >
-                <a
-                  class="pr-number"
-                  :href="pr.url"
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >#{{ pr.number }}</a>
+              <div v-for="pr in prRows" :key="pr.number" class="file-table-row">
+                <a class="pr-number" :href="pr.url" target="_blank" rel="noreferrer noopener"
+                  >#{{ pr.number }}</a
+                >
                 <div class="pr-title" :title="pr.title">{{ pr.title }}</div>
                 <div class="pr-author" :title="pr.author">{{ pr.author || '—' }}</div>
                 <div>
@@ -191,11 +185,7 @@
                 <div>HEAD</div>
               </div>
 
-              <div
-                v-for="review in reviewRows"
-                :key="review.snapshotId"
-                class="history-table-row"
-              >
+              <div v-for="review in reviewRows" :key="review.snapshotId" class="history-table-row">
                 <div>{{ review.time }}</div>
                 <div :class="{ 'history-empty': review.trigger === null }">
                   {{ review.trigger ?? '—' }}
@@ -247,15 +237,8 @@
             <!-- 数据源是最近一条快照的 recent_commits（解析见 script 的 commitRows）。
                  hash、提交信息、作者 · 时间三行。2026-11-04 之前采的快照
                  没有作者和时间，第三行不渲染 -->
-            <div
-              class="commit-list"
-              :class="{ 'commit-list--expanded': commitsExpanded }"
-            >
-              <div
-                v-for="commit in commitRows"
-                :key="commit.hash"
-                class="commit-item"
-              >
+            <div class="commit-list" :class="{ 'commit-list--expanded': commitsExpanded }">
+              <div v-for="commit in commitRows" :key="commit.hash" class="commit-item">
                 <div class="commit-hash">
                   <span class="commit-dot"></span>
                   {{ commit.hash }}
@@ -344,26 +327,15 @@
                 <h3 class="pr-activity-title">PR 活跃度趋势</h3>
                 <!-- 后端最多翻 3 页（300 条）。窗口内可能还有没统计到的 PR，
                      标出来，免得把这个数当成完整统计 -->
-                <span v-if="prTrend?.is_truncated" class="trend-tag">
-                  仅统计最近 300 条
-                </span>
+                <span v-if="prTrend?.is_truncated" class="trend-tag"> 仅统计最近 300 条 </span>
               </div>
 
               <p v-if="prTrendLoading" class="pr-activity-state">加载中...</p>
-              <p
-                v-else-if="prTrendError"
-                class="pr-activity-state pr-activity-state--error"
-              >
+              <p v-else-if="prTrendError" class="pr-activity-state pr-activity-state--error">
                 {{ prTrendError }}
               </p>
-              <p v-else-if="!prTrendHasActivity" class="pr-activity-state">
-                近期无 PR 活动
-              </p>
-              <MiniBarChart
-                v-else
-                :values="prTrendCounts"
-                :from-label="prTrendFromLabel"
-              />
+              <p v-else-if="!prTrendHasActivity" class="pr-activity-state">近期无 PR 活动</p>
+              <MiniBarChart v-else :values="prTrendCounts" :from-label="prTrendFromLabel" />
             </div>
           </div>
         </section>
@@ -414,7 +386,8 @@
           </template>
 
           <p v-if="isExternal">
-            外部平台只读采集，不读取仓库代码、不执行任何写操作。PR 合并状态仅作参考，不代表任务完成。
+            外部平台只读采集，不读取仓库代码、不执行任何写操作。PR
+            合并状态仅作参考，不代表任务完成。
           </p>
           <p v-else>本地只读采集，不执行任何写操作。提交活动仅作参考，不代表进度。</p>
         </NoteTip>
@@ -426,27 +399,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { Icon as VanIcon, showLoadingToast, showToast } from 'vant'
+import { Icon as VanIcon } from 'vant'
+import { showLoadingToast, showToast } from '@/utils/toast'
 import 'vant/es/icon/style/index'
 /* Loading Toast 的样式按需引入。外观覆盖在文件末尾那段非 scoped 的 style 里
    （Toast 是 teleport 到 body 上的，scoped 选择器够不着它） */
 import 'vant/es/toast/style/index'
 import { ApiError } from '@/api/error'
-import {
-  getProjectPrTrends,
-  type PrTrendsResult,
-} from '@/api/projects'
-import {
-  getProjectReviews,
-  type ReviewListItem,
-} from '@/api/reviews'
-import {
-  getDiff,
-  getSnapshots,
-  runReview,
-  type DiffResult,
-  type Snapshot,
-} from '@/api/snapshots'
+import { getProjectPrTrends, type PrTrendsResult } from '@/api/projects'
+import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
+import { getDiff, getSnapshots, runReview, type DiffResult, type Snapshot } from '@/api/snapshots'
 import MiniBarChart from '@/components/common/MiniBarChart.vue'
 import NoteTip from '@/components/common/NoteTip.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
@@ -476,7 +438,7 @@ const isExternal = computed(
   () =>
     currentProject.value?.external_platform != null ||
     latest.value?.external_data != null ||
-    snapshots.value.some((item) => item.external_data != null)
+    snapshots.value.some((item) => item.external_data != null),
 )
 
 /* 副标题里的采集口径。外部项目读的是平台 API，不是本地仓库——
@@ -504,12 +466,10 @@ const externalPlatform = computed(
   () =>
     currentProject.value?.external_platform ??
     externalSnapshot.value?.external_data?.platform ??
-    ''
+    '',
 )
 
-const externalPlatformMeta = computed(
-  () => PLATFORM_META[externalPlatform.value] ?? null
-)
+const externalPlatformMeta = computed(() => PLATFORM_META[externalPlatform.value] ?? null)
 
 /* owner/repo。优先项目行的两列（它们是绑定事实），项目列表没回来时
    从快照的 external_data.repo 拆——那是当初拉取时存下的同一个值 */
@@ -605,9 +565,7 @@ const externalSnapshot = computed<Snapshot | null>(() => {
   return snapshots.value.find((item) => item.external_data != null) ?? null
 })
 
-const prRows = computed(
-  () => externalSnapshot.value?.external_data?.pull_requests ?? []
-)
+const prRows = computed(() => externalSnapshot.value?.external_data?.pull_requests ?? [])
 
 /* PR 状态的中文映射。和其余枚举一样，认不出的值原样显示
    （CLAUDE.md 铁律 10：状态用英文存，界面映射中文） */
@@ -628,9 +586,7 @@ const externalFetchedText = computed(() => {
 
 const externalSummaryText = computed(() => {
   if (externalSnapshot.value === null) {
-    return latest.value?.status === 'failed'
-      ? '本次拉取失败，暂无可用的 PR 数据'
-      : '暂无 PR 数据'
+    return latest.value?.status === 'failed' ? '本次拉取失败，暂无可用的 PR 数据' : '暂无 PR 数据'
   }
 
   const merged = prRows.value.filter((pr) => pr.status === 'merged').length
@@ -688,7 +644,6 @@ async function loadDiff(): Promise<void> {
     diff.value = await getDiff(projectId.value)
     diffError.value = ''
   } catch {
-
     diff.value = null
     diffError.value = '获取变化失败'
   }
@@ -871,8 +826,7 @@ function formatClock(date: Date): string {
    昨晚 23:00 到今天 09:00 只差 10 小时，但那确实是「昨天」 */
 function formatDay(date: Date): string {
   const now = new Date()
-  const dayStart = (d: Date) =>
-    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   /* 四舍五入而不是向下取整：夏令时那两天一天 23 小时、一天 25 小时，
      整除会算成 0.96 天或 1.04 天 */
   const days = Math.round((dayStart(now) - dayStart(date)) / 86_400_000)
@@ -893,13 +847,7 @@ function formatMoment(date: Date): string {
    键名同时用于 .file-status--<status> 的类名后缀。
    changed 是兜底档：冲突（UU）、类型变更之外的未知组合都归到这里，
    不硬塞成「修改」——那会把一个没见过的状态说成一个确定的动作 */
-type FileStatus =
-  | 'modified'
-  | 'added'
-  | 'deleted'
-  | 'renamed'
-  | 'untracked'
-  | 'changed'
+type FileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'changed'
 
 /* 键的先后顺序也是「工作区变更」那行小字里各项的排列顺序 */
 const fileStatusText: Record<FileStatus, string> = {
@@ -1067,19 +1015,14 @@ function parseFileEntry(entry: string): Omit<FileRow, 'stat'> {
    对不上的行（老快照没有统计、或两边的路径写法不一致）stat 为 null，
    界面上那一格显示「—」，不按 0 算 */
 const fileRows = computed<FileRow[]>(() => {
-  const stats = new Map(
-    (latest.value?.changed_files_stats ?? []).map((item) => [item.path, item])
-  )
+  const stats = new Map((latest.value?.changed_files_stats ?? []).map((item) => [item.path, item]))
 
   return (latest.value?.changed_files ?? []).map((entry) => {
     const row = parseFileEntry(entry)
     const stat = stats.get(row.path)
     return {
       ...row,
-      stat:
-        stat === undefined
-          ? null
-          : { insertions: stat.insertions, deletions: stat.deletions },
+      stat: stat === undefined ? null : { insertions: stat.insertions, deletions: stat.deletions },
     }
   })
 })
@@ -1180,18 +1123,15 @@ const reviewRows = computed<ReviewRow[]>(() =>
     return {
       snapshotId: snapshot.id,
       time: at === null ? '—' : formatMoment(at),
-      trigger:
-        report === null
-          ? null
-          : triggerText[report.trigger_type] ?? report.trigger_type,
+      trigger: report === null ? null : (triggerText[report.trigger_type] ?? report.trigger_type),
       collect: snapshot.status === 'success' ? 'success' : 'failed',
       collectText: collectText[snapshot.status] ?? snapshot.status,
       verdict: report?.ai_status ?? null,
-      tone: report?.ai_status == null ? null : verdictTone[report.ai_status] ?? null,
+      tone: report?.ai_status == null ? null : (verdictTone[report.ai_status] ?? null),
       reviewId: report?.id ?? null,
       head: snapshot.head === null ? null : snapshot.head.slice(0, 7),
     }
-  })
+  }),
 )
 
 /* ---------- 最近提交 ---------- */
@@ -1243,10 +1183,9 @@ function splitCommitLine(line: string): CommitRow {
 
    显示按浏览器时区换算，和本文件其余时间一致（接项目时区的欠账见 parseUtc） */
 function formatCommitDate(text: string): string | null {
-  const match =
-    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*([+-])(\d{2})(\d{2})$/.exec(
-      text.trim()
-    )
+  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*([+-])(\d{2})(\d{2})$/.exec(
+    text.trim(),
+  )
   if (!match) return null
 
   const [
@@ -1261,8 +1200,7 @@ function formatCommitDate(text: string): string | null {
     offsetHour = '',
     offsetMinute = '',
   ] = match
-  const offsetMinutes =
-    (Number(offsetHour) * 60 + Number(offsetMinute)) * (sign === '-' ? -1 : 1)
+  const offsetMinutes = (Number(offsetHour) * 60 + Number(offsetMinute)) * (sign === '-' ? -1 : 1)
   const ms =
     Date.UTC(
       Number(year),
@@ -1270,7 +1208,7 @@ function formatCommitDate(text: string): string | null {
       Number(day),
       Number(hour),
       Number(minute),
-      Number(second)
+      Number(second),
     ) -
     offsetMinutes * 60_000
 
@@ -1279,7 +1217,7 @@ function formatCommitDate(text: string): string | null {
 }
 
 const commitRows = computed<CommitRow[]>(() =>
-  (latest.value?.recent_commits ?? []).map(splitCommitLine)
+  (latest.value?.recent_commits ?? []).map(splitCommitLine),
 )
 
 /* 窄屏下「最近提交」默认显示几条。连同这个数和它加一的关系写在这里：
@@ -1333,7 +1271,7 @@ const prTrendHasActivity = computed(
   () =>
     prTrend.value !== null &&
     prTrend.value.counts.length > 0 &&
-    prTrend.value.counts.some((count) => count > 0)
+    prTrend.value.counts.some((count) => count > 0),
 )
 
 /* 给模板一个非空数组：模板里的 v-else-if 走的是 computed，
@@ -2054,7 +1992,6 @@ watch(
     background: $color-brand-gitlab;
   }
 }
-
 
 /* 审查历史表：文字列整列灰色（只有「采集」自带颜色）。
    主色留给上面那张表——这一张是历史记录，不该和当前状态抢眼 */

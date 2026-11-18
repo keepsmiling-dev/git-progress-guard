@@ -51,6 +51,8 @@ pnpm-debug.log*
 # Test coverage
 coverage/
 
-# Test 
+# Test
 .tmp-waltest/
+# 临时验证脚本，跑完即弃。不带前导 /，根目录和 client/ 下的都忽略
+.tmp-verify/
 * copy.ts

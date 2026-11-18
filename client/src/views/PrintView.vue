@@ -146,9 +146,7 @@ function decorateReportHtml(rendered: string): string {
   if (metaParagraph === undefined) return rendered
 
   const metaLines = splitParagraphLines(metaParagraph)
-  const statusLine = metaLines.find((line) =>
-    (line.textContent ?? '').includes('审查状态'),
-  )
+  const statusLine = metaLines.find((line) => (line.textContent ?? '').includes('审查状态'))
   if (statusLine === undefined) return rendered
 
   const statusText = (statusLine.textContent ?? '')
@@ -169,8 +167,8 @@ function decorateReportHtml(rendered: string): string {
   metaParagraph.replaceWith(meta)
 
   /* 2. 状态标签挂到「结论」标题后面 */
-  const conclusionHeading = Array.from(root.querySelectorAll('h2')).find(
-    (heading) => (heading.textContent ?? '').includes('结论'),
+  const conclusionHeading = Array.from(root.querySelectorAll('h2')).find((heading) =>
+    (heading.textContent ?? '').includes('结论'),
   )
   if (conclusionHeading === undefined) return template.innerHTML
 
@@ -186,8 +184,7 @@ function decorateReportHtml(rendered: string): string {
   let node = conclusionHeading.nextSibling
   while (node !== null) {
     const next = node.nextSibling
-    const isHeading =
-      node.nodeType === Node.ELEMENT_NODE && (node as Element).tagName === 'H2'
+    const isHeading = node.nodeType === Node.ELEMENT_NODE && (node as Element).tagName === 'H2'
     if (isHeading) break
 
     box.appendChild(node)
@@ -358,8 +355,13 @@ $report-line: #c9cdd4;
   margin: 0 auto;
   padding: 40px;
   /* 系统字体栈：不下载字体文件，中英文各落到本机最合适的那一款 */
-  font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei', sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
   line-height: 1.8;
   color: $report-text;
 }

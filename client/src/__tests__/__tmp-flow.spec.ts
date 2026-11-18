@@ -4,16 +4,21 @@ import { createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import App from '../App.vue'
 import { routes } from '../router'
+import type { CreateMilestoneInput, Milestone, UpdateMilestoneInput } from '@/api/milestones'
+import type { CreateTaskInput, Task, UpdateTaskInput } from '@/api/tasks'
+import type { CheckRepoInput, CheckRepoResult, CreateProjectInput, Project } from '@/api/projects'
 
 vi.mock('@/api/projects', () => ({
-  getProjects: vi.fn().mockResolvedValue([]),
-  checkProjectRepo: vi.fn().mockResolvedValue({
+  getProjects: vi.fn<() => Promise<Project[]>>().mockResolvedValue([]),
+  checkProjectRepo: vi.fn<(data: CheckRepoInput) => Promise<CheckRepoResult>>().mockResolvedValue({
     pathAccessible: true,
     isGitRepo: true,
     branchExists: true,
     errors: [],
   }),
-  createProject: vi.fn().mockResolvedValue({ id: 7, name: '测试项目' }),
+  createProject: vi
+    .fn<(data: CreateProjectInput) => Promise<Partial<Project>>>()
+    .mockResolvedValue({ id: 7, name: '测试项目' }),
 }))
 
 /* 第 2 步提交时要用的接口。id 给不同的值，好认出
@@ -22,14 +27,15 @@ vi.mock('@/api/projects', () => ({
    这两个用例从新项目起步，库里本来就没有东西） */
 const { mocks } = vi.hoisted(() => ({
   mocks: {
-    createMilestone: vi.fn(),
-    createTask: vi.fn(),
-    getMilestones: vi.fn(),
-    getTasks: vi.fn(),
-    updateMilestone: vi.fn(),
-    deleteMilestone: vi.fn(),
-    updateTask: vi.fn(),
-    deleteTask: vi.fn(),
+    createMilestone:
+      vi.fn<(projectId: number, data: CreateMilestoneInput) => Promise<Partial<Milestone>>>(),
+    createTask: vi.fn<(projectId: number, data: CreateTaskInput) => Promise<Partial<Task>>>(),
+    getMilestones: vi.fn<(projectId: number) => Promise<Milestone[]>>(),
+    getTasks: vi.fn<(projectId: number) => Promise<Task[]>>(),
+    updateMilestone: vi.fn<(id: number, data: UpdateMilestoneInput) => Promise<Milestone>>(),
+    deleteMilestone: vi.fn<(id: number) => Promise<void>>(),
+    updateTask: vi.fn<(id: number, data: UpdateTaskInput) => Promise<Task>>(),
+    deleteTask: vi.fn<(id: number) => Promise<void>>(),
   },
 }))
 

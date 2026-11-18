@@ -52,7 +52,7 @@ describe('selectFocusTasks', () => {
         makeTask({ id: 5, status: 'not_started', days_left: 30, due_date: '2026-12-05' }),
         makeTask({ id: 6, status: 'done', days_left: null, due_date: '2026-10-01' }),
       ],
-      1
+      1,
     )
 
     // 逾期和受阻必发；进行中按到期日排；7 天内未开始填空
@@ -65,7 +65,7 @@ describe('selectFocusTasks', () => {
         makeTask({ id: 1, status: 'blocked', days_left: -1, due_date: '2026-11-04' }),
         makeTask({ id: 2, status: 'in_progress', days_left: 2, due_date: '2026-11-07' }),
       ],
-      1
+      1,
     )
 
     expect(picked.map((task) => task.id)).toEqual([1, 2])
@@ -80,7 +80,7 @@ describe('selectFocusTasks', () => {
         makeTask({ id: 4, status: 'not_started', days_left: null, due_date: null }),
         makeTask({ id: 5, status: 'done', days_left: null }),
       ],
-      1
+      1,
     )
 
     // 第一层只有 1 条（< 3），兜底按 due_date 从早到晚补：3 → 2
@@ -99,10 +99,10 @@ describe('selectFocusTasks', () => {
             status: 'not_started',
             days_left: 20 + index,
             due_date: `2026-12-${String(index + 1).padStart(2, '0')}`,
-          })
+          }),
         ),
       ],
-      1
+      1,
     )
 
     expect(picked).toHaveLength(5)

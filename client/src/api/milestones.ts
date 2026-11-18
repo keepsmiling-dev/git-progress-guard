@@ -64,10 +64,7 @@ export function getMilestones(projectId: number): Promise<Milestone[]> {
   return request<Milestone[]>(`${BASE_URL}/projects/${projectId}/milestones`)
 }
 
-export function createMilestone(
-  projectId: number,
-  data: CreateMilestoneInput,
-): Promise<Milestone> {
+export function createMilestone(projectId: number, data: CreateMilestoneInput): Promise<Milestone> {
   return request<Milestone>(`${BASE_URL}/projects/${projectId}/milestones`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -75,10 +72,7 @@ export function createMilestone(
   })
 }
 
-export function updateMilestone(
-  id: number,
-  data: UpdateMilestoneInput,
-): Promise<Milestone> {
+export function updateMilestone(id: number, data: UpdateMilestoneInput): Promise<Milestone> {
   return request<Milestone>(`${BASE_URL}/milestones/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

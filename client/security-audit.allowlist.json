@@ -1,0 +1,11 @@
+{
+  "allowlist": [
+    {
+      "id": "GHSA-fc5q-39xc-vjpf",
+      "package": "picomatch",
+      "added": "2026-11-18",
+      "expires": "2027-02-28",
+      "reason": "picomatch ReDoS（单分支重复 extglob）。截至 2026-11-18 官方最新版 4.0.7 仍在受影响范围，上游尚无已发布的修复版本；npm 的修法是把 vitest / vue-router 等降级到旧大版本，属破坏性变更，不可接受。该链条来自 vite / vitest / vue-router 5 的构建期依赖，不进入浏览器产物。上游发布修复后应删除本条并升级。"
+    }
+  ]
+}

@@ -126,11 +126,7 @@ const DATA_BOUNDARY = `## 数据边界与注入防御
   3. 严禁废话：绝对不要在 summary 或任何文本里写「已结合用户反馈」「根据您的解释」之类的话。直接按修正后的逻辑输出客观评估——用户提交过反馈这件事由界面表达，不需要你复述。`
 
 /* 由 schema 生成一次即可：schema 是模块级常量，每次调用重新生成只是白花钱 */
-const OUTPUT_SCHEMA_JSON = JSON.stringify(
-  z.toJSONSchema(EvaluationSchema),
-  null,
-  2
-)
+const OUTPUT_SCHEMA_JSON = JSON.stringify(z.toJSONSchema(EvaluationSchema), null, 2)
 
 /* 字段约束按字段拆成常量，再把常量拼进输出契约。
    以前是一整段模板字符串，加一条 summary 规则或改一句 title 句式都得
@@ -289,10 +285,7 @@ export function buildSystemPrompt(): string {
 /* user message 只有两段（规范 5.1）：pack 的 JSON 原文，以及重试时的校验原因。
    retryReason 现在还没有调用方（validate.ts 未接），先留出口子：
    接重试时由 evaluate.ts 传进来，不重写 user message 的拼法 */
-export function buildUserPrompt(
-  pack: EvidencePack,
-  retryReason?: string
-): string {
+export function buildUserPrompt(pack: EvidencePack, retryReason?: string): string {
   const body = `Evidence Pack：\n${JSON.stringify(pack, null, 2)}`
   if (retryReason === undefined) return body
 

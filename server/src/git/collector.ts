@@ -151,14 +151,7 @@ export interface GitCommand {
    它们的输出和下面的返回字段一一对应，散在函数体里就看不出谁对应谁了。
    toplevel 是唯一一条不直接产出返回字段的：它是后面五条的输入 */
 const COMMANDS: Record<
-  | 'toplevel'
-  | 'branch'
-  | 'head'
-  | 'commits'
-  | 'status'
-  | 'untracked'
-  | 'numstat'
-  | 'numstatStaged',
+  'toplevel' | 'branch' | 'head' | 'commits' | 'status' | 'untracked' | 'numstat' | 'numstatStaged',
   GitCommand
 > = {
   /* 仓库根目录。用户填的路径可能是仓库里的子目录，先归一化到根，
@@ -308,7 +301,7 @@ function firstLine(text: string): string {
 export function runGit(
   command: GitCommand,
   repoPath: string,
-  extraArgs: string[] = []
+  extraArgs: string[] = [],
 ): Promise<CommandOutcome> {
   return new Promise((resolve) => {
     /* 参数走数组、shell: false：仓库路径是用户填的，中间可能带空格。
@@ -329,7 +322,7 @@ export function runGit(
         ...command.args,
         ...extraArgs,
       ],
-      { shell: false, timeout: COMMAND_TIMEOUT_MS }
+      { shell: false, timeout: COMMAND_TIMEOUT_MS },
     )
 
     let stdout = ''
@@ -373,8 +366,7 @@ export function runGit(
       resolve({
         ok: false,
         stdout: '',
-        error:
-          firstLine(stderr) || `git ${command.subcommand} 退出码 ${code}`,
+        error: firstLine(stderr) || `git ${command.subcommand} 退出码 ${code}`,
       })
     })
   })
@@ -468,10 +460,7 @@ function parseNumstat(raw: string): ChangedFileStat[] {
    同一个文件可能两边都有（一部分改动 add 了、一部分还没有），
    porcelain 只输出一条（XY 两位分别记暂存和工作区），这里也合并成一条，
    否则界面上会出现同一个文件两行、行数各是总数的一半 */
-function mergeNumstat(
-  worktree: ChangedFileStat[],
-  staged: ChangedFileStat[]
-): ChangedFileStat[] {
+function mergeNumstat(worktree: ChangedFileStat[], staged: ChangedFileStat[]): ChangedFileStat[] {
   const merged = new Map<string, ChangedFileStat>()
 
   for (const item of [...worktree, ...staged]) {
@@ -505,9 +494,7 @@ function failed(errorMessage: string): GitSnapshotResult {
    调用方（手动审查接口）拿到 failed 要落一条失败快照、给界面一句提示，
    抛出去的话这条路径就变成 500，失败快照和提示都没了 */
 // 接收仓库路径--校验路径，归一子文件--并发执行git只读命令--解析git原始文本，组成成git返回结果对象
-export async function collectSnapshot(
-  repoPath: string
-): Promise<GitSnapshotResult> {
+export async function collectSnapshot(repoPath: string): Promise<GitSnapshotResult> {
   // 接收仓库路径
   const target = typeof repoPath === 'string' ? repoPath.trim() : ''
   if (!target) {
@@ -543,23 +530,16 @@ export async function collectSnapshot(
   /* 并发跑。五条都是只读、且加了 --no-optional-locks 不写索引，
      彼此不会抢锁；串行跑最坏情况要等 5 × 10 秒。
      加上前面那次 toplevel，最坏情况是两次超时串起来 */
-  const [
-    branchOut,
-    headOut,
-    commitsOut,
-    statusOut,
-    untrackedOut,
-    numstatOut,
-    numstatStagedOut,
-  ] = await Promise.all([
-    runGit(COMMANDS.branch, root),
-    runGit(COMMANDS.head, root),
-    runGit(COMMANDS.commits, root),
-    runGit(COMMANDS.status, root),
-    runGit(COMMANDS.untracked, root),
-    runGit(COMMANDS.numstat, root),
-    runGit(COMMANDS.numstatStaged, root),
-  ])
+  const [branchOut, headOut, commitsOut, statusOut, untrackedOut, numstatOut, numstatStagedOut] =
+    await Promise.all([
+      runGit(COMMANDS.branch, root),
+      runGit(COMMANDS.head, root),
+      runGit(COMMANDS.commits, root),
+      runGit(COMMANDS.status, root),
+      runGit(COMMANDS.untracked, root),
+      runGit(COMMANDS.numstat, root),
+      runGit(COMMANDS.numstatStaged, root),
+    ])
 
   /* toplevel 已经确认过这是个能用的工作区，正常到不了这里。
      留着是因为失败时 statusOut.stdout 是空串，解析出来是空数组——
@@ -578,10 +558,7 @@ export async function collectSnapshot(
      "ref HEAD is not a symbolic ref"，但那时 rev-parse 已经成功返回 "HEAD" 了） */
   let branch: string | null = branchOut.ok ? branchOut.stdout.trim() : null
   if (branch === null) {
-    const fallback = await runGit(
-      { subcommand: 'symbolic-ref', args: ['--short', 'HEAD'] },
-      root
-    )
+    const fallback = await runGit({ subcommand: 'symbolic-ref', args: ['--short', 'HEAD'] }, root)
     branch = fallback.ok ? fallback.stdout.trim() : null
   }
 
@@ -610,10 +587,7 @@ export async function collectSnapshot(
        比没有数字更容易被当真 */
     changedFilesStats:
       numstatOut.ok && numstatStagedOut.ok
-        ? mergeNumstat(
-            parseNumstat(numstatOut.stdout),
-            parseNumstat(numstatStagedOut.stdout)
-          )
+        ? mergeNumstat(parseNumstat(numstatOut.stdout), parseNumstat(numstatStagedOut.stdout))
         : null,
     untrackedCount: untrackedOut.ok ? splitNul(untrackedOut.stdout).length : null,
     errorMessage: null,
@@ -706,9 +680,7 @@ function parseCount(outcome: CommandOutcome): number {
    - 最近提交读不到 → 当前分支还没有提交（空仓库 / 孤儿分支）时
      log 本来就会失败，按「没有提交」报 []；当前分支有提交却读不到
      log 属于异常，按 ok: false 上报，不静默吞掉 */
-export async function getGitDashboardData(
-  repoPath: string
-): Promise<GitDashboardResult> {
+export async function getGitDashboardData(repoPath: string): Promise<GitDashboardResult> {
   const target = typeof repoPath === 'string' ? repoPath.trim() : ''
   if (!target) {
     return failedDashboard('仓库路径为空')
@@ -723,14 +695,13 @@ export async function getGitDashboardData(
     return failedDashboard('无法确定仓库根目录')
   }
 
-  const [branchesOut, currentOut, unpushedOut, unpulledOut, activitiesOut] =
-    await Promise.all([
-      runGit(DASHBOARD_COMMANDS.branches, root),
-      runGit(DASHBOARD_COMMANDS.current, root),
-      runGit(DASHBOARD_COMMANDS.unpushed, root),
-      runGit(DASHBOARD_COMMANDS.unpulled, root),
-      runGit(DASHBOARD_COMMANDS.activities, root),
-    ])
+  const [branchesOut, currentOut, unpushedOut, unpulledOut, activitiesOut] = await Promise.all([
+    runGit(DASHBOARD_COMMANDS.branches, root),
+    runGit(DASHBOARD_COMMANDS.current, root),
+    runGit(DASHBOARD_COMMANDS.unpushed, root),
+    runGit(DASHBOARD_COMMANDS.unpulled, root),
+    runGit(DASHBOARD_COMMANDS.activities, root),
+  ])
 
   if (!branchesOut.ok) {
     return failedDashboard(branchesOut.error ?? '读取分支列表失败')
@@ -746,8 +717,7 @@ export async function getGitDashboardData(
      HEAD 指向的分支名不在 refs/heads 里（没有提交就不会有引用），
      这时 log 报 "does not have any commits yet" 是正常的，activities 报 []。
      当前分支有提交却读不到 log，才是异常，按失败上报，不静默吞掉 */
-  const currentHasCommits =
-    current !== null && branches.some((item) => item.name === current)
+  const currentHasCommits = current !== null && branches.some((item) => item.name === current)
 
   if (!activitiesOut.ok && (current === null || currentHasCommits)) {
     return failedDashboard(activitiesOut.error ?? '读取最近提交失败')
@@ -791,14 +761,12 @@ function parseDetailedHeader(line: string): Omit<DetailedCommit, 'files'> | null
    "COMMIT_START|...|标题\nM"。这里把它拆成头部和剩下的第一条记录。
    剩下的部分为空串表示这条提交没有文件变更（git commit --allow-empty） */
 function takeDetailedHeader(
-  token: string
+  token: string,
 ): { header: Omit<DetailedCommit, 'files'>; rest: string } | null {
   if (!token.startsWith('COMMIT_START|')) return null
 
   const newline = token.indexOf('\n')
-  const header = parseDetailedHeader(
-    newline === -1 ? token : token.slice(0, newline)
-  )
+  const header = parseDetailedHeader(newline === -1 ? token : token.slice(0, newline))
   if (header === null) return null
 
   return {
@@ -873,9 +841,7 @@ interface DetailedFileStat {
 /* 解析 `git log --numstat -z`，按提交 hash → 新路径 → 行数存起来。
    普通记录是 "增\t删\t路径"；重命名 / 复制是 "增\t删\t\0旧路径\0新路径"，
    第三段为空。二进制文件两项都是 '-'，parseLineCount 按 0 兜住 */
-function parseNumstatLog(
-  raw: string
-): Map<string, Map<string, DetailedFileStat>> {
+function parseNumstatLog(raw: string): Map<string, Map<string, DetailedFileStat>> {
   const tokens = splitNul(raw)
   const byCommit = new Map<string, Map<string, DetailedFileStat>>()
   let current: Map<string, DetailedFileStat> | null = null
@@ -885,8 +851,7 @@ function parseNumstatLog(
 
     if (token.startsWith('COMMIT_START|')) {
       const split = takeDetailedHeader(token)
-      current =
-        split === null ? null : new Map<string, DetailedFileStat>()
+      current = split === null ? null : new Map<string, DetailedFileStat>()
       if (current !== null && split !== null) {
         byCommit.set(split.header.hash, current)
       }
@@ -926,10 +891,7 @@ function parseNumstatLog(
    它给出每一条变更的状态和顺序；--numstat 只补行数。
    统计里找不到的路径按 0 计——两条命令看的是同一个 diff，
    正常不会缺；真缺了也不能让 NaN 或 undefined 跑到接口里 */
-function mergeDetailedLog(
-  nameStatusRaw: string,
-  numstatRaw: string
-): DetailedCommit[] {
+function mergeDetailedLog(nameStatusRaw: string, numstatRaw: string): DetailedCommit[] {
   const statsByCommit = parseNumstatLog(numstatRaw)
 
   return parseNameStatusLog(nameStatusRaw).map((commit) => {
@@ -959,9 +921,7 @@ function failedDetailed(errorMessage: string): DetailedCommitLogResult {
 
    空仓库 / 孤儿分支（当前分支还没有提交）走 ok: true + commits: []：
    那是仓库的真实状态，不是故障。用 rev-parse HEAD 区分这两种情况 */
-export async function getDetailedCommitLog(
-  repoPath: string
-): Promise<DetailedCommitLogResult> {
+export async function getDetailedCommitLog(repoPath: string): Promise<DetailedCommitLogResult> {
   const target = typeof repoPath === 'string' ? repoPath.trim() : ''
   if (!target) {
     return failedDetailed('仓库路径为空')
@@ -992,8 +952,7 @@ export async function getDetailedCommitLog(
     }
 
     return failedDetailed(
-      (!nameStatusOut.ok ? nameStatusOut.error : numstatOut.error) ??
-        '读取提交日志失败'
+      (!nameStatusOut.ok ? nameStatusOut.error : numstatOut.error) ?? '读取提交日志失败',
     )
   }
 

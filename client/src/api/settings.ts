@@ -61,9 +61,7 @@ export function getCredentials(): Promise<PlatformCredential[]> {
 
 /* 用输入框里的明文 Token 现探一次远端。保存前调用：测试不通过就不该
    把无效 Token 存进库，否则列表里会一直显示一个假的「已授权」 */
-export function testCredential(
-  input: TestCredentialInput
-): Promise<ConnectionTestResult> {
+export function testCredential(input: TestCredentialInput): Promise<ConnectionTestResult> {
   return request<ConnectionTestResult>(`${BASE_URL}/test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -74,9 +72,7 @@ export function testCredential(
 /* 按 platform 覆盖：同一个平台再次保存就是重新授权，不会多出一条。
    保存 = 后端先拿 Token 问远端，通过了才落库；不过回 400，
    request() 抛 ApiError（message 是「Token 无效或已过期」这类原因） */
-export function saveCredential(
-  input: SaveCredentialInput
-): Promise<SaveCredentialResult> {
+export function saveCredential(input: SaveCredentialInput): Promise<SaveCredentialResult> {
   return request<SaveCredentialResult>(BASE_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

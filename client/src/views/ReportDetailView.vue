@@ -9,9 +9,7 @@
          反馈链的终点。提示放在整页最上面：用户扫一眼结论就往下翻，
          看不到这条说明会把旧的判断当成当前判断 -->
     <div v-if="historicalLink !== null" class="revision-banner">
-      <p class="revision-text">
-        ⚠️ 此报告已被修正。已基于用户反馈生成了最新评估。
-      </p>
+      <p class="revision-text">⚠️ 此报告已被修正。已基于用户反馈生成了最新评估。</p>
       <button type="button" class="btn btn--ghost" @click="goToLatest">
         查看最新修正报告 #{{ historicalLink.reviewId }}
       </button>
@@ -49,16 +47,9 @@
             class="btn-tooltip"
             data-tooltip="为保证评估连续性，请前往最新报告进行反馈。"
           >
-            <button type="button" class="btn btn--ghost" disabled>
-              反馈结论
-            </button>
+            <button type="button" class="btn btn--ghost" disabled>反馈结论</button>
           </span>
-          <button
-            v-else
-            type="button"
-            class="btn btn--ghost"
-            @click="correctionVisible = true"
-          >
+          <button v-else type="button" class="btn btn--ghost" @click="correctionVisible = true">
             反馈结论
           </button>
           <!-- 导出当前这份报告，两个出口共用一个 review id：Markdown 直接
@@ -87,18 +78,10 @@
             <!-- 原生 popup 而不是 van-dropdown-menu：那个组件是一条自带
                  高度的菜单栏，塞进标题区会和旁边 32px 的 .btn 对不齐 -->
             <div v-if="exportMenuOpen" class="export-menu-list">
-              <button
-                type="button"
-                class="export-menu-item"
-                @click="chooseExportMarkdown"
-              >
+              <button type="button" class="export-menu-item" @click="chooseExportMarkdown">
                 导出 Markdown
               </button>
-              <button
-                type="button"
-                class="export-menu-item"
-                @click="chooseExportPdf"
-              >
+              <button type="button" class="export-menu-item" @click="chooseExportPdf">
                 导出 PDF
               </button>
             </div>
@@ -128,10 +111,7 @@
               </span>
               <!-- 反馈重评的标记放在状态旁边：读者要知道这份结论是在
                    用户解释之后重下的，而不是第一次的机器判断 -->
-              <span
-                v-if="review.trigger_type === 'feedback'"
-                class="feedback-tag"
-              >
+              <span v-if="review.trigger_type === 'feedback'" class="feedback-tag">
                 基于用户反馈重新评估
               </span>
               <span v-if="review.confidence" class="meta-item">
@@ -179,11 +159,7 @@
                    最后一行是 subtext——完成人 / 更新时间 / 提交作者，由后端按
                    库里的审计列拼装，模型看不到也改不了。
                    ref 是铁律 6 的那条线索，但原生的 source_id 不直接给人看 -->
-              <div
-                v-for="row in evidenceRows"
-                :key="row.key"
-                class="evidence-row"
-              >
+              <div v-for="row in evidenceRows" :key="row.key" class="evidence-row">
                 <span class="evidence-label">{{ row.label }}</span>
 
                 <span class="evidence-title">
@@ -222,9 +198,7 @@
         <!-- 底部说明：口径固定，不随数据变化。
              证据卡片只展示事实后，这里不再提「提交与任务相关属于推断」——
              那句是为折叠的推断副卡片写的，现在不再渲染，留着会指向不存在的东西 -->
-        <NoteTip class="note-tip--loose">
-          任务完成状态以人工验收记录为准。
-        </NoteTip>
+        <NoteTip class="note-tip--loose"> 任务完成状态以人工验收记录为准。 </NoteTip>
       </div>
 
       <!-- ========== 右栏 ========== -->
@@ -245,12 +219,7 @@
 
             <!-- 有结论、但风险和行动项都为空：整块给一个平稳态 -->
             <div v-else-if="todoState === 'calm'" class="todo-calm">
-              <svg
-                class="todo-calm-icon"
-                viewBox="0 0 24 24"
-                fill="none"
-                aria-hidden="true"
-              >
+              <svg class="todo-calm-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.6" />
                 <path
                   d="M7.5 12.2 10.6 15.3 16.6 9"
@@ -266,11 +235,7 @@
             <template v-else>
               <!-- 上半：风险。没有风险时，只有能下判断的结论才说「无显著风险」 -->
               <div v-if="riskRows.length > 0" class="todo-risks">
-                <div
-                  v-for="(risk, index) in riskRows"
-                  :key="index"
-                  class="todo-item"
-                >
+                <div v-for="(risk, index) in riskRows" :key="index" class="todo-item">
                   <!-- 头部：风险名 + 该对象在计划里的截止日期。
                        日期是本地查出来的真实 due_date，查不到就整块不显示——
                        宁可少一个标签，也不拿模型的话当日期 -->
@@ -287,9 +252,7 @@
                   <p v-if="risk.trigger !== ''" class="todo-desc">{{ risk.trigger }}</p>
                 </div>
               </div>
-              <p v-else-if="canJudgeRisks" class="todo-calm-line">
-                系统运行平稳，无显著风险
-              </p>
+              <p v-else-if="canJudgeRisks" class="todo-calm-line">系统运行平稳，无显著风险</p>
 
               <!-- 下半：行动项。没有就整块不出现，不留空标题 -->
               <div v-if="actionRows.length > 0" class="todo-actions">
@@ -320,11 +283,7 @@
 
           <div class="card-body">
             <div class="source-list">
-              <div
-                v-for="source in sourceRows"
-                :key="source.label"
-                class="source-row"
-              >
+              <div v-for="source in sourceRows" :key="source.label" class="source-row">
                 <span>{{ source.label }}</span>
                 <span
                   class="source-status"
@@ -391,9 +350,7 @@ const error = ref('')
 
 /* 当前读的是哪个项目：报告回来之后以 report.project_id 为准，
    回来之前临时用 store 里的选中项。store 的同步在 loadReview 里做 */
-const projectId = computed(
-  () => review.value?.project_id ?? projectStore.currentProjectId,
-)
+const projectId = computed(() => review.value?.project_id ?? projectStore.currentProjectId)
 
 /* 标题里的编号是 reviews.id，不是地址里的快照 id（/report/28 的 28 是快照主键）。
    同一条快照可能被评估多次（重试、反馈重评），快照 id 标不出一份报告。
@@ -479,18 +436,16 @@ watch(
 /* ---------- 历史溯源 ---------- */
 /* 父报告的地址。两个字段缺一不可：只有 review id 拼不出 URL
    （它可能挂在另一条快照上），只有 snapshot id 又打不开指定版本 */
-const parentLink = computed<{ reviewId: number; snapshotId: number } | null>(
-  () => {
-    const current = review.value
-    if (current === null) return null
+const parentLink = computed<{ reviewId: number; snapshotId: number } | null>(() => {
+  const current = review.value
+  if (current === null) return null
 
-    const reviewId = current.parent_review_id ?? null
-    const snapshotId = current.parent_snapshot_id ?? null
-    if (reviewId === null || snapshotId === null) return null
+  const reviewId = current.parent_review_id ?? null
+  const snapshotId = current.parent_snapshot_id ?? null
+  if (reviewId === null || snapshotId === null) return null
 
-    return { reviewId, snapshotId }
-  },
-)
+  return { reviewId, snapshotId }
+})
 
 function goToParent(): void {
   const link = parentLink.value
@@ -510,18 +465,16 @@ function goToParent(): void {
 
    注意不等于「有没有子报告」：反馈可以连着提，A → B → C 时打开 A，
    直接子报告是 B，但最新版是 C。跳转要一步到 C，不能在中间停一站 */
-const historicalLink = computed<{ reviewId: number; snapshotId: number } | null>(
-  () => {
-    const current = review.value
-    if (current === null) return null
-    if (current.latest_leaf_review_id === current.id) return null
+const historicalLink = computed<{ reviewId: number; snapshotId: number } | null>(() => {
+  const current = review.value
+  if (current === null) return null
+  if (current.latest_leaf_review_id === current.id) return null
 
-    return {
-      reviewId: current.latest_leaf_review_id,
-      snapshotId: current.latest_leaf_snapshot_id,
-    }
-  },
-)
+  return {
+    reviewId: current.latest_leaf_review_id,
+    snapshotId: current.latest_leaf_snapshot_id,
+  }
+})
 
 function goToLatest(): void {
   const link = historicalLink.value
@@ -819,12 +772,7 @@ const actionRows = computed<ActionRow[]>(() => {
     ].filter((part) => part !== '')
 
     const target = readString(raw.target)
-    const meta =
-      parts.length > 0
-        ? parts.join(' · ')
-        : target === ''
-          ? null
-          : `目标：${target}`
+    const meta = parts.length > 0 ? parts.join(' · ') : target === '' ? null : `目标：${target}`
 
     return [{ action, meta }]
   })
@@ -834,9 +782,7 @@ const actionRows = computed<ActionRow[]>(() => {
    这两种状态只在真有风险或行动项时才渲染内容，否则显示一句说明 */
 const canJudgeRisks = computed<boolean>(() => {
   const status = review.value?.ai_status
-  return (
-    review.value !== null && status !== '证据不足' && status !== '评估不可用'
-  )
+  return review.value !== null && status !== '证据不足' && status !== '评估不可用'
 })
 
 const todoState = computed<TodoState>(() => {
@@ -1029,9 +975,7 @@ async function loadEvidenceSources(): Promise<void> {
   }
 
   if (milestones.status === 'fulfilled') {
-    milestoneById.value = new Map(
-      milestones.value.map((milestone) => [milestone.id, milestone]),
-    )
+    milestoneById.value = new Map(milestones.value.map((milestone) => [milestone.id, milestone]))
   }
 }
 
@@ -1140,9 +1084,7 @@ function joinTexts(texts: string[]): string {
    过滤用「排除 inference」而不是「只要 fact」：认不出的类型宁可正常显示，
    也不能因为一次枚举改动就让整块证据空掉。 */
 const evidenceRows = computed<EvidenceRow[]>(() => {
-  const facts = (review.value?.evidence ?? []).filter(
-    (item) => item.type !== 'inference',
-  )
+  const facts = (review.value?.evidence ?? []).filter((item) => item.type !== 'inference')
 
   /* 序号在「只含提交」的子集里计算，不受任务 / 快照证据的插入位置影响。
      按过滤后的列表算：推断被挡掉之后，编号不能出现跳号 */
@@ -1159,10 +1101,7 @@ const evidenceRows = computed<EvidenceRow[]>(() => {
 
      subtext 跟着 source_id 走，同一分组里的条目取第一条非空值即可——
      它是这条原始记录的元信息，与模型写了哪几条 content 无关 */
-  const bySource = new Map<
-    string,
-    { contents: string[]; subtext: string | null }
-  >()
+  const bySource = new Map<string, { contents: string[]; subtext: string | null }>()
   for (const item of facts) {
     const entry = bySource.get(item.source_id) ?? {
       contents: [],
@@ -1412,7 +1351,9 @@ const sourceRows = computed<SourceRow[]>(() => {
     opacity: 0;
     pointer-events: none;
     transform: translateY(-4px);
-    transition: opacity 0.15s ease, transform 0.15s ease;
+    transition:
+      opacity 0.15s ease,
+      transform 0.15s ease;
   }
 
   &:hover::after {
@@ -2045,7 +1986,9 @@ const sourceRows = computed<SourceRow[]>(() => {
    只写 translateY 会把提示从「居中」变回「左边缘对齐」 */
 .toast-enter-active,
 .toast-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
 }
 
 .toast-enter-from,

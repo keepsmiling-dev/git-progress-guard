@@ -13,9 +13,7 @@ import type { EvidencePack } from './types'
    所以每条文案都要写清「哪里不对、为什么、应该怎么办」，只写 invalid
    等于让模型盲猜（4.4 末段）。 */
 
-export type ValidationResult =
-  | { ok: true; value: Evaluation }
-  | { ok: false; reason: string }
+export type ValidationResult = { ok: true; value: Evaluation } | { ok: false; reason: string }
 
 type EvidenceItem = Evaluation['evidence'][number]
 
@@ -24,9 +22,7 @@ type EvidenceItem = Evaluation['evidence'][number]
 const MAX_REASON_LENGTH = 500
 
 function truncate(text: string): string {
-  return text.length <= MAX_REASON_LENGTH
-    ? text
-    : `${text.slice(0, MAX_REASON_LENGTH)}…`
+  return text.length <= MAX_REASON_LENGTH ? text : `${text.slice(0, MAX_REASON_LENGTH)}…`
 }
 
 /* title 的硬上限：prompt 要求 15 字内，这里卡 20（schema 的 maxLength
@@ -126,17 +122,12 @@ function formatIssues(error: { issues: Array<{ path: PropertyKey[]; message: str
    模型写「本次 Git 采集失败」或「最近一次采集失败」都算，写「数据可能过期」
    不算。判断放宽松——这里误杀一条本来有效的结论，代价比放过一次更隐蔽 */
 function mentionsCollectionFailure(missingInfo: string[]): boolean {
-  return missingInfo.some(
-    (item) => item.includes('采集') && item.includes('失败')
-  )
+  return missingInfo.some((item) => item.includes('采集') && item.includes('失败'))
 }
 
 /* 闸门 3：结论与 pack 的自洽性（4.4 规则 1–4）。
    规则 5（证据不足 vs 至少一条 fact）是 Zod 的 superRefine，不在这里 */
-function checkAgainstPack(
-  value: Evaluation,
-  pack: EvidencePack
-): ValidationResult {
+function checkAgainstPack(value: Evaluation, pack: EvidencePack): ValidationResult {
   /* 只看 current：previous 是历史对比，「已完成」判的是现在有没有做完 */
   const completionRate = pack.plan_snapshot.completion_rate.current
   const latest = pack.git_evidence.latest_snapshot
@@ -171,10 +162,7 @@ function checkAgainstPack(
     }
   }
 
-  if (
-    latest?.status === 'failed' &&
-    !mentionsCollectionFailure(value.confidence.missing_info)
-  ) {
+  if (latest?.status === 'failed' && !mentionsCollectionFailure(value.confidence.missing_info)) {
     return {
       ok: false,
       reason:
@@ -230,9 +218,7 @@ function clampContent(content: string): string {
    调用时机在三道闸门之后（见 validateEvaluation 末尾）：合并会改变条数和
    content 长度（可能超过 schema 的 200 字），放在闸门前，白名单和一致性
    检查面对的就不是模型真正写过的那份数据了 */
-export function mergeDuplicateEvidence(
-  evidence: Evaluation['evidence']
-): Evaluation['evidence'] {
+export function mergeDuplicateEvidence(evidence: Evaluation['evidence']): Evaluation['evidence'] {
   /* key 里的分隔符用 \u0000：source_id 的字符集碰不到它，type 也只有两个值 */
   const byKey = new Map<string, EvidenceItem>()
 
@@ -256,10 +242,7 @@ export function mergeDuplicateEvidence(
   return [...byKey.values()]
 }
 
-export function validateEvaluation(
-  raw: unknown,
-  pack: EvidencePack
-): ValidationResult {
+export function validateEvaluation(raw: unknown, pack: EvidencePack): ValidationResult {
   // 闸门 1：格式与跨字段
   const parsed = EvaluationSchema.safeParse(raw)
   if (!parsed.success) {

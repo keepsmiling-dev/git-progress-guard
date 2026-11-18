@@ -67,12 +67,12 @@ export async function countCommitsPerDay(
   project: { repo_path: string },
   days: string[],
   timezone: string | null,
-  now: Date
+  now: Date,
 ): Promise<DailyCommits> {
   const counts = new Array<number>(days.length).fill(0)
 
   const since = new Date(
-    now.getTime() - (days.length + QUERY_MARGIN_DAYS) * 86_400_000
+    now.getTime() - (days.length + QUERY_MARGIN_DAYS) * 86_400_000,
   ).toISOString()
 
   const outcome = await runGit(
@@ -84,7 +84,7 @@ export async function countCommitsPerDay(
          「先补提交、再审查」这种常见情形 */
       args: [`--since=${since}`, '--pretty=format:%aI'],
     },
-    project.repo_path
+    project.repo_path,
   )
 
   if (!outcome.ok) {

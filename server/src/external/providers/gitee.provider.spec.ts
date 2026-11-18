@@ -80,7 +80,7 @@ describe('GiteeProvider.checkRepo', () => {
         default_branch: 'master',
         pushed_at: '2026-11-16T08:00:00.000Z',
         private: true,
-      })
+      }),
     )
 
     const result = await new GiteeProvider('gitee_token').checkRepo('paddie', 'Repo')
@@ -95,17 +95,16 @@ describe('GiteeProvider.checkRepo', () => {
     })
 
     const [url] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe(
-      'https://gitee.com/api/v5/repos/paddie/Repo?access_token=gitee_token'
-    )
+    expect(url).toBe('https://gitee.com/api/v5/repos/paddie/Repo?access_token=gitee_token')
   })
 
   it('404 归并成「仓库不存在或 Token 无效」', async () => {
     mockFetch(jsonResponse(404, { message: '404 Not Found' }))
 
-    await expect(
-      new GiteeProvider('gitee_token').checkRepo('paddie', 'missing')
-    ).resolves.toEqual({ ok: false, error: '仓库不存在或 Token 无效' })
+    await expect(new GiteeProvider('gitee_token').checkRepo('paddie', 'missing')).resolves.toEqual({
+      ok: false,
+      error: '仓库不存在或 Token 无效',
+    })
   })
 
   it('Token 里的特殊字符要编码，不能截断 query', async () => {
@@ -142,14 +141,10 @@ describe('GiteeProvider.fetchPullRequests', () => {
           created_at: '2026-11-16T09:00:00+08:00',
           updated_at: '2026-11-17T09:00:00+08:00',
         },
-      ])
+      ]),
     )
 
-    const prs = await new GiteeProvider('gitee_token').fetchPullRequests(
-      'paddie',
-      'repo',
-      10
-    )
+    const prs = await new GiteeProvider('gitee_token').fetchPullRequests('paddie', 'repo', 10)
 
     expect(prs.map((pr) => pr.status)).toEqual(['merged', 'open'])
     expect(prs[0]?.source.external_id).toBe('paddie/repo#3')
@@ -161,7 +156,7 @@ describe('GiteeProvider.fetchPullRequests', () => {
     expect(url).toBe(
       'https://gitee.com/api/v5/repos/paddie/repo/pulls' +
         '?state=all&sort=updated&direction=desc&per_page=10' +
-        '&access_token=gitee_token'
+        '&access_token=gitee_token',
     )
   })
 
@@ -174,14 +169,14 @@ describe('GiteeProvider.fetchPullRequests', () => {
           created_at: '2026-11-10T09:00:00+08:00',
           updated_at: '2026-11-11T09:00:00+08:00',
         },
-      ])
+      ]),
     )
 
     const page = await new GiteeProvider('gitee_token').fetchPullRequestPage(
       'paddie',
       'repo',
       2,
-      100
+      100,
     )
 
     expect(page.items).toEqual([
@@ -199,7 +194,7 @@ describe('GiteeProvider.fetchPullRequests', () => {
     expect(url).toBe(
       'https://gitee.com/api/v5/repos/paddie/repo/pulls' +
         '?state=all&sort=updated&direction=desc&page=2&per_page=100' +
-        '&access_token=gitee_token'
+        '&access_token=gitee_token',
     )
   })
 
@@ -216,14 +211,10 @@ describe('GiteeProvider.fetchPullRequests', () => {
           created_at: '2026-11-16T09:00:00+08:00',
           updated_at: '2026-11-16T09:00:00+08:00',
         },
-      ])
+      ]),
     )
 
-    const prs = await new GiteeProvider('gitee_token').fetchPullRequests(
-      'paddie',
-      'repo',
-      10
-    )
+    const prs = await new GiteeProvider('gitee_token').fetchPullRequests('paddie', 'repo', 10)
 
     expect(prs[0]?.status).toBe('closed')
     expect(prs[0]?.merged_at).toBeNull()

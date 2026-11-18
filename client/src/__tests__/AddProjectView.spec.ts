@@ -4,13 +4,14 @@ import { createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import App from '../App.vue'
 import { routes } from '../router'
+import type { CheckRepoInput, CheckRepoResult, CreateProjectInput, Project } from '@/api/projects'
 
 /* 挡掉真实请求：这一条用例只关心「填表期间会不会抛异常」，
    不该真去打 localhost:3000 */
 vi.mock('@/api/projects', () => ({
-  getProjects: vi.fn().mockResolvedValue([]),
-  checkProjectRepo: vi.fn(),
-  createProject: vi.fn(),
+  getProjects: vi.fn<() => Promise<Project[]>>().mockResolvedValue([]),
+  checkProjectRepo: vi.fn<(data: CheckRepoInput) => Promise<CheckRepoResult>>(),
+  createProject: vi.fn<(data: CreateProjectInput) => Promise<Project>>(),
 }))
 
 describe('AddProjectView（填表）', () => {

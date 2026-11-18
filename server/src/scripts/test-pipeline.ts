@@ -38,9 +38,7 @@ function fail(message: string): never {
 /* 模型偶尔还是会把 JSON 包进 ```json 围栏或前后带寒暄。
    先原样解析，失败再剥围栏；只在测试脚本里放宽，业务路径
    （evaluate.ts）仍然只认裸 JSON，解析不了就触发重试 */
-function parseRawJson(
-  raw: string
-): { value: unknown; stripped: boolean } | undefined {
+function parseRawJson(raw: string): { value: unknown; stripped: boolean } | undefined {
   try {
     return { value: JSON.parse(raw.trim()) as unknown, stripped: false }
   } catch {
@@ -81,7 +79,7 @@ function printActionItems(label: string, evaluation: Evaluation): void {
       `  ${index + 1}. target=${item.target}` +
         `  target_id=${item.target_id ?? 'null'}` +
         `  assignee=${item.assignee ?? 'null'}` +
-        `  time_hint=${item.time_hint ?? 'null'}`
+        `  time_hint=${item.time_hint ?? 'null'}`,
     )
     console.log(`     action：${item.action}`)
   })
@@ -91,9 +89,7 @@ async function loadPack(projectId: number): Promise<EvidencePack> {
   try {
     return await buildEvidencePack(projectId)
   } catch (err) {
-    fail(
-      `阶段 1 组装 Evidence Pack 失败：${err instanceof Error ? err.message : String(err)}`
-    )
+    fail(`阶段 1 组装 Evidence Pack 失败：${err instanceof Error ? err.message : String(err)}`)
   }
 }
 
@@ -101,9 +97,7 @@ async function requestModel(pack: EvidencePack): Promise<string> {
   try {
     return await callLLM(buildSystemPrompt(), buildUserPrompt(pack))
   } catch (err) {
-    fail(
-      `阶段 2 模型调用失败：${err instanceof Error ? err.message : String(err)}`
-    )
+    fail(`阶段 2 模型调用失败：${err instanceof Error ? err.message : String(err)}`)
   }
 }
 
@@ -118,9 +112,7 @@ async function main(): Promise<void> {
   stage(1, 'Evidence Pack（发给模型的原始数据包）')
   const pack = await loadPack(projectId)
 
-  console.log(
-    `project：${pack.project_info.project_id}（${pack.project_info.name}）`
-  )
+  console.log(`project：${pack.project_info.project_id}（${pack.project_info.name}）`)
   console.log(`data_scope：${JSON.stringify(pack.meta.data_scope)}`)
   console.log(`generated_at：${pack.meta.generated_at}`)
   console.log(`local_now：${pack.project_info.local_now}（${pack.project_info.timezone}）`)
@@ -141,9 +133,7 @@ async function main(): Promise<void> {
     fail('阶段 2 的输出不是合法 JSON（裸文本和剥围栏后都解析不了），流水线到此中断')
   }
   if (parsedJson.stripped) {
-    console.log(
-      `${YELLOW}注意：原文不是裸 JSON，剥掉 Markdown 围栏后才解析成功${RESET}\n`
-    )
+    console.log(`${YELLOW}注意：原文不是裸 JSON，剥掉 Markdown 围栏后才解析成功${RESET}\n`)
   }
 
   /* 只跑形状校验（schema.ts）。白名单和与 pack 的一致性检查在
@@ -167,11 +157,11 @@ async function main(): Promise<void> {
   /* 模型按 prompt 要求应该固定填 null，但真带了值也算一个值得注意的信号：
      阶段 4 会无条件覆盖，不会把模型编的人名 / 日期带进库里 */
   const preFilled = evaluation.action_items.filter(
-    (item) => item.assignee !== null || item.time_hint !== null
+    (item) => item.assignee !== null || item.time_hint !== null,
   )
   if (preFilled.length > 0) {
     console.log(
-      `\n${YELLOW}注意：有 ${preFilled.length} 条 action_items 在模型输出里就带了 assignee / time_hint，阶段 4 会按 pack 覆盖${RESET}`
+      `\n${YELLOW}注意：有 ${preFilled.length} 条 action_items 在模型输出里就带了 assignee / time_hint，阶段 4 会按 pack 覆盖${RESET}`,
     )
   }
 
@@ -182,14 +172,9 @@ async function main(): Promise<void> {
      这里单独拆出来调，是为了让「合并前 / 合并后」能并排看到。
      顺序和 validateEvaluation 一致：先合并证据，再补建议的小字 */
   const mergedEvidence = mergeDuplicateEvidence(evaluation.evidence)
-  console.log(
-    `evidence 条数：${evaluation.evidence.length} → ${mergedEvidence.length}`
-  )
+  console.log(`evidence 条数：${evaluation.evidence.length} → ${mergedEvidence.length}`)
 
-  const finalEvaluation = enrichActionItems(
-    { ...evaluation, evidence: mergedEvidence },
-    pack
-  )
+  const finalEvaluation = enrichActionItems({ ...evaluation, evidence: mergedEvidence }, pack)
   console.log(JSON.stringify(finalEvaluation, null, 2))
   printEvidence('阶段 4 的 evidence（合并后）', finalEvaluation.evidence)
   printActionItems('阶段 4 的 action_items', finalEvaluation)

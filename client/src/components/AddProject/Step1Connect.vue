@@ -18,11 +18,7 @@
              role=radio + aria-checked 让读屏仍然能当成单选组来念 -->
         <div class="field">
           <span id="source-type-label" class="field-label">接入方式</span>
-          <div
-            class="source-switch"
-            role="radiogroup"
-            aria-labelledby="source-type-label"
-          >
+          <div class="source-switch" role="radiogroup" aria-labelledby="source-type-label">
             <button
               v-for="option in SOURCE_OPTIONS"
               :key="option.value"
@@ -44,7 +40,9 @@
           <!-- label 的 for 和 input 的 id 一一对应，点文字就能聚焦到输入框。
                星号写在 label 文字后面、中间不留空格：那个间距交给
                .field-required 的 margin-left，免得又碰上模板空白被压缩的问题 -->
-          <label class="field-label" for="project-name">项目名称<span class="field-required">*</span></label>
+          <label class="field-label" for="project-name"
+            >项目名称<span class="field-required">*</span></label
+          >
           <input
             id="project-name"
             v-model="form.name"
@@ -63,7 +61,9 @@
              列表为空时下拉禁用，下面换成「去设置页」的入口而不是校验错误——
              这不是用户填错了，是还没配 Token -->
         <div v-if="sourceType === 'external'" class="field">
-          <label class="field-label" for="platform">已授权平台<span class="field-required">*</span></label>
+          <label class="field-label" for="platform"
+            >已授权平台<span class="field-required">*</span></label
+          >
           <select
             id="platform"
             v-model="platform"
@@ -80,7 +80,11 @@
                跳转，只给后半句加链接的话，点前半句会没反应 -->
           <p v-if="platformsLoading" class="field-hint">正在读取已授权平台...</p>
           <p v-else-if="platformsError" class="field-hint">
-            <button type="button" class="field-link field-link--muted" @click="loadAuthorizedPlatforms">
+            <button
+              type="button"
+              class="field-link field-link--muted"
+              @click="loadAuthorizedPlatforms"
+            >
               授权列表加载失败，点击重试
             </button>
           </p>
@@ -94,7 +98,9 @@
 
         <!-- 本地仓库路径：仅本地仓库 -->
         <div v-if="sourceType === 'local'" class="field">
-          <label class="field-label" for="repo-path">本地仓库路径<span class="field-required">*</span></label>
+          <label class="field-label" for="repo-path"
+            >本地仓库路径<span class="field-required">*</span></label
+          >
           <!-- input 和「浏览」并排。包一层 .field-row 而不是改 .field 的
                flex-direction——另外几个字段仍然是上下排列的 -->
           <div class="field-row">
@@ -121,7 +127,9 @@
         <div v-else class="field">
           <div class="repo-split">
             <div class="field">
-              <label class="field-label" for="repo-owner">仓库所有者 (Owner)<span class="field-required">*</span></label>
+              <label class="field-label" for="repo-owner"
+                >仓库所有者 (Owner)<span class="field-required">*</span></label
+              >
               <input
                 id="repo-owner"
                 v-model="form.repoOwner"
@@ -133,7 +141,9 @@
               <p class="field-error" role="alert">{{ errors.repoOwner }}</p>
             </div>
             <div class="field">
-              <label class="field-label" for="repo-name">仓库名 (Repo)<span class="field-required">*</span></label>
+              <label class="field-label" for="repo-name"
+                >仓库名 (Repo)<span class="field-required">*</span></label
+              >
               <input
                 id="repo-name"
                 v-model="form.repoName"
@@ -258,7 +268,8 @@
       <NoteTip
         class="check-note note-tip--panel"
         :class="{ 'note-tip--error': checkError, 'note-tip--success': noteSuccess }"
-      >{{ noteText }}</NoteTip>
+        >{{ noteText }}</NoteTip
+      >
     </section>
   </div>
 </template>
@@ -368,8 +379,7 @@ async function loadAuthorizedPlatforms(): Promise<void> {
   } catch (err) {
     /* 拉不到就当作没有授权，失败原因单独存一份给下面那行提示用 */
     authorizedPlatforms.value = []
-    platformsError.value =
-      err instanceof Error && err.message ? err.message : '加载已授权平台失败'
+    platformsError.value = err instanceof Error && err.message ? err.message : '加载已授权平台失败'
   } finally {
     platformsLoading.value = false
   }
@@ -435,7 +445,7 @@ watch(
     }
     nameTouched.value = true
   },
-  { flush: 'sync' }
+  { flush: 'sync' },
 )
 
 /* 仓库名有值、项目名又没被手改过时才联动。空的仓库名不清项目名：
@@ -452,7 +462,7 @@ watch(
     autoFillingName = true
     form.value.name = next
     autoFillingName = false
-  }
+  },
 )
 
 /* 选中平台后把账号名带进仓库所有者，省去用户看着下拉框再手敲一遍。
@@ -461,9 +471,7 @@ watch(
 watch(platform, (value) => {
   if (!value) return
 
-  const selected = authorizedPlatforms.value.find(
-    (option) => option.value === value
-  )
+  const selected = authorizedPlatforms.value.find((option) => option.value === value)
   if (!selected?.account) return
   if (form.value.repoOwner.trim()) return
 
@@ -551,8 +559,7 @@ async function handleCheckRepo(): Promise<void> {
 
     /* 请求本身失败（后端没起、500、网络断了）：同样是检测失败，
        不能静默吞掉，否则用户点完什么都没有 */
-    const message =
-      err instanceof Error && err.message ? err.message : '检测失败'
+    const message = err instanceof Error && err.message ? err.message : '检测失败'
     remoteError.value = message
     checkError.value = message
     /* 和 ok: false 同样处理：这次没探到任何分支信息，别留着上次的 */
@@ -574,7 +581,7 @@ watch(
       resetExternalCheck()
     }
   },
-  { flush: 'sync' }
+  { flush: 'sync' },
 )
 
 const router = useRouter()
@@ -664,10 +671,8 @@ function validate(): FormErrors {
     /* 带 trim：只有空格的名字不算填了。不 trim 的话 '   ' 能过校验，
        存进去就是个没有名字的项目 */
     name: form.value.name.trim() ? '' : '项目名称必填',
-    repoPath:
-      isExternal || !repoPathMissing ? '' : '本地仓库路径必填',
-    repoOwner:
-      isExternal && !form.value.repoOwner.trim() ? '仓库所有者必填' : '',
+    repoPath: isExternal || !repoPathMissing ? '' : '本地仓库路径必填',
+    repoOwner: isExternal && !form.value.repoOwner.trim() ? '仓库所有者必填' : '',
     repoName: isExternal && !form.value.repoName.trim() ? '仓库名必填' : '',
     /* 列表本身为空时下拉是禁用的，用户没法选；这里仍然给一句话，
        避免点「下一步」时只看到下拉在灰着、不知道该去哪儿授权。
@@ -711,9 +716,7 @@ const connectSuccess = ref(false)
 /* 底部提示框要不要变绿。本地模式认「项目已建成」，外部模式认
    「仓库检测通过」——两者都表示这一步已经通了，只是没真的落库 */
 const noteSuccess = computed(
-  () =>
-    connectSuccess.value ||
-    (sourceType.value === 'external' && repoChecked.value)
+  () => connectSuccess.value || (sourceType.value === 'external' && repoChecked.value),
 )
 
 /* 正卡在上述那 1.5 秒里，还没切步骤 */
@@ -765,7 +768,7 @@ const externalBlockReason = computed(() => {
 /* 下一步能不能点。本地仓库保持原样：点下去时才做校验和后端连接检查，
    失败的红字钉在输入框下面；外部模式没有后端兜底，只能在前端把条件摆全 */
 const canGoNext = computed(
-  () => sourceType.value !== 'external' || externalBlockReason.value === ''
+  () => sourceType.value !== 'external' || externalBlockReason.value === '',
 )
 
 /* 卡片底部那一行提示。三个来源按优先级排：后端报的错最优先——
@@ -1058,8 +1061,7 @@ const EXTERNAL_CHECK_ITEMS: CheckItemConfig[] = [
 
 /* 提示框的固定说明。检查没通过时整条被 checkError 换掉，
    创建成功时换成 SUCCESS_NOTE */
-const DEFAULT_NOTE =
-  '没有任何任务或里程碑信息时，系统仅采集 Git 状态，不做进度判断。'
+const DEFAULT_NOTE = '没有任何任务或里程碑信息时，系统仅采集 Git 状态，不做进度判断。'
 
 const SUCCESS_NOTE = '连接成功，正在进入下一步...'
 
@@ -1118,9 +1120,7 @@ function detailOf(item: CheckItemConfig): string {
 function externalStatuses(): CheckStatus[] {
   const selectedAuthorized =
     platform.value !== '' &&
-    authorizedPlatforms.value.some(
-      (option) => option.value === platform.value
-    )
+    authorizedPlatforms.value.some((option) => option.value === platform.value)
 
   const repoStatus: CheckStatus = isChecking.value
     ? 'checking'
@@ -1175,9 +1175,7 @@ function externalDetailOf(item: CheckItemConfig, status: CheckStatus): string {
     if (!platform.value) {
       return authorizedPlatforms.value.length === 0 ? '未授权' : '未选择平台'
     }
-    const selected = authorizedPlatforms.value.find(
-      (option) => option.value === platform.value
-    )
+    const selected = authorizedPlatforms.value.find((option) => option.value === platform.value)
     return selected?.label ?? '所选平台未授权'
   }
 
@@ -1207,9 +1205,7 @@ const checkItems = computed<CheckRow[]>(() => {
   return LOCAL_CHECK_ITEMS.map((item) => {
     /* 没有 key 的那一项（远端连接）恒为 idle。
        读 checkResults 要带 !：模板里那三行是写死的，但类型上 key 是可选的 */
-    const status: CheckStatus = item.key
-      ? checkResults.value[item.key].status
-      : 'idle'
+    const status: CheckStatus = item.key ? checkResults.value[item.key].status : 'idle'
 
     return {
       label: item.label,
@@ -1283,8 +1279,7 @@ async function runCheck(): Promise<boolean> {
   } catch (err) {
     /* 不是 Error 的兜底（比如 fetch 内部抛了个普通对象）：
        直接取 .message 会渲染出 "undefined" 给用户看 */
-    checkError.value =
-      err instanceof Error && err.message ? err.message : '连接检查失败'
+    checkError.value = err instanceof Error && err.message ? err.message : '连接检查失败'
     return false
   }
 }

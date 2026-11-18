@@ -1,11 +1,6 @@
 import { Router } from 'express'
 import { db } from '../db'
-import {
-  badRequest,
-  parseId,
-  requireProject,
-  toRequiredText,
-} from '../utils/http'
+import { badRequest, parseId, requireProject, toRequiredText } from '../utils/http'
 import { reevaluateWithFeedback } from '../utils/review'
 
 /* 纠错记录（FR-09「历史与纠错」）：用户标记评估有误并写明原因。
@@ -68,14 +63,10 @@ const selectByProject = db.prepare(`
 `)
 const selectCorrectionById = db.prepare('SELECT * FROM corrections WHERE id = ?')
 const selectTaskById = db.prepare('SELECT project_id FROM tasks WHERE id = ?')
-const selectReviewInProject = db.prepare(
-  'SELECT id FROM reviews WHERE id = ? AND project_id = ?'
-)
+const selectReviewInProject = db.prepare('SELECT id FROM reviews WHERE id = ? AND project_id = ?')
 /* 子报告：反馈重评在旧报告下面挂出来的新报告（reviews.parent_review_id）。
    有子报告就说明这份报告已经被一次反馈修正过，它不再是这条链的终点 */
-const selectChildReview = db.prepare(
-  'SELECT id FROM reviews WHERE parent_review_id = ? LIMIT 1'
-)
+const selectChildReview = db.prepare('SELECT id FROM reviews WHERE parent_review_id = ? LIMIT 1')
 const insertCorrection = db.prepare(`
   INSERT INTO corrections (project_id, task_id, review_id, content)
   VALUES (@projectId, @taskId, @reviewId, @content)
@@ -85,10 +76,7 @@ const insertCorrection = db.prepare(`
    外键只能保证 tasks 表里有这一行，保证不了它归谁；
    a 项目的纠错挂到 b 项目的任务上，要等 M3 按任务汇总纠错时才看得出来。
    和 tasks.ts 的 resolveMilestone 同一种判断（返回 { error }，由调用方发 400） */
-function resolveTask(
-  value: unknown,
-  projectId: number
-): { id: number | null } | { error: string } {
+function resolveTask(value: unknown, projectId: number): { id: number | null } | { error: string } {
   if (value === undefined || value === null || value === '') return { id: null }
 
   const id = parseId(value)
@@ -107,7 +95,7 @@ function resolveTask(
    拿别的项目的 review id 当父报告，报告页的「上一版」会跳到别的项目去 */
 function resolveParentReview(
   value: unknown,
-  projectId: number
+  projectId: number,
 ): { id: number | null } | { error: string } {
   if (value === undefined || value === null || value === '') return { id: null }
 
@@ -208,16 +196,11 @@ router.post('/:projectId/corrections', async (req, res) => {
       ...created,
       new_review_id: rerun.result.reviewId,
       new_snapshot_id: rerun.snapshotId,
-      ai_status: rerun.result.ok
-        ? rerun.result.evaluation.status
-        : '评估不可用',
+      ai_status: rerun.result.ok ? rerun.result.evaluation.status : '评估不可用',
     }
     res.status(201).json(body)
   } catch (err) {
-    console.error(
-      'POST /api/projects/:projectId/corrections 重新评估失败:',
-      err
-    )
+    console.error('POST /api/projects/:projectId/corrections 重新评估失败:', err)
     const body: CorrectionWithReview = {
       ...created,
       new_review_id: null,

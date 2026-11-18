@@ -68,9 +68,7 @@ function uncommittedSummary(projectId: number): UncommittedSummary | null {
   if (parsed.changed_files === null) return null
 
   /* 行数按路径挂。老快照没有这一列，整列为 null，每个文件都显示「—」 */
-  const stats = new Map(
-    (parsed.changed_files_stats ?? []).map((item) => [item.path, item])
-  )
+  const stats = new Map((parsed.changed_files_stats ?? []).map((item) => [item.path, item]))
 
   const summary: UncommittedSummary = {
     total: 0,
@@ -119,10 +117,7 @@ router.get('/:projectId/commit-log', async (req, res) => {
        具体原因只进日志：git 的报错里可能带用户的绝对路径和设备名，
        不往浏览器发（同 git-dashboard） */
     if (!log.ok) {
-      console.error(
-        `GET /api/projects/${project.id}/commit-log failed:`,
-        log.error ?? '未知错误'
-      )
+      console.error(`GET /api/projects/${project.id}/commit-log failed:`, log.error ?? '未知错误')
       res.status(500).json({ error: '读取提交记录失败' })
       return
     }

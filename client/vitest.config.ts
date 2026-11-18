@@ -7,7 +7,9 @@ export default mergeConfig(
   defineConfig({
     test: {
       environment: 'jsdom',
-      exclude: [...configDefaults.exclude, 'e2e/**'],
+      // .tmp-verify/ 是本地临时探针用例，已在 .gitignore 里。
+      // 不排掉的话它会混进套件，本地测试被噪声失败掩盖真问题
+      exclude: [...configDefaults.exclude, 'e2e/**', '.tmp-verify/**'],
       root: fileURLToPath(new URL('./', import.meta.url)),
       server: {
         deps: {

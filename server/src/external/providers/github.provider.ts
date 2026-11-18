@@ -33,7 +33,6 @@ import {
 const API_BASE = 'https://api.github.com'
 const USER_AGENT = 'GitProgressGuard'
 
-
 export class GithubProvider implements IExternalProvider {
   private readonly accessToken: string
 
@@ -77,15 +76,12 @@ export class GithubProvider implements IExternalProvider {
     const cleanOwner = owner.trim()
     const cleanRepo = repo.trim()
 
-    if (
-      !isRepoPathSegment(cleanOwner) ||
-      !isRepoPathSegment(cleanRepo)
-    ) {
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo)) {
       return { ok: false, error: '仓库 owner / name 不合法' }
     }
 
     const result = await this.get(
-      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}`
+      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}`,
     )
     if (!result.ok) {
       /* 401 / 404 合并成同一句话，是因为它们在用户视角是同一件事：
@@ -111,9 +107,7 @@ export class GithubProvider implements IExternalProvider {
     return {
       ok: true,
       full_name:
-        typeof payload.full_name === 'string'
-          ? payload.full_name
-          : `${cleanOwner}/${cleanRepo}`,
+        typeof payload.full_name === 'string' ? payload.full_name : `${cleanOwner}/${cleanRepo}`,
       html_url:
         typeof payload.html_url === 'string'
           ? payload.html_url
@@ -136,11 +130,7 @@ export class GithubProvider implements IExternalProvider {
      其余（closed / 已合并但平台没给 merged_at）→ closed。
      出口逐条 ensurePRInvariants：状态和 merged_at 自相矛盾的数据
      不能让它流到 AI 和界面。 */
-  async fetchPullRequests(
-    owner: string,
-    repo: string,
-    limit: number
-  ): Promise<ExternalPR[]> {
+  async fetchPullRequests(owner: string, repo: string, limit: number): Promise<ExternalPR[]> {
     const cleanOwner = owner.trim()
     const cleanRepo = repo.trim()
     const perPage = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
@@ -152,7 +142,7 @@ export class GithubProvider implements IExternalProvider {
 
     const result = await this.get(
       `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
-        `/pulls?state=all&sort=updated&direction=desc&per_page=${perPage}`
+        `/pulls?state=all&sort=updated&direction=desc&per_page=${perPage}`,
     )
     if (!result.ok) {
       /* 401 / 404 和 checkRepo 同一口径：对用户就是「仓库不存在或无权限」。
@@ -232,7 +222,7 @@ export class GithubProvider implements IExternalProvider {
     owner: string,
     repo: string,
     page: number,
-    perPage: number
+    perPage: number,
   ): Promise<PullRequestPage> {
     const cleanOwner = owner.trim()
     const cleanRepo = repo.trim()
@@ -250,7 +240,7 @@ export class GithubProvider implements IExternalProvider {
     const result = await this.get(
       `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
         `/pulls?state=all&sort=updated&direction=desc` +
-        `&page=${safePage}&per_page=${safePerPage}`
+        `&page=${safePage}&per_page=${safePerPage}`,
     )
     if (!result.ok) {
       if (result.status === 401 || result.status === 404) {

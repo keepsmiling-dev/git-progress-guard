@@ -90,11 +90,7 @@
             <div class="field-row">
               <div class="field">
                 <label class="field-label" for="settings-frequency">频率</label>
-                <select
-                  id="settings-frequency"
-                  v-model="frequency"
-                  class="field-control"
-                >
+                <select id="settings-frequency" v-model="frequency" class="field-control">
                   <option
                     v-for="option in frequencyChoices"
                     :key="option.value"
@@ -162,9 +158,7 @@
                  用户自己填天数（FR-12），下拉只能选几个预设值 -->
             <div class="field-row">
               <div class="field">
-                <label class="field-label" for="settings-milestone-lead">
-                  里程碑提前提醒
-                </label>
+                <label class="field-label" for="settings-milestone-lead"> 里程碑提前提醒 </label>
                 <div class="field-with-suffix">
                   <input
                     id="settings-milestone-lead"
@@ -179,9 +173,7 @@
               </div>
 
               <div class="field">
-                <label class="field-label" for="settings-stale-task">
-                  任务未更新提醒
-                </label>
+                <label class="field-label" for="settings-stale-task"> 任务未更新提醒 </label>
                 <div class="field-with-suffix">
                   <input
                     id="settings-stale-task"
@@ -342,10 +334,7 @@
                 <span class="credential-account">{{ item.account_name || '账号未验证' }}</span>
               </div>
 
-              <span
-                v-if="item.account_name"
-                class="credential-badge"
-              >已授权</span>
+              <span v-if="item.account_name" class="credential-badge">已授权</span>
               <span v-else class="credential-badge credential-badge--muted">未授权</span>
 
               <div class="credential-actions">
@@ -545,9 +534,10 @@ interface FrequencyOption {
   label: string
 }
 
-const frequencyOptions: FrequencyOption[] = FREQUENCIES.map(
-  ({ value, label }) => ({ value, label })
-)
+const frequencyOptions: FrequencyOption[] = FREQUENCIES.map(({ value, label }) => ({
+  value,
+  label,
+}))
 
 const projectName = ref('')
 /* 界面开关是 boolean，库里是 0 / 1（SQLite 没有布尔类型），
@@ -580,10 +570,7 @@ const saveError = ref('')
    否则用户只看「自定义」三个字，不知道库里到底存的是什么 */
 const frequencyChoices = computed<FrequencyOption[]>(() => {
   if (!customCron.value) return frequencyOptions
-  return [
-    ...frequencyOptions,
-    { value: 'custom', label: `自定义（${customCron.value}）` },
-  ]
+  return [...frequencyOptions, { value: 'custom', label: `自定义（${customCron.value}）` }]
 })
 
 /* 频率 + 执行时间最终只对应一个 cron 表达式，保存的就是它。
@@ -631,14 +618,11 @@ function buildCron(time: string, kind: FrequencyKey): string {
    判据同样来自 FREQUENCIES：日 / 月必须是 *，星期字段必须正好等于
    某个选项的 dayOfWeek。其余（每 5 分钟、具体日期等）返回 null，
    由调用方按「自定义」原样保留 */
-function parseCron(
-  expression: string
-): { frequency: FrequencyValue; time: string } | null {
+function parseCron(expression: string): { frequency: FrequencyValue; time: string } | null {
   const parts = expression.trim().split(/\s+/)
   if (parts.length !== 5) return null
 
-  const [minute = '', hour = '', dayOfMonth = '', month = '', dayOfWeek = ''] =
-    parts
+  const [minute = '', hour = '', dayOfMonth = '', month = '', dayOfWeek = ''] = parts
   if (dayOfMonth !== '*' || month !== '*') return null
   if (!/^\d{1,2}$/.test(minute) || !/^\d{1,2}$/.test(hour)) return null
 
@@ -799,10 +783,7 @@ const PLATFORM_OPTIONS: { value: PlatformId; label: string }[] = [
 /* 后端存的是英文枚举（铁律 10），界面在这里映射中文名。
    认不出的值原样显示，不吞掉——将来后端加了平台，界面至少看得见 */
 function platformLabel(platform: string): string {
-  return (
-    PLATFORM_OPTIONS.find((option) => option.value === platform)?.label ??
-    platform
-  )
+  return PLATFORM_OPTIONS.find((option) => option.value === platform)?.label ?? platform
 }
 
 const credentials = ref<PlatformCredential[]>([])
@@ -828,9 +809,8 @@ const removingId = ref<number | null>(null)
    三个都授权过就没什么可新增的了，只剩每行的「重新授权」 */
 const availablePlatforms = computed(() =>
   PLATFORM_OPTIONS.filter(
-    (option) =>
-      !credentials.value.some((item) => item.platform === option.value)
-  )
+    (option) => !credentials.value.some((item) => item.platform === option.value),
+  ),
 )
 
 async function loadCredentials(): Promise<void> {
@@ -1174,11 +1154,11 @@ const retention = '90 天'
     gap: 16px;
     /* 允许被右栏挤压，否则长内容会把两栏撑破 */
     min-width: 0;
-    
-    .scheduled-review-card{
+
+    .scheduled-review-card {
       flex: 3;
     }
-    .threshold-card{
+    .threshold-card {
       flex: 2;
     }
   }
@@ -1190,10 +1170,10 @@ const retention = '90 天'
     gap: 16px;
     min-width: 0;
 
-    .ai-data-range-card{
+    .ai-data-range-card {
       flex: 2;
     }
-    .history-record-card{
+    .history-record-card {
       flex: 1;
     }
   }
@@ -1547,14 +1527,14 @@ select.field-control {
   gap: 8px;
 }
 
-@media(max-width:$breakpoint-lg){
+@media (max-width: $breakpoint-lg) {
   /* 高度交还内容，并取消 700px 保底：整页滚动，内容高一点没关系 */
   .settings {
     height: auto;
     min-width: 0;
   }
 
-  .two-columns{
+  .two-columns {
     flex: none;
     min-width: 0;
     flex-direction: column;

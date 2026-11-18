@@ -1,0 +1,50 @@
+version: "1.0"
+name: dependency-security-audit
+displayName: 依赖安全审计（每周一定时）
+stages:
+- name: 安全审计
+  displayName: 安全审计
+  strategy: naturally
+  trigger: auto
+  steps:
+  - step: shell@agent
+    name: backend-security-audit
+    displayName: 后端依赖安全审计（High/Critical 阻断）
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      echo === 开始后端依赖安全审计 ===
+      call npm run audit:security || exit /b 1
+      echo === 后端依赖安全审计通过 ===
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+  - step: shell@agent
+    name: frontend-security-audit
+    displayName: 前端依赖安全审计（High/Critical 阻断）
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      echo === 开始前端依赖安全审计 ===
+      cd client
+      call npm run audit:security || exit /b 1
+      echo === 前端依赖安全审计通过 ===
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+triggers:
+  trigger: auto
+  schedule:
+  - cron: '0 0 ? * 2'
+notify: []
+ref_variable:
+- LANG
+- LC_ALL

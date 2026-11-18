@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { defineComponent } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { mount, flushPromises } from '@vue/test-utils'
-import { getSnapshots, runReview, type Snapshot } from '@/api/snapshots'
+import { getDiff, getSnapshots, runReview, type Snapshot } from '@/api/snapshots'
 import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
 import { ApiError } from '@/api/error'
 import GitView from '@/views/GitView.vue'
@@ -12,13 +12,13 @@ import GitView from '@/views/GitView.vue'
    点「立即审查」调 runReview。不 mock 的话测试会去打 localhost:3000，
    结果取决于后端有没有起 */
 vi.mock('@/api/snapshots', () => ({
-  getSnapshots: vi.fn(),
-  getDiff: vi.fn(),
-  runReview: vi.fn(),
+  getSnapshots: vi.fn<typeof getSnapshots>(),
+  getDiff: vi.fn<typeof getDiff>(),
+  runReview: vi.fn<typeof runReview>(),
 }))
 
 vi.mock('@/api/reviews', () => ({
-  getProjectReviews: vi.fn(),
+  getProjectReviews: vi.fn<typeof getProjectReviews>(),
 }))
 
 /* Vant 的两个 Toast 换掉、其余照旧（模板里要用真的 Icon 组件）。
@@ -30,23 +30,22 @@ const vantMocks = vi.hoisted(() => {
   const timeline: string[] = []
   return {
     timeline,
-    showLoadingToast: vi.fn(() => ({
-      close: vi.fn(() => timeline.push('close')),
+    showLoadingToast: vi.fn<() => { close: () => void }>(() => ({
+      close: vi.fn<() => void>(() => timeline.push('close')),
     })),
-    showToast: vi.fn(() => {
+    showToast: vi.fn<() => void>(() => {
       timeline.push('toast')
     }),
   }
 })
 
-vi.mock('vant', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('vant')>()
-  return {
-    ...actual,
-    showLoadingToast: vantMocks.showLoadingToast,
-    showToast: vantMocks.showToast,
-  }
-})
+/* 页面从 @/utils/toast 取这两个函数（不是直接取 vant），
+   所以这里 mock 本地模块即可；Vant 的 Icon 仍然用真的。
+   vitest 的 vi.mock 拦不住 node_modules 依赖，直接 mock 'vant' 是无效的 */
+vi.mock('@/utils/toast', () => ({
+  showLoadingToast: vantMocks.showLoadingToast,
+  showToast: vantMocks.showToast,
+}))
 
 const mockGetSnapshots = vi.mocked(getSnapshots)
 const mockGetProjectReviews = vi.mocked(getProjectReviews)
@@ -54,9 +53,7 @@ const mockRunReview = vi.mocked(runReview)
 
 /* 默认一条快照、一份报告都没有：够把页面渲染起来，
    需要数据的用例自己传 */
-async function mountGit(
-  data: { snapshots?: Snapshot[]; reviews?: ReviewListItem[] } = {},
-) {
+async function mountGit(data: { snapshots?: Snapshot[]; reviews?: ReviewListItem[] } = {}) {
   mockGetSnapshots.mockResolvedValue(data.snapshots ?? [])
   mockGetProjectReviews.mockResolvedValue(data.reviews ?? [])
 
@@ -120,9 +117,7 @@ describe('立即审查：在途提示', () => {
 
 describe('立即审查：409 定时任务在跑', () => {
   it('弹一句「请稍候」，不写进说明区的错误行', async () => {
-    mockRunReview.mockRejectedValue(
-      new ApiError('定时审查正在进行中，请稍后再试', undefined, 409),
-    )
+    mockRunReview.mockRejectedValue(new ApiError('定时审查正在进行中，请稍后再试', undefined, 409))
     const wrapper = await mountGit()
 
     await reviewButton(wrapper).trigger('click')
@@ -223,9 +218,6 @@ describe('审查历史：触发与评估', () => {
 
     const row = wrapper.get('.history-table-row')
     expect(row.find('.history-verdict').exists()).toBe(false)
-    expect(row.findAll('.history-empty').map((cell) => cell.text())).toEqual([
-      '—',
-      '—',
-    ])
+    expect(row.findAll('.history-empty').map((cell) => cell.text())).toEqual(['—', '—'])
   })
 })

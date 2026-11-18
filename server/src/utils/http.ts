@@ -21,11 +21,7 @@ import { db } from '../db'
    这个函数只发响应、不中断流程，调用方发完必须自己 return：
    Express 不像 Koa 那样停在这儿，漏了 return 会在 400 之后
    接着往下跑到 insert，结果是「前端收到 400，库里多了一行」 */
-export function badRequest(
-  res: Response,
-  message: string,
-  field?: string
-): void {
+export function badRequest(res: Response, message: string, field?: string): void {
   res.status(400).json(field ? { error: message, field } : { error: message })
 }
 
@@ -74,9 +70,7 @@ export interface ProjectRef {
   repo_path: string
 }
 
-export const selectProjectById = db.prepare(
-  'SELECT id, name, repo_path FROM projects WHERE id = ?'
-)
+export const selectProjectById = db.prepare('SELECT id, name, repo_path FROM projects WHERE id = ?')
 
 /* 项目不存在就回 404 并返回 null，调用方写成：
 
@@ -96,14 +90,9 @@ export const selectProjectById = db.prepare(
    项目不存在回 404 而不是空数组 / 全 0 统计：空结果看着像
    「这个项目还没建任务」，和「projectId 传错了」长得一模一样，
    前端分不出哪个是哪个，错了也不会有人发现（同 stats.ts / snapshots.ts） */
-export function requireProject(
-  res: Response,
-  projectId: number | null
-): ProjectRef | null {
+export function requireProject(res: Response, projectId: number | null): ProjectRef | null {
   const project =
-    projectId === null
-      ? undefined
-      : (selectProjectById.get(projectId) as ProjectRef | undefined)
+    projectId === null ? undefined : (selectProjectById.get(projectId) as ProjectRef | undefined)
 
   if (!project) {
     res.status(404).json({ error: '项目不存在' })

@@ -38,7 +38,7 @@ export interface ParsedCommitLine {
 export function parseGitDate(text: string): string | null {
   const match =
     /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*([+-])(\d{2}):?(\d{2})$/.exec(
-      text.trim()
+      text.trim(),
     )
   if (!match) return null
 
@@ -55,8 +55,7 @@ export function parseGitDate(text: string): string | null {
     offsetMinute = '',
   ] = match
 
-  const offsetMinutes =
-    (Number(offsetHour) * 60 + Number(offsetMinute)) * (sign === '-' ? -1 : 1)
+  const offsetMinutes = (Number(offsetHour) * 60 + Number(offsetMinute)) * (sign === '-' ? -1 : 1)
   const ms =
     Date.UTC(
       Number(year),
@@ -64,7 +63,7 @@ export function parseGitDate(text: string): string | null {
       Number(day),
       Number(hour),
       Number(minute),
-      Number(second)
+      Number(second),
     ) -
     offsetMinutes * 60_000
 

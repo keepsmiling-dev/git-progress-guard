@@ -20,16 +20,14 @@
         <!-- 跟着项目表格走同一套三态判断 -->
         <template v-if="loading">正在加载项目...</template>
         <template v-else-if="error">项目列表暂时不可用。</template>
-        <template v-else>{{ projects.length }} 个项目正在监控。</template>最近一次定时审查：今天 09:02。<span
-          v-if="isFirstReview"
-          class="page-subtitle-hint"
-        > · 首次审查，暂无趋势</span>
+        <template v-else>{{ projects.length }} 个项目正在监控。</template>最近一次定时审查：今天
+        09:02。<span v-if="isFirstReview" class="page-subtitle-hint"> · 首次审查，暂无趋势</span>
       </p>
     </header>
 
     <!-- 两栏内容区 -->
     <div class="two-columns">
-    <!-- 左栏 -->
+      <!-- 左栏 -->
       <div class="left-column">
         <!-- 项目卡片 -->
         <section class="block project-card">
@@ -56,11 +54,7 @@
                 <div>最后审查</div>
               </div>
 
-              <div
-                v-for="project in projects"
-                :key="project.id"
-                class="project-table-row"
-              >
+              <div v-for="project in projects" :key="project.id" class="project-table-row">
                 <div>
                   <!-- 项目名可点，进详情页（/projects/:id） -->
                   <button type="button" class="project-name" @click="goDetail(project.id)">
@@ -73,9 +67,10 @@
                        中间那个点写在 span 里面，和分支之间不能换行，
                        理由同下面 milestone-date 那段 -->
                   <div class="project-branch">
-                    {{ project.branch }}<span
-                      v-if="project.latest_head !== null"
-                    > · {{ shortHead(project.latest_head) }}</span>
+                    {{ project.branch
+                    }}<span v-if="project.latest_head !== null">
+                      · {{ shortHead(project.latest_head) }}</span
+                    >
                   </div>
                 </div>
                 <div>
@@ -108,10 +103,10 @@
                 <div :class="{ 'project-placeholder': project.next_milestone === null }">
                   <template v-if="project.next_milestone === null">—</template>
                   <template v-else>
-                    {{ project.next_milestone }}<span
-                      v-if="project.next_milestone_due_date !== null"
-                      class="milestone-date"
-                    > · {{ formatDueDate(project.next_milestone_due_date) }}</span>
+                    {{ project.next_milestone
+                    }}<span v-if="project.next_milestone_due_date !== null" class="milestone-date">
+                      · {{ formatDueDate(project.next_milestone_due_date) }}</span
+                    >
                   </template>
                 </div>
                 <div :class="{ 'project-placeholder': project.last_review_at === null }">
@@ -142,9 +137,7 @@
             <div v-else-if="reviewsError" class="project-state project-state--error">
               {{ reviewsError }}
             </div>
-            <div v-else-if="snapshots.length === 0" class="project-state">
-              还没有审查记录
-            </div>
+            <div v-else-if="snapshots.length === 0" class="project-state">还没有审查记录</div>
 
             <!-- 表头行和数据行套用同一套列宽（$review-table-columns），
                  六列才会上下对齐 -->
@@ -159,11 +152,7 @@
                 <div></div>
               </div>
 
-              <div
-                v-for="review in reviewRows"
-                :key="review.id"
-                class="review-table-row"
-              >
+              <div v-for="review in reviewRows" :key="review.id" class="review-table-row">
                 <div>{{ review.time }}</div>
                 <div>{{ review.project }}</div>
                 <div>{{ review.mode }}</div>
@@ -203,10 +192,7 @@
                  数据来自 GET /api/projects/:id/reminders 的 pending：待处理提醒
                  每次现算、不落表；这里不展示已处理列表。 -->
             <div v-if="remindersLoading" class="project-state">加载中...</div>
-            <div
-              v-else-if="remindersError"
-              class="project-state project-state--error"
-            >
+            <div v-else-if="remindersError" class="project-state project-state--error">
               {{ remindersError }}
             </div>
             <div v-else-if="reminders.length === 0" class="todo-empty">
@@ -227,10 +213,7 @@
                 class="todo-item"
               >
                 <div class="todo-title">
-                  <span
-                    class="todo-dot"
-                    :class="`todo-dot--${reminder.level}`"
-                  ></span>
+                  <span class="todo-dot" :class="`todo-dot--${reminder.level}`"></span>
                   {{ reminder.title }}
                 </div>
                 <div class="todo-hint">{{ reminder.message }}</div>
@@ -251,7 +234,9 @@
             <div v-else-if="nodesError" class="project-state project-state--error">
               {{ nodesError }}
             </div>
-            <div v-else-if="nodes.length === 0" class="project-state project-state--empty">本周暂无节点</div>
+            <div v-else-if="nodes.length === 0" class="project-state project-state--empty">
+              本周暂无节点
+            </div>
 
             <template v-else>
               <!-- 每条 = 左侧标记区（竖线 + 圆点）+ 右侧内容。
@@ -284,7 +269,8 @@
     </div>
 
     <NoteTip class="note-tip--prose">
-      完成率来自任务权重与人工验收；Git 提交只用于说明发生了哪些改动。仓库采集失败时，系统不会生成新的进度判断。
+      完成率来自任务权重与人工验收；Git
+      提交只用于说明发生了哪些改动。仓库采集失败时，系统不会生成新的进度判断。
     </NoteTip>
 
     <!-- 热力图 -->
@@ -301,9 +287,7 @@
         <div v-else-if="heatmapError" class="project-state project-state--error">
           {{ heatmapError }}
         </div>
-        <div v-else-if="heatmapProjects.length === 0" class="project-state">
-          暂无活动数据
-        </div>
+        <div v-else-if="heatmapProjects.length === 0" class="project-state">暂无活动数据</div>
 
         <div v-else class="heatmap">
           <!-- 项目多时在这里面纵向滚动（只露出 3 行 + 表头），
@@ -423,8 +407,7 @@ onMounted(async () => {
    ——和上面那三态判断是同一条边界 */
 const isFirstReview = computed(
   () =>
-    projects.value.length > 0 &&
-    Math.max(...projects.value.map((item) => item.review_count)) <= 1,
+    projects.value.length > 0 && Math.max(...projects.value.map((item) => item.review_count)) <= 1,
 )
 
 /* 「判断」列的取值。enabled 是 SQLite 的 INTEGER 而不是布尔
@@ -455,9 +438,7 @@ const DEFAULT_TIMEZONE = 'Asia/Shanghai'
 
 /* 当前项目。取不到时项目名留空、时区走默认值——不让卡片停在这里等：
    项目名称和时区都是「有更好、没有也能显示」的东西，缺了不该整卡片不显示 */
-const project = computed(
-  () => projects.value.find((item) => item.id === projectId.value) ?? null,
-)
+const project = computed(() => projects.value.find((item) => item.id === projectId.value) ?? null)
 
 /* 项目时区。审查记录的时间、本周节点的周范围都按它算（铁律 9：存 UTC，
    界面按项目时区展示）。时区为空串（后端允许存空）时也走默认值 */
@@ -652,7 +633,6 @@ async function loadReviews(): Promise<void> {
   }
 }
 
-
 /* ---------- 需要处理卡片：接 GET /api/projects/:id/reminders ---------- */
 /* 提醒由后端实时算（逾期里程碑 / 停滞任务 / 采集失败 / 未提交变更较多），
    前端只负责渲染。title 和 message 都是后端拼好的中文，
@@ -671,9 +651,7 @@ async function loadReminders(): Promise<void> {
   try {
     /* 总览只关心待处理；已处理列表不进这张卡片。
        提醒已经落表，这里按 status 直接取 pending 列表 */
-    reminders.value = (
-      await getReminders(projectId.value, { status: 'pending' })
-    ).reminders
+    reminders.value = (await getReminders(projectId.value, { status: 'pending' })).reminders
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
        fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
@@ -683,7 +661,6 @@ async function loadReminders(): Promise<void> {
     remindersLoading.value = false
   }
 }
-
 
 /* ---------- 本周节点卡片：接里程碑和任务两个接口 ---------- */
 /* 最多渲染 10 条，多出来的交给下面那行出口指向计划页 */
@@ -844,7 +821,6 @@ async function loadWeekNodes(): Promise<void> {
   }
 }
 
-
 /* ---------- 近 14 天活动卡片：接 GET /api/heatmap ---------- */
 /* days 是所有启用项目共用的一套日期轴，projects 一行一个项目；
    row.activities 和 days 下标一一对应。日期怎么切、「提交数 + 任务更新数」
@@ -942,8 +918,8 @@ const legendLevels: ActivityLevel[] = ['none', 'low', 'mid', 'high']
 @use '@/styles/variables' as *;
 
 // 右栏两张卡片的高度下限，按 180:260 比例设置。
-$project-card-min-height:240px;
-$review-card-min-height:160px;
+$project-card-min-height: 240px;
+$review-card-min-height: 160px;
 $todo-card-min-height: 100px;
 $node-card-min-height: 145px;
 
@@ -1716,8 +1692,7 @@ $heatmap-visible-rows: 3;
 /* 表头 + 3 行的高度。滚动发生在这里，底部说明和图例不跟着滚走 */
 .heatmap-scroll {
   max-height: calc(
-    #{$heatmap-head-height} + #{$heatmap-visible-rows} *
-      (#{$heatmap-cell-height} + #{$heatmap-gap})
+    #{$heatmap-head-height} + #{$heatmap-visible-rows} * (#{$heatmap-cell-height} + #{$heatmap-gap})
   );
   overflow-y: auto;
   scrollbar-width: thin;

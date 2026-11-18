@@ -10,15 +10,8 @@
           <h2 class="card-title">待处理</h2>
 
           <!-- 全选只在真有可勾选的行时出现 -->
-          <label
-            v-if="!loading && !error && reminders.length > 0"
-            class="select-all"
-          >
-            <input
-              type="checkbox"
-              :checked="allSelected"
-              @change="toggleAll"
-            />
+          <label v-if="!loading && !error && reminders.length > 0" class="select-all">
+            <input type="checkbox" :checked="allSelected" @change="toggleAll" />
             全选
           </label>
         </header>
@@ -40,16 +33,10 @@
           <!-- 四种状态互斥，按「加载 → 失败 → 空 → 列表」排优先级 -->
           <div v-if="loading" class="state">加载中...</div>
           <div v-else-if="error" class="state state--error">{{ error }}</div>
-          <div v-else-if="reminders.length === 0" class="state state--empty">
-            暂无待处理提醒
-          </div>
+          <div v-else-if="reminders.length === 0" class="state state--empty">暂无待处理提醒</div>
 
           <template v-else>
-            <div
-              v-for="reminder in reminders"
-              :key="reminder.id"
-              class="reminder-item"
-            >
+            <div v-for="reminder in reminders" :key="reminder.id" class="reminder-item">
               <label class="select-box">
                 <input
                   type="checkbox"
@@ -60,18 +47,12 @@
                 />
               </label>
 
-              <span
-                class="reminder-dot"
-                :class="`reminder-dot--${reminder.level}`"
-              ></span>
+              <span class="reminder-dot" :class="`reminder-dot--${reminder.level}`"></span>
 
               <div class="reminder-main">
                 <div class="reminder-head">
                   <span class="reminder-title">{{ reminderTitle(reminder) }}</span>
-                  <span
-                    class="reminder-tag"
-                    :class="`reminder-tag--${reminder.level}`"
-                  >
+                  <span class="reminder-tag" :class="`reminder-tag--${reminder.level}`">
                     {{ tagText(reminder) }}
                   </span>
                 </div>
@@ -110,16 +91,10 @@
         </header>
 
         <div class="card-body">
-          <div v-if="recentResolved.length === 0" class="state state--empty">
-            暂无已处理提醒
-          </div>
+          <div v-if="recentResolved.length === 0" class="state state--empty">暂无已处理提醒</div>
 
           <template v-else>
-            <div
-              v-for="item in recentResolved"
-              :key="item.id"
-              class="handled-item"
-            >
+            <div v-for="item in recentResolved" :key="item.id" class="handled-item">
               <span class="handled-dot"></span>
               <span class="handled-title">{{ resolvedTitle(item) }}</span>
               <span class="handled-status">已处理</span>
@@ -133,9 +108,7 @@
       <section class="block rules-card">
         <header class="card-header">
           <h2 class="card-title">当前提醒规则</h2>
-          <button type="button" class="card-action" @click="emit('settings')">
-            设置规则
-          </button>
+          <button type="button" class="card-action" @click="emit('settings')">设置规则</button>
         </header>
 
         <div class="card-body">
@@ -153,16 +126,11 @@
             </li>
             <li class="rule">
               <span class="rule-label">任务未更新</span>
-              <span class="rule-value">
-                {{ project?.task_stale_days ?? '—' }} 个工作日
-              </span>
+              <span class="rule-value"> {{ project?.task_stale_days ?? '—' }} 个工作日 </span>
             </li>
             <li class="rule">
               <span class="rule-label">审查失败</span>
-              <span
-                class="rule-value"
-                :class="{ 'rule-value--off': !reviewFailedEnabled }"
-              >
+              <span class="rule-value" :class="{ 'rule-value--off': !reviewFailedEnabled }">
                 {{ reviewFailedEnabled ? '首次失败即提醒' : '已关闭' }}
               </span>
             </li>
@@ -209,9 +177,7 @@ const emit = defineEmits<{
 }>()
 
 /* review_failed_reminder_enabled 是 SQLite 的 0 / 1 整数，不是布尔 */
-const reviewFailedEnabled = computed(
-  () => props.project?.review_failed_reminder_enabled === 1,
-)
+const reviewFailedEnabled = computed(() => props.project?.review_failed_reminder_enabled === 1)
 
 /* ---------- 勾选 ---------- */
 /* 用 Set 存 id：同一行只可能被选一次，批量接口按 id 处理。
@@ -226,9 +192,7 @@ watch(
 )
 
 const allSelected = computed(
-  () =>
-    props.reminders.length > 0 &&
-    selectedIds.value.size === props.reminders.length,
+  () => props.reminders.length > 0 && selectedIds.value.size === props.reminders.length,
 )
 
 function toggle(id: number): void {
@@ -260,10 +224,7 @@ function reminderTitle(reminder: Reminder): string {
    git_collection_failed / ai_evaluation_failed。
    它们是唯一真的需要「重试」的提醒，其余都是计划层面的风险 */
 function isSystemFailure(reminder: Reminder): boolean {
-  return (
-    reminder.type === 'git_collection_failed' ||
-    reminder.type === 'ai_evaluation_failed'
-  )
+  return reminder.type === 'git_collection_failed' || reminder.type === 'ai_evaluation_failed'
 }
 
 /* 标签文案按 type 判，不能只看 level：level 只表示严重程度，

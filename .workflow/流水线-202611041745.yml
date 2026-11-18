@@ -1,27 +1,75 @@
 version: "1.0"
 name: ci-pipeline
 displayName: GitProgressGuard CI
+# 结构说明（Gitee Go 语义）：
+#   - 阶段（stages）之间天生串行，没有 needs / dependsOn 这种跨阶段并行语法。
+#   - 同一阶段内，未声明 dependsOn 的任务默认并行执行；声明 dependsOn 才串行。
+#   - 因此“并行 Job”只能放在同一个阶段里，最后一个阶段做汇总门禁。
+#   - 汇总阶段 trigger: auto，只有前一阶段全部任务成功才会运行。
 stages:
-- name: 后端检查
-  displayName: 后端检查
+- name: quality-gates
+  displayName: 质量门禁（4 个 Job 并行）
   strategy: naturally
   trigger: auto
   steps:
+  # ----------------------------------------------------------------------------
+  # Job 1：质量检查（后端 + 前端 lint / format）
+  # ----------------------------------------------------------------------------
   - step: shell@agent
-    name: backend-typecheck
-    displayName: 后端 TypeScript 类型检查与单元测试
+    name: quality-checks
+    displayName: 质量检查 · 前后端 lint + format
     schedulerType: DISTRIBUTED
     scriptType: BAT
     script: |-
-      chcp 65001
-      node -e "console.log('中文编码测试：数据库初始化成功')"
-      node -e "console.log(Buffer.from('中文编码测试','utf8').toString('hex'))"
-      node -e "console.log('UTF8_ENCODING_TEST_123456')"
-      echo === 开始后端检查 ===
-      call npm ci || exit /b 1
-      call npx tsc --noEmit || exit /b 1
-      call npm run test:server || exit /b 1
-      echo === 后端检查通过 ===
+      set "ROOT=%CD%"
+      set "npm_config_cache=%ROOT%\.npm-cache"
+      echo ================================================================
+      echo  [1/2] BACKEND  install + lint + format check
+      echo ================================================================
+      call npm ci --prefer-offline --no-audit --no-fund || (echo [FAIL] BACKEND DEPENDENCY INSTALL FAILED - see log above & exit /b 1)
+      call npm run lint:check || (echo [FAIL] BACKEND LINT FAILED - see log above & exit /b 1)
+      call npm run format:check || (echo [FAIL] BACKEND FORMAT CHECK FAILED - see log above & exit /b 1)
+      echo ================================================================
+      echo  [2/2] FRONTEND install + lint + format check
+      echo ================================================================
+      cd client || exit /b 1
+      set "npm_config_cache=%ROOT%\.npm-cache"
+      call npm ci --prefer-offline --no-audit --no-fund || (echo [FAIL] FRONTEND DEPENDENCY INSTALL FAILED - see log above & exit /b 1)
+      call npm run lint:check || (echo [FAIL] FRONTEND LINT FAILED - see log above & exit /b 1)
+      call npm run format:check || (echo [FAIL] FRONTEND FORMAT CHECK FAILED - see log above & exit /b 1)
+      echo === QUALITY CHECKS PASSED ===
+    gitClone: "true"
+    # npm 缓存按内容寻址（_cacache），lock 文件不变时 npm ci 全部命中本地，不再走网络下载；
+    # lock 变了也只补下载新增/变更的包。Windows 代理机默认缓存在 %LocalAppData%\npm-cache，
+    # 这里用 npm_config_cache 固定到仓库根目录下的 .npm-cache，Gitee Go 才能按相对路径稳定缓存。
+    # 前后端共用同一个缓存目录（内容寻址，互不冲突），也不会落在 client/ 里干扰 eslint/oxlint。
+    caches:
+    - .npm-cache
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+  # ----------------------------------------------------------------------------
+  # Job 2：安全审计（后端 + 前端依赖审计，不装依赖，npm audit 直接读 lockfile）
+  # ----------------------------------------------------------------------------
+  - step: shell@agent
+    name: security-audit
+    displayName: 安全审计 · 前后端依赖审计（High/Critical 阻断）
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      echo ================================================================
+      echo  [1/2] BACKEND  dependency audit
+      echo ================================================================
+      call npm run audit:security || (echo [FAIL] BACKEND SECURITY AUDIT FAILED - see report above & exit /b 1)
+      echo ================================================================
+      echo  [2/2] FRONTEND dependency audit
+      echo ================================================================
+      cd client || exit /b 1
+      call npm run audit:security || (echo [FAIL] FRONTEND SECURITY AUDIT FAILED - see report above & exit /b 1)
+      echo === SECURITY AUDIT PASSED ===
     gitClone: "true"
     hostGroupID:
       ID: test-host
@@ -29,24 +77,94 @@ stages:
       - 29ed8e45-184a-4cc9-896f-43999387379a
     strategy:
       retry: "0"
-- name: 未命名
-  displayName: 未命名
+  # ----------------------------------------------------------------------------
+  # Job 3：后端类型检查 + 单元测试（带覆盖率，上传 artifact）
+  # ----------------------------------------------------------------------------
+  - step: shell@agent
+    name: backend-tests
+    displayName: 后端测试 · type-check + test:coverage
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      set "ROOT=%CD%"
+      set "npm_config_cache=%ROOT%\.npm-cache"
+      echo ================================================================
+      echo  BACKEND  install + type-check + test coverage
+      echo ================================================================
+      call npm ci --prefer-offline --no-audit --no-fund || (echo [FAIL] BACKEND DEPENDENCY INSTALL FAILED - see log above & exit /b 1)
+      call npm run type-check || (echo [FAIL] BACKEND TYPE CHECK FAILED - see tsc output above & exit /b 1)
+      call npm run test:coverage || (echo [FAIL] BACKEND TESTS FAILED - see report above & exit /b 1)
+      echo === BACKEND TESTS PASSED ===
+    gitClone: "true"
+    artifacts:
+    - name: coverage-report
+      path:
+      - coverage
+    caches:
+    - .npm-cache
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+  # ----------------------------------------------------------------------------
+  # Job 4：前端单元测试 + 生产构建
+  #   client 的 build 脚本本身就是 run-p type-check "build-only"，
+  #   所以不再单独跑 type-check，避免 vue-tsc 跑两遍。
+  # ----------------------------------------------------------------------------
+  - step: shell@agent
+    name: frontend-build
+    displayName: 前端构建 · test:unit + build
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      set "ROOT=%CD%"
+      set "npm_config_cache=%ROOT%\.npm-cache"
+      cd client || exit /b 1
+      echo ================================================================
+      echo  FRONTEND  install + unit tests + production build
+      echo  note: npm run build already runs vue-tsc type-check in parallel
+      echo        with vite build; no separate type-check step is needed.
+      echo ================================================================
+      call npm ci --prefer-offline --no-audit --no-fund || (echo [FAIL] FRONTEND DEPENDENCY INSTALL FAILED - see log above & exit /b 1)
+      call npm run test:unit -- --run || (echo [FAIL] FRONTEND UNIT TESTS FAILED - see report above & exit /b 1)
+      call npm run build || (echo [FAIL] FRONTEND BUILD OR TYPE CHECK FAILED - see type-check/build-only output above & exit /b 1)
+      echo === FRONTEND BUILD PASSED ===
+    gitClone: "true"
+    artifacts:
+    - name: frontend-dist
+      path:
+      - client/dist
+    caches:
+    - .npm-cache
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+- name: summary
+  displayName: 汇总门禁
   strategy: naturally
   trigger: auto
   steps:
   - step: shell@agent
-    name: c3041d0e-2457-4c34-819e-63ea40d45688
-    displayName: 前端构建
+    name: ci-summary
+    displayName: 汇总 · 全部质量门禁通过
     schedulerType: DISTRIBUTED
     scriptType: BAT
     script: |-
-      echo === 开始前端构建 ===
-      cd client
-      call npm ci || exit /b 1
-      call npm run type-check || exit /b 1
-      call npm run test:unit -- --run || exit /b 1
-      call npm run build || exit /b 1
-      echo === 前端构建通过 ===
+      echo ================================================================
+      echo  CI SUMMARY - ALL QUALITY GATES PASSED
+      echo ================================================================
+      echo  [OK] quality  : backend + frontend lint / format
+      echo  [OK] security : backend + frontend dependency audit
+      echo  [OK] backend  : type-check + unit tests (coverage artifact)
+      echo  [OK] frontend : unit tests + production build (dist artifact)
+      echo ================================================================
+      echo  This stage only runs when every parallel job above succeeded.
+      echo ================================================================
     gitClone: "true"
     hostGroupID:
       ID: test-host

@@ -127,11 +127,7 @@
               </div>
 
               <div class="cell cell-related">
-                <van-icon
-                  :name="relatedOf(item).icon"
-                  class="related-icon"
-                  aria-hidden="true"
-                />
+                <van-icon :name="relatedOf(item).icon" class="related-icon" aria-hidden="true" />
                 <span class="related-text">{{ relatedOf(item).text }}</span>
               </div>
 
@@ -162,9 +158,7 @@
                 >
                   {{ revertingId === item.id ? '撤销中…' : '撤销处理' }}
                 </button>
-                <button type="button" class="link-button" @click="openSource(item)">
-                  查看
-                </button>
+                <button type="button" class="link-button" @click="openSource(item)">查看</button>
               </div>
             </li>
           </ul>
@@ -272,12 +266,7 @@ const rangeFilter = ref<RangeFilter>('all')
 /* 搜索范围包含项目名、提醒标题、说明和关联对象文案，
    和后端 keyword 只搜 title 不同——本地已经有完整数据，不必刻意收窄 */
 function matchesKeyword(item: Reminder, keyword: string): boolean {
-  const haystack = [
-    props.projectName,
-    item.title,
-    item.message,
-    relatedOf(item).text,
-  ]
+  const haystack = [props.projectName, item.title, item.message, relatedOf(item).text]
     .join(' ')
     .toLowerCase()
   return haystack.includes(keyword)
@@ -321,9 +310,7 @@ const PAGE_SIZE = 10
 
 const currentPage = ref(1)
 
-const pageCount = computed(() =>
-  Math.max(1, Math.ceil(sorted.value.length / PAGE_SIZE)),
-)
+const pageCount = computed(() => Math.max(1, Math.ceil(sorted.value.length / PAGE_SIZE)))
 
 const pageItems = computed<Reminder[]>(() => {
   const start = (currentPage.value - 1) * PAGE_SIZE
@@ -347,9 +334,7 @@ const pageNumbers = computed<PageNumber[]>(() => {
     currentPage.value,
     currentPage.value + 1,
   ])
-  const pages = [...keep]
-    .filter((page) => page >= 1 && page <= total)
-    .sort((a, b) => a - b)
+  const pages = [...keep].filter((page) => page >= 1 && page <= total).sort((a, b) => a - b)
 
   const result: PageNumber[] = []
   let previous = 0
@@ -373,9 +358,7 @@ function resetFilters(): void {
 const selectedIds = ref<Set<number>>(new Set())
 
 const pagePendingIds = computed<number[]>(() =>
-  pageItems.value
-    .filter((item) => item.status === 'pending')
-    .map((item) => item.id),
+  pageItems.value.filter((item) => item.status === 'pending').map((item) => item.id),
 )
 
 const allSelected = computed(
@@ -416,9 +399,7 @@ const pendingTotal = computed(
 /* 单条处理 / 撤销在途。此时批量按钮一起禁用：
    两条写请求并发打同一张表，虽然结果幂等，但会让「已处理 N 条」的数字
    和用户看到的对不上 */
-const rowBusy = computed(
-  () => props.resolvingId !== null || props.revertingId !== null,
-)
+const rowBusy = computed(() => props.resolvingId !== null || props.revertingId !== null)
 
 /* 筛选条件一变就回第一页，并清空勾选：
    筛选后看不见的行不该继续留在勾选里，否则点「标记已处理」

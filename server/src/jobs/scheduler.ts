@@ -84,9 +84,7 @@ function checkCatchUp(project: ScheduledProject): void {
   const nowText = new Date(nowSeconds * 1000).toISOString()
 
   if (!lastScheduledAt) {
-    console.log(
-      `[Scheduler] 项目 ${project.id} 无定时执行记录（last_scheduled_at 为空），不补跑`
-    )
+    console.log(`[Scheduler] 项目 ${project.id} 无定时执行记录（last_scheduled_at 为空），不补跑`)
     return
   }
 
@@ -95,8 +93,8 @@ function checkCatchUp(project: ScheduledProject): void {
   if (lastSeconds === null) {
     console.warn(
       `[Scheduler] 项目 ${project.id} 的 last_scheduled_at 无法解析，跳过补跑：${JSON.stringify(
-        lastScheduledAt
-      )}`
+        lastScheduledAt,
+      )}`,
     )
     return
   }
@@ -146,13 +144,13 @@ export function isProjectReviewing(projectId: number): boolean {
 /* 一次定时审查。source 只影响日志：日志里要能分清是到点触发的还是补跑的 */
 async function executeScheduledReview(
   project: ScheduledProject,
-  source: 'cron' | 'catch-up'
+  source: 'cron' | 'catch-up',
 ): Promise<void> {
   if (runningProjects.has(project.id)) {
     console.warn(
       `[Scheduler] 项目 ${project.id} 正在审查中，跳过本次${
         source === 'catch-up' ? '补跑' : '触发'
-      }`
+      }`,
     )
     return
   }
@@ -181,7 +179,7 @@ async function executeScheduledReview(
     updateLastScheduledAt.run(project.id)
 
     console.log(
-      `[Scheduler] 项目 ${project.id} 定时审查结束：快照 ${snapshot.id}（${snapshot.status}）`
+      `[Scheduler] 项目 ${project.id} 定时审查结束：快照 ${snapshot.id}（${snapshot.status}）`,
     )
   } catch (err) {
     /* 定时任务里的异常没人接：不 catch 的话就是 unhandled rejection，
@@ -240,9 +238,7 @@ function registerTask(project: ScheduledProject): void {
   const timezone = project.timezone?.trim() || DEFAULT_TIMEZONE
 
   if (!cron.validate(expression)) {
-    console.error(
-      `[Scheduler] 项目 ${project.id} 的 cron 表达式无效，已跳过注册：${expression}`
-    )
+    console.error(`[Scheduler] 项目 ${project.id} 的 cron 表达式无效，已跳过注册：${expression}`)
     return
   }
 
@@ -258,12 +254,12 @@ function registerTask(project: ScheduledProject): void {
            同一个项目并发采两次，只会多出一条重复快照 */
         noOverlap: true,
         name: `project-${project.id}`,
-      }
+      },
     )
 
     tasks.set(project.id, task)
     console.log(
-      `[Scheduler] 项目 ${project.id}（${project.name}）已注册：${expression}，时区 ${timezone}`
+      `[Scheduler] 项目 ${project.id}（${project.name}）已注册：${expression}，时区 ${timezone}`,
     )
   } catch (err) {
     /* 时区名非法时 node-cron 在 schedule() 里直接抛错 */

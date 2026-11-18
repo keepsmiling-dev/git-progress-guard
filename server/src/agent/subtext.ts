@@ -61,9 +61,7 @@ function dayNumber(localText: string): number | null {
   if (!match) return null
 
   const [, year = '', month = '', day = ''] = match
-  return Math.floor(
-    Date.UTC(Number(year), Number(month) - 1, Number(day)) / 86_400_000
-  )
+  return Math.floor(Date.UTC(Number(year), Number(month) - 1, Number(day)) / 86_400_000)
 }
 
 /* 项目时区本地时间 → '今天 08:20' / '昨天 08:20' / '11月2日 08:20'。
@@ -104,7 +102,7 @@ function monthDay(localText: string): string | null {
 function auditSubtext(
   row: AuditRow | undefined,
   timezone: string | null,
-  reference: string
+  reference: string,
 ): string | null {
   if (row === undefined) return null
 
@@ -152,17 +150,11 @@ function collectCommits(pack: EvidencePack): Map<string, CommitEvidence> {
   return commits
 }
 
-function commitSubtext(
-  commit: CommitEvidence | undefined,
-  reference: string
-): string | null {
+function commitSubtext(commit: CommitEvidence | undefined, reference: string): string | null {
   if (commit === undefined) return null
 
   const author = commit.author?.trim() ?? ''
-  const when =
-    commit.committed_at === null
-      ? ''
-      : formatMoment(commit.committed_at, reference)
+  const when = commit.committed_at === null ? '' : formatMoment(commit.committed_at, reference)
 
   if (author !== '' && when !== '') return `${author}，${when}`
   return author !== '' ? author : when === '' ? null : when
@@ -173,7 +165,7 @@ function lookupSubtext(
   value: string,
   pack: EvidencePack,
   commits: Map<string, CommitEvidence>,
-  reference: string
+  reference: string,
 ): string | null {
   const timezone = pack.project_info.timezone
   const id = Number(value)
@@ -182,18 +174,10 @@ function lookupSubtext(
   switch (prefix) {
     case 'task':
       if (!isValidId) return null
-      return auditSubtext(
-        selectTaskAudit.get(id) as AuditRow | undefined,
-        timezone,
-        reference
-      )
+      return auditSubtext(selectTaskAudit.get(id) as AuditRow | undefined, timezone, reference)
     case 'milestone':
       if (!isValidId) return null
-      return auditSubtext(
-        selectMilestoneAudit.get(id) as AuditRow | undefined,
-        timezone,
-        reference
-      )
+      return auditSubtext(selectMilestoneAudit.get(id) as AuditRow | undefined, timezone, reference)
     case 'commit':
       return commitSubtext(commits.get(`commit:${value}`), reference)
     case 'snapshot': {
@@ -217,7 +201,7 @@ function lookupSubtext(
     落库之前：模型看不到也改不了这一列，校验口径不受影响 */
 export function attachEvidenceSubtext(
   evaluation: Evaluation,
-  pack: EvidencePack
+  pack: EvidencePack,
 ): EnrichedEvaluation {
   const reference = pack.meta.generated_at
   const commits = collectCommits(pack)

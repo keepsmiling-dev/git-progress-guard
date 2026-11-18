@@ -31,7 +31,9 @@
               {{ branch.name }}
             </span>
             <span v-if="branch.is_current" class="branch-tag">当前分支</span>
-            <span class="branch-latest">最新提交：{{ latestCommitText(branch.last_commit_time) }}</span>
+            <span class="branch-latest"
+              >最新提交：{{ latestCommitText(branch.last_commit_time) }}</span
+            >
           </div>
         </template>
       </div>
@@ -81,11 +83,7 @@
 
       <div class="card-body">
         <div v-if="dashboardLoading && !dashboard" class="card-state">加载中...</div>
-        <div
-          v-else-if="!dashboard"
-          class="card-state"
-          :title="dashboardError || undefined"
-        >
+        <div v-else-if="!dashboard" class="card-state" :title="dashboardError || undefined">
           暂无数据
         </div>
 
@@ -95,10 +93,9 @@
               <van-icon :name="item.icon" aria-hidden="true" />
             </span>
             <span class="repo-label">{{ item.label }}</span>
-            <span
-              class="repo-value"
-              :class="{ 'repo-value--active': item.active }"
-            >{{ item.value }}</span>
+            <span class="repo-value" :class="{ 'repo-value--active': item.active }">{{
+              item.value
+            }}</span>
           </div>
         </template>
       </div>
@@ -151,9 +148,7 @@ import { getCommitTrend, type TrendDays } from '@/api/trends'
 
 /* ECharts 体积不小（按需引入后仍约 500KB）。只有切到本 Tab 才需要，
    异步加载把它拆成独立 chunk，详情页其他三个 Tab 不用付这份体积 */
-const CommitTrendChart = defineAsyncComponent(
-  () => import('@/components/CommitTrendChart.vue'),
-)
+const CommitTrendChart = defineAsyncComponent(() => import('@/components/CommitTrendChart.vue'))
 
 /* 项目 id 由详情页从路由里取，和别的 Tab 一样由父组件传下来 */
 const props = defineProps<{ projectId: number }>()
@@ -236,9 +231,7 @@ const trendError = ref('')
 
 /* 第一次拿到数据之前显示「加载中」。之后切换 7 / 14 天时保留旧图，
    只让新数据回来时平滑替换——每次都盖一层「加载中」会闪得很难看 */
-const initialTrendLoading = computed(
-  () => trendLoading.value && trendDates.value.length === 0,
-)
+const initialTrendLoading = computed(() => trendLoading.value && trendDates.value.length === 0)
 
 /* 请求序号：连着切 7 → 14 → 7 时，先发的请求可能后回来。
    只认最后一次请求的结果，否则图会停在中途某一档上，和下拉框对不上 */
@@ -294,12 +287,7 @@ interface RepoStat {
   active: boolean
 }
 
-function countStat(
-  icon: string,
-  label: string,
-  count: number | null,
-  unit: string
-): RepoStat {
+function countStat(icon: string, label: string, count: number | null, unit: string): RepoStat {
   /* 未知（最新快照采集失败 / 还没审查过）时不写成 0：
      0 是在说「工作区是干净的」，而那时根本没读到数据 */
   if (count === null) {

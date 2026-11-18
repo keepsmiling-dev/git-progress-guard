@@ -28,10 +28,7 @@
 <script setup lang="ts">
 import { Icon as VanIcon } from 'vant'
 import 'vant/es/icon/style/index'
-import {
-  COMMIT_FILE_STATUS_TEXT,
-  type CommitFile,
-} from '@/components/plan/commitFiles'
+import { COMMIT_FILE_STATUS_TEXT, type CommitFile } from '@/components/plan/commitFiles'
 
 /* 只读展示，不持有状态：展开 / 收起由外层的 Commit 或工作区提示条决定 */
 defineProps<{ files: CommitFile[] }>()
@@ -48,15 +45,11 @@ function hasNoLineStats(file: CommitFile): boolean {
 /* 单边为 0 时同理：一个纯删除的文件不该显示 +0，
    那个 0 会被读成「新增了 0 行」而不是「这一列没有数据」 */
 function additionText(file: CommitFile): string {
-  return file.insertions === null || file.insertions === 0
-    ? '—'
-    : `+${file.insertions}`
+  return file.insertions === null || file.insertions === 0 ? '—' : `+${file.insertions}`
 }
 
 function deletionText(file: CommitFile): string {
-  return file.deletions === null || file.deletions === 0
-    ? '—'
-    : `-${file.deletions}`
+  return file.deletions === null || file.deletions === 0 ? '—' : `-${file.deletions}`
 }
 </script>
 

@@ -41,7 +41,12 @@
           <div class="plan-actions-row">
             <div class="plan-actions-left">
               <button type="button" class="btn btn--ghost" @click="emit('back')">上一步</button>
-              <button type="button" class="btn btn--ghost" :disabled="submitting" @click="emit('next')">
+              <button
+                type="button"
+                class="btn btn--ghost"
+                :disabled="submitting"
+                @click="emit('next')"
+              >
                 跳过
               </button>
             </div>
@@ -92,13 +97,7 @@ import {
   updateMilestone,
   type UpdateMilestoneInput,
 } from '@/api/milestones'
-import {
-  createTask,
-  deleteTask,
-  getTasks,
-  updateTask,
-  type UpdateTaskInput,
-} from '@/api/tasks'
+import { createTask, deleteTask, getTasks, updateTask, type UpdateTaskInput } from '@/api/tasks'
 import Step2MilestoneForm from './Step2MilestoneForm.vue'
 import Step2Preview from './Step2Preview.vue'
 import Step2TaskDialog from './Step2TaskDialog.vue'
@@ -333,16 +332,11 @@ function cancelEdit(): void {
 /* 从右栏删掉一条。已存的要确认一次：点「下一步」之后，
    它和它下面的任务会真的从库里删掉 */
 function removeMilestone(milestone: DraftMilestone): void {
-  if (
-    milestone.id !== null &&
-    !window.confirm('删除后保存会同时删掉它下面的任务，确定删除？')
-  ) {
+  if (milestone.id !== null && !window.confirm('删除后保存会同时删掉它下面的任务，确定删除？')) {
     return
   }
 
-  localMilestones.value = localMilestones.value.filter(
-    (item) => item.tempId !== milestone.tempId,
-  )
+  localMilestones.value = localMilestones.value.filter((item) => item.tempId !== milestone.tempId)
 
   /* 正在编辑的就是被删掉的那条：左栏跟着退回新建状态，
      否则再点「保存修改」会找不到目标 */
@@ -559,11 +553,7 @@ function buildMilestonePatch(
   return patch
 }
 
-async function ensureTask(
-  projectId: number,
-  milestoneId: number,
-  task: DraftTask,
-): Promise<void> {
+async function ensureTask(projectId: number, milestoneId: number, task: DraftTask): Promise<void> {
   if (task.id !== null) {
     const snapshot = taskSnapshots.get(task.id)
     const patch: UpdateTaskInput = buildTaskPatch(snapshot, task)
@@ -597,10 +587,7 @@ async function ensureTask(
   task.id = created.id
 }
 
-function buildTaskPatch(
-  snapshot: TaskSnapshot | undefined,
-  task: DraftTask,
-): UpdateTaskInput {
+function buildTaskPatch(snapshot: TaskSnapshot | undefined, task: DraftTask): UpdateTaskInput {
   if (!snapshot) {
     return {
       title: task.title,
@@ -676,7 +663,7 @@ function buildTaskPatch(
   align-items: center;
   gap: 8px;
 }
-.plan-actions-left{
+.plan-actions-left {
   display: flex;
   gap: 6px;
 }

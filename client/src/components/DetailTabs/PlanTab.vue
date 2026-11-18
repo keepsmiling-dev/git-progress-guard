@@ -21,17 +21,13 @@
           <div v-else class="milestone-inner">
             <!-- 当前里程碑：第一个 in_progress 的。没有就不编一个，
                  只留一行说明——「没有」和「还没加载出来」是两回事 -->
-            <div v-if="currentMilestone === null" class="milestone-empty">
-              暂无进行中的里程碑。
-            </div>
+            <div v-if="currentMilestone === null" class="milestone-empty">暂无进行中的里程碑。</div>
             <div v-else class="milestone-head">
               <div class="milestone-title-line">
                 <span class="milestone-title">{{ currentMilestone.title }}</span>
                 <span class="tag tag--in_progress">进行中</span>
               </div>
-              <div class="milestone-due">
-                目标日期：{{ currentMilestone.due_date ?? '—' }}
-              </div>
+              <div class="milestone-due">目标日期：{{ currentMilestone.due_date ?? '—' }}</div>
             </div>
 
             <!-- 总体进度条：左边蓝色填充，右边「已完成 / 总数」。
@@ -50,8 +46,12 @@
               <div v-for="row in milestoneRows" :key="row.id" class="milestone-row">
                 <span class="milestone-row-title">{{ row.title }}</span>
                 <span class="milestone-row-meta">
-                  <span class="milestone-row-count">{{ row.doneCount }} / {{ row.totalCount }}</span>
-                  <span class="tag" :class="`tag--${row.status}`">{{ statusLabel(row.status) }}</span>
+                  <span class="milestone-row-count"
+                    >{{ row.doneCount }} / {{ row.totalCount }}</span
+                  >
+                  <span class="tag" :class="`tag--${row.status}`">{{
+                    statusLabel(row.status)
+                  }}</span>
                 </span>
               </div>
             </div>
@@ -79,7 +79,9 @@
               </span>
               <span class="task-meta">
                 <span class="task-due">{{ task.due_date ?? '—' }}</span>
-                <span class="tag" :class="`tag--${task.status}`">{{ statusLabel(task.status) }}</span>
+                <span class="tag" :class="`tag--${task.status}`">{{
+                  statusLabel(task.status)
+                }}</span>
               </span>
             </div>
           </div>
@@ -207,9 +209,7 @@ function statusLabel(status: string): string {
    所有下面的计数都从这一份有效任务里出，口径只有这一处 */
 const validTasks = computed(() => props.tasks.filter((task) => task.status !== 'cancelled'))
 
-const doneCount = computed(
-  () => validTasks.value.filter((task) => task.status === 'done').length,
-)
+const doneCount = computed(() => validTasks.value.filter((task) => task.status === 'done').length)
 
 const inProgressCount = computed(
   () => validTasks.value.filter((task) => task.status === 'in_progress').length,

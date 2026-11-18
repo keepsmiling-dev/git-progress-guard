@@ -57,7 +57,7 @@ router.post('/:projectId/review', async (req, res) => {
 })
 
 /* ---------- 单次报告的 AI 结论 ---------- */
-  
+
 /* reviews 表的一行。JSON 列同样写成 string 而不是数组，
    让「忘了 parse」在类型上过不去（见 utils/response.ts 的同一约定）。
 
@@ -96,17 +96,16 @@ interface ReviewRow {
 
 /* 对外的形状：JSON 列还原成结构，字段类型直接取 Evaluation，
    不在这里手抄一份——契约改字段时（Agent设计规范 3.2）这边跟着变 */
-interface ReviewResponse
-  extends Omit<
-    ReviewRow,
-    | 'evidence'
-    | 'risks'
-    | 'summary_advice'
-    | 'action_items'
-    | 'next_actions'
-    | 'confidence'
-    | 'data_scope'
-  > {
+interface ReviewResponse extends Omit<
+  ReviewRow,
+  | 'evidence'
+  | 'risks'
+  | 'summary_advice'
+  | 'action_items'
+  | 'next_actions'
+  | 'confidence'
+  | 'data_scope'
+> {
   evidence: StoredEvidenceItem[] | null
   risks: Evaluation['risks'] | null
   /* v3.0 起 summary_advice 是字符串列，不是 JSON */
@@ -144,7 +143,7 @@ function parseJsonColumn<T>(raw: string | null): T | null {
    导出接口也走这一个函数：回退规则只写一遍，报告页和导出的 .md
    不会出现「页面有行动项、文件里没有」这种对不上的情况 */
 function parseActionItems(
-  row: Pick<ReviewRow, 'action_items' | 'next_actions'>
+  row: Pick<ReviewRow, 'action_items' | 'next_actions'>,
 ): Evaluation['action_items'] | null {
   return (
     parseJsonColumn<Evaluation['action_items']>(row.action_items) ??
@@ -152,11 +151,7 @@ function parseActionItems(
   )
 }
 
-function toReviewResponse(
-  row: ReviewRow,
-  leaf: ReviewLeaf,
-  projectName: string
-): ReviewResponse {
+function toReviewResponse(row: ReviewRow, leaf: ReviewLeaf, projectName: string): ReviewResponse {
   /* next_actions 只用于回退，不对外返回：拆出来是为了让 ...rest 里没有它 */
   const { next_actions: _legacyActions, ...rest } = row
 
@@ -177,7 +172,7 @@ function toReviewResponse(
 /* 快照必须属于这个项目：光按 snapshot_id 查会让 A 项目的报告页
    读到 B 项目挂在同一条快照上的结论，前端看不出串了 */
 const selectSnapshotInProject = db.prepare(
-  'SELECT id FROM snapshots WHERE id = ? AND project_id = ?'
+  'SELECT id FROM snapshots WHERE id = ? AND project_id = ?',
 )
 
 /* 一次快照可能有多条 reviews（重试、调试接口、反馈重评都会再插一行），
@@ -245,9 +240,7 @@ function findLatestLeaf(row: ReviewRow, projectId: number): ReviewLeaf {
   let current: ReviewLeaf = { id: row.id, snapshot_id: row.snapshot_id }
 
   for (;;) {
-    const child = selectLatestChild.get(current.id, projectId) as
-      | ReviewLeaf
-      | undefined
+    const child = selectLatestChild.get(current.id, projectId) as ReviewLeaf | undefined
 
     if (child === undefined || visited.has(child.id)) return current
 
@@ -263,7 +256,7 @@ function sendReview(
   req: Request,
   res: Response,
   snapshotId: number,
-  project: { id: number; name: string }
+  project: { id: number; name: string },
 ): void {
   /* 只认 reviewId（请求侧 camelCase，CLAUDE.md 第八节）。
      非法值回 400：静默退回「最新一条」会让链接看着能点、打开的是另一份
@@ -281,9 +274,7 @@ function sendReview(
     const row =
       reviewId === null
         ? (selectLatestReview.get(snapshotId) as ReviewRow | undefined)
-        : (selectReviewById.get(reviewId, snapshotId, project.id) as
-            | ReviewRow
-            | undefined)
+        : (selectReviewById.get(reviewId, snapshotId, project.id) as ReviewRow | undefined)
 
     /* 指定了 reviewId 却查不到：不是「还没评估过」，是那个版本不存在 /
        不属于这条快照。回 404，不退回最新一条——退回等于把「打开 A」
@@ -299,11 +290,7 @@ function sendReview(
 
        有评估时顺带把「这条链的最新版」算好一起发出去：前端的
        「历史版本 / 最新版本」两套 UI 都只认 latest_leaf_review_id 一个字段 */
-    res.json(
-      row
-        ? toReviewResponse(row, findLatestLeaf(row, project.id), project.name)
-        : null
-    )
+    res.json(row ? toReviewResponse(row, findLatestLeaf(row, project.id), project.name) : null)
   } catch (err) {
     console.error('GET snapshot review failed:', {
       snapshotId,
@@ -325,10 +312,7 @@ router.get('/:projectId/snapshots/:snapshotId/review', (req, res) => {
   if (!project) return
 
   const snapshotId = parseId(req.params.snapshotId)
-  if (
-    snapshotId === null ||
-    !selectSnapshotInProject.get(snapshotId, project.id)
-  ) {
+  if (snapshotId === null || !selectSnapshotInProject.get(snapshotId, project.id)) {
     res.status(404).json({ error: '快照不存在' })
     return
   }
@@ -446,9 +430,7 @@ snapshotReportsRouter.get('/:snapshotId/review', (req, res) => {
   const snapshot =
     snapshotId === null
       ? undefined
-      : (selectSnapshotProject.get(snapshotId) as
-          | SnapshotProjectRow
-          | undefined)
+      : (selectSnapshotProject.get(snapshotId) as SnapshotProjectRow | undefined)
 
   if (snapshotId === null || snapshot === undefined) {
     res.status(404).json({ error: '快照不存在' })
@@ -544,9 +526,7 @@ reviewExportRouter.get('/:id/export', (req, res) => {
   }
 
   try {
-    const row = selectReviewForExport.get(reviewId) as
-      | ExportReviewRow
-      | undefined
+    const row = selectReviewForExport.get(reviewId) as ExportReviewRow | undefined
 
     if (row === undefined) {
       res.status(404).json({ error: '报告不存在' })
@@ -556,14 +536,11 @@ reviewExportRouter.get('/:id/export', (req, res) => {
     const markdown = formatReviewToMarkdown(
       toMarkdownReview(row),
       row.project_name,
-      row.project_timezone
+      row.project_timezone,
     )
 
     res.setHeader('Content-Type', 'text/markdown; charset=utf-8')
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="review-${row.id}.md"`
-    )
+    res.setHeader('Content-Disposition', `attachment; filename="review-${row.id}.md"`)
     res.send(markdown)
   } catch (err) {
     console.error('GET /api/reviews/:id/export failed:', err)

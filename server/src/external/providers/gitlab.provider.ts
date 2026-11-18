@@ -116,8 +116,7 @@ export class GitlabProvider implements IExternalProvider {
       /* visibility 三档：public / internal / private。
          internal 只对本实例的登录用户开放，对「私有」这个判断来说
          和 private 归到一起，不能算公开仓库 */
-      private:
-        payload.visibility === 'private' || payload.visibility === 'internal',
+      private: payload.visibility === 'private' || payload.visibility === 'internal',
     }
   }
 
@@ -128,11 +127,7 @@ export class GitlabProvider implements IExternalProvider {
      GitLab 的 state 是 opened / closed / merged，作者在 author.username，
      链接在 web_url。ci_status 不采集（逐 MR 查 pipeline 是 N+1 次请求），
      填 'none' 表示未知。 */
-  async fetchPullRequests(
-    owner: string,
-    repo: string,
-    limit: number
-  ): Promise<ExternalPR[]> {
+  async fetchPullRequests(owner: string, repo: string, limit: number): Promise<ExternalPR[]> {
     const cleanOwner = owner.trim()
     const cleanRepo = repo.trim()
     const perPage = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
@@ -145,7 +140,7 @@ export class GitlabProvider implements IExternalProvider {
     const projectPath = encodeURIComponent(`${cleanOwner}/${cleanRepo}`)
     const result = await this.get(
       `/projects/${projectPath}/merge_requests` +
-        `?state=all&order_by=updated_at&sort=desc&per_page=${perPage}`
+        `?state=all&order_by=updated_at&sort=desc&per_page=${perPage}`,
     )
     if (!result.ok) {
       if (result.status === 401 || result.status === 404) {
@@ -222,7 +217,7 @@ export class GitlabProvider implements IExternalProvider {
     owner: string,
     repo: string,
     page: number,
-    perPage: number
+    perPage: number,
   ): Promise<PullRequestPage> {
     const cleanOwner = owner.trim()
     const cleanRepo = repo.trim()
@@ -240,7 +235,7 @@ export class GitlabProvider implements IExternalProvider {
     const result = await this.get(
       `/projects/${projectPath}/merge_requests` +
         `?state=all&order_by=updated_at&sort=desc` +
-        `&page=${safePage}&per_page=${safePerPage}`
+        `&page=${safePage}&per_page=${safePerPage}`,
     )
     if (!result.ok) {
       if (result.status === 401 || result.status === 404) {

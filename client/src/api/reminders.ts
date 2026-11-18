@@ -64,19 +64,14 @@ export interface ReminderQuery {
 }
 
 /* GET /api/projects/:projectId/reminders?status=&keyword=&timeRange= */
-export function getReminders(
-  projectId: number,
-  query: ReminderQuery = {},
-): Promise<ReminderList> {
+export function getReminders(projectId: number, query: ReminderQuery = {}): Promise<ReminderList> {
   const params = new URLSearchParams()
   if (query.status) params.set('status', query.status)
   if (query.keyword?.trim()) params.set('keyword', query.keyword.trim())
   if (query.timeRange) params.set('timeRange', query.timeRange)
 
   const search = params.toString()
-  return request<ReminderList>(
-    `${BASE_URL}/${projectId}/reminders${search ? `?${search}` : ''}`,
-  )
+  return request<ReminderList>(`${BASE_URL}/${projectId}/reminders${search ? `?${search}` : ''}`)
 }
 
 /* 单条标记已处理。响应是更新后的提醒行；
@@ -92,9 +87,7 @@ export function revertReminder(id: number): Promise<Reminder> {
 
 /* 批量标记已处理。返回实际被改动的行数：
    选中的行里可能有的已经被别处处理过，updated 会小于 ids.length */
-export function batchResolveReminders(
-  ids: number[],
-): Promise<{ updated: number }> {
+export function batchResolveReminders(ids: number[]): Promise<{ updated: number }> {
   return request<{ updated: number }>(`${ACTIONS_URL}/batch-resolve`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -103,9 +96,7 @@ export function batchResolveReminders(
 }
 
 /* 把该项目所有待处理提醒标记为已处理 */
-export function markAllRemindersRead(
-  projectId: number,
-): Promise<{ updated: number }> {
+export function markAllRemindersRead(projectId: number): Promise<{ updated: number }> {
   return request<{ updated: number }>(`${ACTIONS_URL}/mark-all-read`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

@@ -41,7 +41,5 @@ interface TaskWeightAggregate {
 export function calcCompletionRate(projectId: number): number {
   const agg = selectTaskWeights.get(projectId) as TaskWeightAggregate
 
-  return agg.valid_weight > 0
-    ? Math.round((agg.done_weight / agg.valid_weight) * 100)
-    : 0
+  return agg.valid_weight > 0 ? Math.round((agg.done_weight / agg.valid_weight) * 100) : 0
 }

@@ -59,10 +59,7 @@
     <!-- ---------- 置顶：尚未提交的本地变更 ---------- -->
     <!-- 吸顶：往下翻提交时这一条一直在，回答「现在工作区干不干净」。
          没有未提交内容时换成一条绿色提示，不给展开箭头 -->
-    <section
-      v-if="ready && uncommitted !== null && uncommitted.total > 0"
-      class="working-changes"
-    >
+    <section v-if="ready && uncommitted !== null && uncommitted.total > 0" class="working-changes">
       <button
         type="button"
         class="working-head"
@@ -74,9 +71,7 @@
         </span>
 
         <span class="working-title-wrap">
-          <span class="working-title">
-            尚未提交的本地变更 ({{ uncommitted.total }} 个文件)
-          </span>
+          <span class="working-title"> 尚未提交的本地变更 ({{ uncommitted.total }} 个文件) </span>
           <span class="working-sub">{{ workingBreakdown }}</span>
         </span>
 
@@ -170,7 +165,9 @@
                     </span>
                     <svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true">
                       <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-                      <path d="M10.5 5.5v-2A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" />
+                      <path
+                        d="M10.5 5.5v-2A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"
+                      />
                     </svg>
                   </button>
                 </div>
@@ -200,7 +197,6 @@
         </article>
       </section>
     </div>
-
   </div>
 </template>
 
@@ -351,15 +347,10 @@ const allRows = computed<CommitRow[]>(() => {
   const term = keyword.value.trim().toLowerCase()
 
   return commits.value
-    .filter(
-      (commit) => selectedAuthor.value === '' || commit.author === selectedAuthor.value,
-    )
+    .filter((commit) => selectedAuthor.value === '' || commit.author === selectedAuthor.value)
     .filter((commit) => {
       if (term === '') return true
-      return (
-        commit.message.toLowerCase().includes(term) ||
-        commit.hash.toLowerCase().includes(term)
-      )
+      return commit.message.toLowerCase().includes(term) || commit.hash.toLowerCase().includes(term)
     })
     .map((commit) => {
       const files = toCommitFiles(commit.files)
@@ -419,11 +410,7 @@ const groups = computed<CommitGroup[]>(() => {
   return result
 })
 
-function groupLabel(
-  local: ZoneDateTime,
-  todayTick: number,
-  currentYear: number,
-): string {
+function groupLabel(local: ZoneDateTime, todayTick: number, currentYear: number): string {
   const diff = Math.round((todayTick - calendarDay(local)) / 86_400_000)
   /* 今天 / 昨天后面带上具体日期：写在轴上的是一个日期节点，
      只说「今天」会浪费掉这一行本可以交代的信息 */
@@ -1223,10 +1210,9 @@ async function refresh(): Promise<void> {
 }
 </style>
 
-/* Toast 是 teleport 到 body 上的，这一段不写 scoped。
-   外观和 GitView 的 review-toast 同一套：白底细边框，
-   不跟 Vant 默认的深色块——系统里没有一处深色浮层。
-   选择器写两个类，避免和 Vant 的 .van-toast 拼样式注入顺序 */
+/* Toast 是 teleport 到 body 上的，这一段不写 scoped。 外观和 GitView 的 review-toast
+同一套：白底细边框， 不跟 Vant 默认的深色块——系统里没有一处深色浮层。 选择器写两个类，避免和 Vant 的
+.van-toast 拼样式注入顺序 */
 <style lang="scss">
 @use '@/styles/variables' as *;
 

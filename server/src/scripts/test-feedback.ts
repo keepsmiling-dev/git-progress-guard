@@ -82,7 +82,8 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 
 /* 反馈里不能出现「已结合用户反馈」这类复述——那是界面该表达的事。
    只拦明确的复述句式，不拦「外部接口」这类正常业务词 */
-const FILLER = /已结合.{0,8}反馈|结合了.{0,8}(用户|您)的?(反馈|解释|说明)|根据(您|用户)的?(解释|说明|反馈)|参考了?.{0,8}(反馈|解释|纠错)|采纳了?.{0,8}(反馈|解释)/
+const FILLER =
+  /已结合.{0,8}反馈|结合了.{0,8}(用户|您)的?(反馈|解释|说明)|根据(您|用户)的?(解释|说明|反馈)|参考了?.{0,8}(反馈|解释|纠错)|采纳了?.{0,8}(反馈|解释)/
 
 function textsOf(review: ReviewDto): string[] {
   return [
@@ -96,7 +97,7 @@ function printReview(label: string, review: ReviewDto): void {
   console.log(`${label}（review ${review.id} / 快照 ${review.snapshot_id}）`)
   console.log(`  trigger_type：${review.trigger_type}`)
   console.log(
-    `  parent：${review.parent_review_id ?? '—'}（快照 ${review.parent_snapshot_id ?? '—'}）`
+    `  parent：${review.parent_review_id ?? '—'}（快照 ${review.parent_snapshot_id ?? '—'}）`,
   )
   console.log(`  ai_status：${review.ai_status ?? '—'}`)
   console.log(`  title：${review.title ?? '—'}`)
@@ -107,9 +108,7 @@ function printReview(label: string, review: ReviewDto): void {
     console.log('    （空）')
   } else {
     for (const risk of review.risks ?? []) {
-      console.log(
-        `    - [${risk.severity}] ${risk.description}｜trigger：${risk.trigger}`
-      )
+      console.log(`    - [${risk.severity}] ${risk.description}｜trigger：${risk.trigger}`)
     }
   }
 }
@@ -140,16 +139,13 @@ async function main(): Promise<void> {
   try {
     // ---------- 1. 正常评估（报告 A） ----------
     stage('1. 手动审查（生成报告 A）')
-    const snapshot = await http<{ id: number; status: string }>(
-      `/${projectId}/review`,
-      { method: 'POST' }
-    )
+    const snapshot = await http<{ id: number; status: string }>(`/${projectId}/review`, {
+      method: 'POST',
+    })
     console.log(`快照 ${snapshot.id}：${snapshot.status}`)
     check(snapshot.status === 'success', '采集成功')
 
-    const a = await http<ReviewDto>(
-      `/${projectId}/snapshots/${snapshot.id}/review`
-    )
+    const a = await http<ReviewDto>(`/${projectId}/snapshots/${snapshot.id}/review`)
     check(a !== null, '报告 A 已生成')
     check(a.trigger_type === 'manual', 'A 的 trigger_type 是 manual')
     printReview('报告 A', a)
@@ -162,63 +158,51 @@ async function main(): Promise<void> {
     console.log(`反馈内容：${feedback}`)
     console.log(`${YELLOW}⏳ 同步等待一次模型调用…${RESET}`)
 
-    const correction = await http<CorrectionDto>(
-      `/${projectId}/corrections`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: feedback, reviewId: a.id }),
-      }
-    )
+    const correction = await http<CorrectionDto>(`/${projectId}/corrections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: feedback, reviewId: a.id }),
+    })
     console.log(`纠错 ${correction.id} 已落库`)
     check(
       correction.review_id === a.id,
       '纠错行记录了自己挂在报告 A 上',
-      String(correction.review_id)
+      String(correction.review_id),
     )
     check(correction.new_review_id !== null, '返回了新报告的 new_review_id')
     check(correction.new_snapshot_id !== null, '返回了新报告挂的快照')
 
-    if (
-      correction.new_review_id === null ||
-      correction.new_snapshot_id === null
-    ) {
+    if (correction.new_review_id === null || correction.new_snapshot_id === null) {
       throw new Error('没有生成新报告，后续检查无法执行')
     }
 
     // ---------- 3. 新报告 B ----------
     stage('3. 新报告 B（trigger_type = feedback）')
     const b = await http<ReviewDto>(
-      `/${projectId}/snapshots/${correction.new_snapshot_id}/review?reviewId=${correction.new_review_id}`
+      `/${projectId}/snapshots/${correction.new_snapshot_id}/review?reviewId=${correction.new_review_id}`,
     )
     printReview('报告 B', b)
 
     check(b.id !== a.id, 'B 是新增的一行，不是改写 A')
     check(b.trigger_type === 'feedback', 'B 的 trigger_type 是 feedback')
     check(b.parent_review_id === a.id, 'B 的 parent_review_id 指向 A')
-    check(
-      b.parent_snapshot_id === a.snapshot_id,
-      'B 的 parent_snapshot_id 指向 A 的快照'
-    )
+    check(b.parent_snapshot_id === a.snapshot_id, 'B 的 parent_snapshot_id 指向 A 的快照')
 
     /* 不带 reviewId 时取最新一条：刚生成的 B 应该就是它。
        这条路径是报告页默认打开的入口 */
     const latest = await http<ReviewDto>(
-      `/${projectId}/snapshots/${correction.new_snapshot_id}/review`
+      `/${projectId}/snapshots/${correction.new_snapshot_id}/review`,
     )
     check(latest.id === b.id, '默认取最新一条时拿到的是 B')
 
     // ---------- 4. 历史未被覆盖 ----------
     stage('4. 历史保留：A 仍可按 id 读回')
     const aAgain = await http<ReviewDto>(
-      `/${projectId}/snapshots/${a.snapshot_id}/review?reviewId=${a.id}`
+      `/${projectId}/snapshots/${a.snapshot_id}/review?reviewId=${a.id}`,
     )
     check(aAgain.title === a.title, 'A 的 title 未被改写')
     check(aAgain.summary === a.summary, 'A 的 summary 未被改写')
-    check(
-      aAgain.trigger_type === 'manual',
-      'A 的 trigger_type 仍是 manual'
-    )
+    check(aAgain.trigger_type === 'manual', 'A 的 trigger_type 仍是 manual')
 
     // ---------- 5. Prompt 策略 ----------
     stage('5. Prompt 策略：无废话 + 采纳解释')
@@ -226,19 +210,19 @@ async function main(): Promise<void> {
     check(
       fillerTexts.length === 0,
       'B 的文本里没有「已结合用户反馈」这类废话',
-      fillerTexts.join(' / ')
+      fillerTexts.join(' / '),
     )
 
     /* 采纳解释是语义判断，脚本只给信号不硬判：
        「外部接口」出现在 summary 或某条 risk.trigger 里，说明模型把原因写进去了 */
     const adopted = textsOf(b).some(
-      (text) => text.includes('外部接口') || text.includes('等待') || text.includes('依赖')
+      (text) => text.includes('外部接口') || text.includes('等待') || text.includes('依赖'),
     )
     if (adopted) {
       console.log(`${GREEN}✓${RESET} B 的文本里提到了外部依赖（目视确认风险是否已降级）`)
     } else {
       console.log(
-        `${YELLOW}⚠${RESET} B 的文本没提外部依赖，请人工看上面的 risks 是否仍按「停滞」硬判`
+        `${YELLOW}⚠${RESET} B 的文本没提外部依赖，请人工看上面的 risks 是否仍按「停滞」硬判`,
       )
     }
 
@@ -246,11 +230,9 @@ async function main(): Promise<void> {
     if (failures === 0) {
       console.log(`${GREEN}全部硬性检查通过。${RESET}`)
       console.log(
-        `报告页地址：/report/${correction.new_snapshot_id}?review=${correction.new_review_id}`
+        `报告页地址：/report/${correction.new_snapshot_id}?review=${correction.new_review_id}`,
       )
-      console.log(
-        `上一版地址：/report/${a.snapshot_id}?review=${a.id}`
-      )
+      console.log(`上一版地址：/report/${a.snapshot_id}?review=${a.id}`)
     } else {
       console.error(`${RED}${failures} 项检查未通过。${RESET}`)
     }
@@ -263,9 +245,7 @@ async function main(): Promise<void> {
 
 main()
   .catch((err: unknown) => {
-    console.error(
-      `\n${RED}✗ ${err instanceof Error ? err.message : String(err)}${RESET}`
-    )
+    console.error(`\n${RED}✗ ${err instanceof Error ? err.message : String(err)}${RESET}`)
     process.exitCode = 1
   })
   .finally(() => {

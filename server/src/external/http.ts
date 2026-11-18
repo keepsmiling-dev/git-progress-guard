@@ -56,10 +56,7 @@ export function describeHttpError(status: number, statusText: string): string {
    headers 由调用方给全（鉴权、Accept、User-Agent 各平台不同）。
    注意：Gitee 把 Token 放在 query 里，url 可能带敏感参数——本函数不打印
    url，错误信息也只带状态码，不要把 url 拼进日志。 */
-export async function fetchJson(
-  url: string,
-  headers: Record<string, string>
-): Promise<ApiResult> {
+export async function fetchJson(url: string, headers: Record<string, string>): Promise<ApiResult> {
   try {
     const res = await fetch(url, {
       method: 'GET',

@@ -2,21 +2,11 @@ import { db } from '../db'
 import { parseCommitLine } from '../git/commitLine'
 import type { ChangedFileStat } from '../git/collector'
 import { redactSensitiveData } from '../security/redact'
-import {
-  computeSnapshotDiff,
-  selectTasksCompletedBetween,
-} from '../utils/diffs'
+import { computeSnapshotDiff, selectTasksCompletedBetween } from '../utils/diffs'
 import { listPendingReminderEvidence } from '../utils/reminders'
 import { getLatestSnapshot } from '../utils/snapshots'
 import { calcCompletionRate } from '../utils/stats'
-import {
-  daysUntil,
-  localNowIn,
-  parseUtcText,
-  todayIn,
-  toLocalIn,
-  utcNowText,
-} from '../utils/time'
+import { daysUntil, localNowIn, parseUtcText, todayIn, toLocalIn, utcNowText } from '../utils/time'
 import type { SnapshotRow } from '../utils/response'
 import type { ExternalSnapshotData } from '../external/types'
 import type { ReviewTrigger } from '../utils/review'
@@ -169,7 +159,7 @@ const selectRecentCorrections = db.prepare(`
 `)
 
 const countCorrections = db.prepare(
-  'SELECT COUNT(*) AS count FROM corrections WHERE project_id = ?'
+  'SELECT COUNT(*) AS count FROM corrections WHERE project_id = ?',
 )
 
 /* 超过上限要能诊断（规范 2.5），但被截断的数量不进 pack：
@@ -180,13 +170,13 @@ function warnIfTruncated(
   returned: number,
   limit: number,
   total: () => number,
-  projectId: number
+  projectId: number,
 ): void {
   if (returned < limit) return
   const count = total()
   if (count <= limit) return
   console.log(
-    `[Agent] 项目 ${projectId} 的${label}共 ${count} 条，Evidence Pack 只带前 ${limit} 条`
+    `[Agent] 项目 ${projectId} 的${label}共 ${count} 条，Evidence Pack 只带前 ${limit} 条`,
   )
 }
 
@@ -198,10 +188,7 @@ function warnIfTruncated(
 
    committed_at 从采集时的 UTC 文本转成项目时区本地时间——包里所有时间
    必须是同一个坐标（铁律 9）。旧快照那批行没有作者和时间，给 null */
-function toCommitEvidence(
-  line: string,
-  timezone: string | null
-): CommitEvidence {
+function toCommitEvidence(line: string, timezone: string | null): CommitEvidence {
   const parsed = parseCommitLine(line)
   const key = parsed.hash.slice(0, 7)
   return {
@@ -210,9 +197,7 @@ function toCommitEvidence(
     subject: parsed.subject,
     author: parsed.author,
     committed_at:
-      parsed.committedAtUtc === null
-        ? null
-        : toLocalIn(timezone, parsed.committedAtUtc),
+      parsed.committedAtUtc === null ? null : toLocalIn(timezone, parsed.committedAtUtc),
   }
 }
 
@@ -229,9 +214,7 @@ function parseJsonLines(raw: string | null): string[] | null {
    逐文件的增删行数只服务界面，不发给模型。
    老快照这一列是 NULL，返回 null 而不是 0——0 是在说「确实比上次提交
    多了/少了 0 行」，和「当时没统计」不是一回事（规范 2.6） */
-function toChangedLines(
-  raw: string | null
-): { insertions: number; deletions: number } | null {
+function toChangedLines(raw: string | null): { insertions: number; deletions: number } | null {
   if (raw === null) return null
 
   const stats = JSON.parse(raw) as ChangedFileStat[]
@@ -251,10 +234,7 @@ function toChangedLines(
    提交证据只能来自 diff.commits_added，口径唯一。
 
    captured_at 转成项目时区再发：包里的时间只有一个坐标（见 toLocalIn） */
-function toSnapshotEvidence(
-  row: SnapshotRow,
-  timezone: string | null
-): SnapshotEvidence {
+function toSnapshotEvidence(row: SnapshotRow, timezone: string | null): SnapshotEvidence {
   const changedFiles = parseJsonLines(row.changed_files)
 
   return {
@@ -275,10 +255,7 @@ function toSnapshotEvidence(
    库里存的 external_data 是 UTC ISO，出口统一转成项目时区（铁律 9）。
    source_id 用 pr:<platform>:<number>：编号只在平台内唯一，
    不带平台时两个仓库的 #12 会撞成同一条证据 */
-function toExternalEvidence(
-  row: SnapshotRow,
-  timezone: string | null
-): ExternalEvidence | null {
+function toExternalEvidence(row: SnapshotRow, timezone: string | null): ExternalEvidence | null {
   if (row.external_data === null) return null
 
   const data = JSON.parse(row.external_data) as ExternalSnapshotData
@@ -296,8 +273,7 @@ function toExternalEvidence(
       author: pr.author,
       created_at: toLocalIn(timezone, pr.created_at),
       updated_at: toLocalIn(timezone, pr.updated_at),
-      merged_at:
-        pr.merged_at === null ? null : toLocalIn(timezone, pr.merged_at),
+      merged_at: pr.merged_at === null ? null : toLocalIn(timezone, pr.merged_at),
     })),
   }
 }
@@ -310,7 +286,7 @@ function toExternalEvidence(
    和 review_window 一样，两端的 captured_at 都换成项目时区的本地时间 */
 function toDiffEvidence(
   diff: ReturnType<typeof computeSnapshotDiff>,
-  timezone: string | null
+  timezone: string | null,
 ): SnapshotDiffEvidence {
   const from: SnapshotDiffEvidence['from'] = diff.previous
     ? {
@@ -364,20 +340,16 @@ function toPlanMilestones(
   projectId: number,
   today: string,
   timezone: string | null,
-  taskCounts: Map<number, MilestoneTaskCounts>
+  taskCounts: Map<number, MilestoneTaskCounts>,
 ): PlanMilestone[] {
-  const rows = selectPendingMilestones.all(
-    projectId,
-    MILESTONE_LIMIT
-  ) as MilestoneRow[]
+  const rows = selectPendingMilestones.all(projectId, MILESTONE_LIMIT) as MilestoneRow[]
 
   warnIfTruncated(
     '未完成里程碑',
     rows.length,
     MILESTONE_LIMIT,
-    () =>
-      (countPendingMilestones.get(projectId) as { count: number }).count,
-    projectId
+    () => (countPendingMilestones.get(projectId) as { count: number }).count,
+    projectId,
   )
 
   return rows.map((row) => {
@@ -391,15 +363,11 @@ function toPlanMilestones(
       /* 状态白名单在写入端（routes/milestones.ts），这里只做类型收窄 */
       status: row.status as MilestoneStatus,
       due_date: row.due_date,
-      days_left:
-        row.due_date === null ? null : daysUntil(today, row.due_date),
+      days_left: row.due_date === null ? null : daysUntil(today, row.due_date),
       done_criteria: row.done_criteria,
       /* 这个数组只装未完成里程碑，正常是 null；万一库里状态被手工改过
          而完成时刻没清，也照实转成本地时间，不丢数据 */
-      completed_at:
-        row.completed_at === null
-          ? null
-          : toLocalIn(timezone, row.completed_at),
+      completed_at: row.completed_at === null ? null : toLocalIn(timezone, row.completed_at),
       updated_at: toLocalIn(timezone, row.updated_at),
       ...counts,
     }
@@ -472,28 +440,19 @@ function computePlanStats(rows: TaskWithDays[]): PlanStats {
    补到 FOCUS_FALLBACK_TARGET 条，让模型有素材可盘，而不是对着 stats 编。
    没有 due_date 的不补：没有期限谈不上「最近到期」，补进来只是随机的几条，
    反而给了模型一个假重点 */
-export function selectFocusTasks(
-  rows: TaskWithDays[],
-  projectId: number
-): TaskWithDays[] {
+export function selectFocusTasks(rows: TaskWithDays[], projectId: number): TaskWithDays[] {
   const overdue = rows
-    .filter(
-      (row) => row.status !== 'done' && row.days_left !== null && row.days_left < 0
-    )
+    .filter((row) => row.status !== 'done' && row.days_left !== null && row.days_left < 0)
     .sort(compareByDueDate)
-  const blocked = rows
-    .filter((row) => row.status === 'blocked')
-    .sort(compareByDueDate)
-  const inProgress = rows
-    .filter((row) => row.status === 'in_progress')
-    .sort(compareByDueDate)
+  const blocked = rows.filter((row) => row.status === 'blocked').sort(compareByDueDate)
+  const inProgress = rows.filter((row) => row.status === 'in_progress').sort(compareByDueDate)
   const upcoming = rows
     .filter(
       (row) =>
         row.status === 'not_started' &&
         row.days_left !== null &&
         row.days_left >= 0 &&
-        row.days_left <= FOCUS_UPCOMING_DAYS
+        row.days_left <= FOCUS_UPCOMING_DAYS,
     )
     .sort(compareByDueDate)
 
@@ -533,7 +492,7 @@ export function selectFocusTasks(
   const open = rows.filter((row) => row.status !== 'done').length
   if (open > picked.length) {
     console.log(
-      `[Agent] 项目 ${projectId} 的未结束任务共 ${open} 条，核心任务只带 ${picked.length} 条`
+      `[Agent] 项目 ${projectId} 的未结束任务共 ${open} 条，核心任务只带 ${picked.length} 条`,
     )
   }
 
@@ -544,8 +503,7 @@ function toPlanTask(row: TaskWithDays, timezone: string | null): PlanTask {
   return {
     source_id: `task:${row.id}`,
     /* 里程碑被删后任务的 milestone_id 会置 NULL（db.ts），这里跟着是 null */
-    milestone_id:
-      row.milestone_id === null ? null : `milestone:${row.milestone_id}`,
+    milestone_id: row.milestone_id === null ? null : `milestone:${row.milestone_id}`,
     title: row.title,
     status: row.status as TaskStatus,
     weight: row.weight,
@@ -562,9 +520,7 @@ function toPlanTask(row: TaskWithDays, timezone: string | null): PlanTask {
    必须按全量 rows 算，不能按漏斗筛出的 picked 算：done 的任务一条都进不了
    漏斗，按子集数出来的「未开始 = 全部」正是要修的 bug。
    milestone_id 为 NULL 的任务（里程碑被删后置空）只进大盘 stats，不归属任何里程碑 */
-function computeMilestoneCounts(
-  rows: TaskWithDays[]
-): Map<number, MilestoneTaskCounts> {
+function computeMilestoneCounts(rows: TaskWithDays[]): Map<number, MilestoneTaskCounts> {
   const counts = new Map<number, MilestoneTaskCounts>()
 
   for (const row of rows) {
@@ -591,7 +547,7 @@ function computeMilestoneCounts(
 function buildPlan(
   projectId: number,
   today: string,
-  timezone: string | null
+  timezone: string | null,
 ): {
   stats: PlanStats
   tasks: PlanTask[]
@@ -599,15 +555,12 @@ function buildPlan(
 } {
   const rows = (selectValidTasks.all(projectId) as TaskRow[]).map((row) => ({
     ...row,
-    days_left:
-      row.due_date === null ? null : daysUntil(today, row.due_date),
+    days_left: row.due_date === null ? null : daysUntil(today, row.due_date),
   }))
 
   return {
     stats: computePlanStats(rows),
-    tasks: selectFocusTasks(rows, projectId).map((row) =>
-      toPlanTask(row, timezone)
-    ),
+    tasks: selectFocusTasks(rows, projectId).map((row) => toPlanTask(row, timezone)),
     milestoneCounts: computeMilestoneCounts(rows),
   }
 }
@@ -615,21 +568,15 @@ function buildPlan(
 /* 用户纠错，最近 3 条。content 的脱敏在 security/redact.ts 做（规范 2.1），
    且只在 buildEvidencePack 出口统一做一次：组装器不判断什么算敏感——
    两处各判一套，漏一处就会原样发出去 */
-function toCorrections(
-  projectId: number,
-  timezone: string | null
-): CorrectionEvidence[] {
-  const rows = selectRecentCorrections.all(
-    projectId,
-    CORRECTION_LIMIT
-  ) as CorrectionRow[]
+function toCorrections(projectId: number, timezone: string | null): CorrectionEvidence[] {
+  const rows = selectRecentCorrections.all(projectId, CORRECTION_LIMIT) as CorrectionRow[]
 
   warnIfTruncated(
     '用户纠错',
     rows.length,
     CORRECTION_LIMIT,
     () => (countCorrections.get(projectId) as { count: number }).count,
-    projectId
+    projectId,
   )
 
   return rows.map((row) => ({
@@ -672,10 +619,7 @@ function deriveDataScope(pack: EvidencePack): DataScope[] {
 
   /* Git 元数据：快照和差异任一存在都算。两者都是 null 只发生在
      「从没审查过」，这时模型手里没有任何 Git 数据 */
-  if (
-    pack.git_evidence.latest_snapshot !== null ||
-    pack.git_evidence.diff !== null
-  ) {
+  if (pack.git_evidence.latest_snapshot !== null || pack.git_evidence.diff !== null) {
     scope.push('git_meta')
   }
 
@@ -694,9 +638,7 @@ function deriveDataScope(pack: EvidencePack): DataScope[] {
    反馈重评不采新快照，窗口继承父报告那一份（见 inheritWindow）：
    用户在同一段证据上补充解释，模型解读的时间坐标不能跟着变。 */
 
-const selectReviewSnapshotId = db.prepare(
-  'SELECT snapshot_id FROM reviews WHERE id = ?'
-)
+const selectReviewSnapshotId = db.prepare('SELECT snapshot_id FROM reviews WHERE id = ?')
 
 const selectSnapshotById = db.prepare('SELECT * FROM snapshots WHERE id = ?')
 
@@ -712,10 +654,7 @@ const selectSuccessBefore = db.prepare(`
   LIMIT 1
 `)
 
-function latestSuccessBefore(
-  projectId: number,
-  snapshot: SnapshotRow
-): SnapshotRow | null {
+function latestSuccessBefore(projectId: number, snapshot: SnapshotRow): SnapshotRow | null {
   const row = selectSuccessBefore.get({
     projectId,
     at: snapshot.created_at,
@@ -726,7 +665,7 @@ function latestSuccessBefore(
 }
 
 const selectSnapshotCompletionRate = db.prepare(
-  'SELECT completion_rate FROM snapshots WHERE id = ?'
+  'SELECT completion_rate FROM snapshots WHERE id = ?',
 )
 
 /* 窗口起点那一刻的完成率，直接读快照表里采集时存下的那一列（见
@@ -744,8 +683,7 @@ function previousCompletionRate(startSnapshotId: number | null): number | null {
   if (startSnapshotId === null) return null
 
   const row = selectSnapshotCompletionRate.get(startSnapshotId) as
-    | { completion_rate: number | null }
-    | undefined
+    { completion_rate: number | null } | undefined
 
   return row?.completion_rate ?? null
 }
@@ -798,7 +736,7 @@ function makeWindow(
   from: SnapshotRow | null,
   endTime: string | null,
   triggerType: ReviewTrigger,
-  timezone: string | null
+  timezone: string | null,
 ): ReviewWindowResult {
   return {
     startUtc: from === null ? null : from.created_at,
@@ -808,9 +746,7 @@ function makeWindow(
       start_time: from === null ? null : toLocalIn(timezone, from.created_at),
       end_time: endTime === null ? null : toLocalIn(timezone, endTime),
       duration_text:
-        from === null || endTime === null
-          ? null
-          : getDurationText(from.created_at, endTime),
+        from === null || endTime === null ? null : getDurationText(from.created_at, endTime),
       trigger_type: triggerType,
     },
   }
@@ -826,15 +762,13 @@ function toCompletedTasks(
   projectId: number,
   startUtc: string | null,
   endUtc: string | null,
-  timezone: string | null
+  timezone: string | null,
 ): CompletedTaskEvidence[] {
-  return selectTasksCompletedBetween(projectId, startUtc, endUtc).map(
-    (task) => ({
-      source_id: `task:${task.id}`,
-      title: task.title,
-      completed_at: toLocalIn(timezone, task.completed_at),
-    })
-  )
+  return selectTasksCompletedBetween(projectId, startUtc, endUtc).map((task) => ({
+    source_id: `task:${task.id}`,
+    title: task.title,
+    completed_at: toLocalIn(timezone, task.completed_at),
+  }))
 }
 
 /* 本周期完成的里程碑。和 toCompletedTasks 同一段区间、同一套空值规则：
@@ -844,15 +778,15 @@ function toCompletedMilestones(
   projectId: number,
   startUtc: string | null,
   endUtc: string | null,
-  timezone: string | null
+  timezone: string | null,
 ): CompletedMilestoneEvidence[] {
   if (startUtc === null || endUtc === null) return []
 
-  const rows = selectCompletedMilestones.all(
-    projectId,
-    startUtc,
-    endUtc
-  ) as { id: number; title: string; completed_at: string }[]
+  const rows = selectCompletedMilestones.all(projectId, startUtc, endUtc) as {
+    id: number
+    title: string
+    completed_at: string
+  }[]
 
   return rows.map((row) => ({
     source_id: `milestone:${row.id}`,
@@ -867,7 +801,7 @@ function deriveWindow(
   diff: ReturnType<typeof computeSnapshotDiff>,
   latestRow: SnapshotRow | null,
   triggerType: ReviewTrigger,
-  timezone: string | null
+  timezone: string | null,
 ): ReviewWindowResult {
   if (diff.previous !== null) {
     return makeWindow(diff.previous, diff.current.created_at, triggerType, timezone)
@@ -889,16 +823,12 @@ function inheritWindow(
   projectId: number,
   parentReviewId: number,
   triggerType: ReviewTrigger,
-  timezone: string | null
+  timezone: string | null,
 ): ReviewWindowResult | null {
-  const review = selectReviewSnapshotId.get(parentReviewId) as
-    | { snapshot_id: number }
-    | undefined
+  const review = selectReviewSnapshotId.get(parentReviewId) as { snapshot_id: number } | undefined
   if (review === undefined) return null
 
-  const parent = selectSnapshotById.get(review.snapshot_id) as
-    | SnapshotRow
-    | undefined
+  const parent = selectSnapshotById.get(review.snapshot_id) as SnapshotRow | undefined
   if (parent === undefined) return null
 
   if (parent.status === 'success') {
@@ -906,7 +836,7 @@ function inheritWindow(
       latestSuccessBefore(projectId, parent),
       parent.created_at,
       triggerType,
-      timezone
+      timezone,
     )
   }
 
@@ -939,7 +869,7 @@ export interface BuildPackOptions {
    对这个项目的计划按「什么都没有」判断，而真实情况是「项目没了」。 */
 export async function buildEvidencePack(
   projectId: number,
-  options: BuildPackOptions = {}
+  options: BuildPackOptions = {},
 ): Promise<EvidencePack> {
   /* 一次取定「现在」，后面所有时间字段都以它为准 */
   const now = new Date()
@@ -964,9 +894,7 @@ export async function buildEvidencePack(
      （没拉到），退回上一次成功的快照——和 last_success_snapshot 同一口径，
      模型能同时看到「本次采集失败」和「上一次的 PR 状态」 */
   const externalRow =
-    latestRow !== null && latestRow.external_data !== null
-      ? latestRow
-      : diff.current
+    latestRow !== null && latestRow.external_data !== null ? latestRow : diff.current
 
   const triggerType = options.triggerType ?? 'manual'
   const windowResult =
@@ -981,13 +909,13 @@ export async function buildEvidencePack(
     projectId,
     windowResult.startUtc,
     windowResult.endUtc,
-    timezone
+    timezone,
   )
   const completedMilestones = toCompletedMilestones(
     projectId,
     windowResult.startUtc,
     windowResult.endUtc,
-    timezone
+    timezone,
   )
 
   /* 计划只查一次库：大盘统计和核心任务漏斗从同一份任务行算出来。
@@ -1029,18 +957,12 @@ export async function buildEvidencePack(
       },
       recently_completed: completedTasks,
       recently_completed_milestones: completedMilestones,
-      milestones: toPlanMilestones(
-        projectId,
-        today,
-        timezone,
-        plan.milestoneCounts
-      ),
+      milestones: toPlanMilestones(projectId, today, timezone, plan.milestoneCounts),
       /* 漏斗筛出的核心任务，不是全集；全量口径看上面的 stats */
       tasks: plan.tasks,
     },
     git_evidence: {
-      latest_snapshot:
-        latestRow === null ? null : toSnapshotEvidence(latestRow, timezone),
+      latest_snapshot: latestRow === null ? null : toSnapshotEvidence(latestRow, timezone),
       last_success_snapshot: latestSuccess,
       /* null 只留给「一条快照都没有」。有过失败快照但没有成功快照时，
          返回 status: 'no_records' 的对象——「采过但没成功」和「从没采过」
@@ -1048,8 +970,7 @@ export async function buildEvidencePack(
          还是「从未审查」（规范 2.6） */
       diff: latestRow === null ? null : toDiffEvidence(diff, timezone),
     },
-    external_evidence:
-      externalRow === null ? null : toExternalEvidence(externalRow, timezone),
+    external_evidence: externalRow === null ? null : toExternalEvidence(externalRow, timezone),
     /* 提醒读 reminders 表里当前的待处理行（规范 2.3）。
        runReview 在调评估之前已经 syncReminders，所以这里拿到的是
        刚刚按本次快照重新核对过的那一份 */

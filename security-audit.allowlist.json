@@ -1,0 +1,11 @@
+{
+  "allowlist": [
+    {
+      "id": "GHSA-fc5q-39xc-vjpf",
+      "package": "picomatch",
+      "added": "2026-11-18",
+      "expires": "2027-02-28",
+      "reason": "picomatch ReDoS（单分支重复 extglob）。截至 2026-11-18 官方最新版 4.0.7 仍在受影响范围，上游尚无已发布的修复版本；npm 的修法是把 vitest 降级到 3.1.4，属破坏性变更，不可接受。该依赖仅出现在构建 / 测试工具链（vite、vitest、eslint 链），不进入运行时产物。上游发布修复后应删除本条并升级。"
+    }
+  ]
+}

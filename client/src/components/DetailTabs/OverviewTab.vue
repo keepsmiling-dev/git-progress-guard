@@ -23,9 +23,7 @@
           <div v-else-if="milestonesError" class="card-state card-state--error">
             {{ milestonesError }}
           </div>
-          <div v-else-if="currentMilestone === null" class="card-state">
-            没有未完成的里程碑。
-          </div>
+          <div v-else-if="currentMilestone === null" class="card-state">没有未完成的里程碑。</div>
 
           <div v-else class="milestone-body">
             <div class="milestone-top">
@@ -86,9 +84,7 @@
           <div v-else-if="milestonesError" class="card-state card-state--error">
             {{ milestonesError }}
           </div>
-          <div v-else-if="currentMilestone === null" class="card-state">
-            没有进行中的里程碑。
-          </div>
+          <div v-else-if="currentMilestone === null" class="card-state">没有进行中的里程碑。</div>
           <div v-else-if="milestoneTasks.length === 0" class="card-state">
             该里程碑下还没有任务。
           </div>
@@ -127,13 +123,13 @@
                 </div>
               </div>
 
-            <!-- 出口行：只在超过 10 条时出现。整行跳计划页看全量。
+              <!-- 出口行：只在超过 10 条时出现。整行跳计划页看全量。
                  放在滚动容器**外面**：它说的是「底下还有几条」，
                  跟着数据一起滚走的话，得先滚到底才知道有这回事。
                  代价是它上面那条分隔线得自己画（见 style 里的 .task-more） -->
-            <button v-if="hiddenCount > 0" type="button" class="task-more" @click="goPlan">
-              还有 {{ hiddenCount }} 条 · 查看全部
-            </button>
+              <button v-if="hiddenCount > 0" type="button" class="task-more" @click="goPlan">
+                还有 {{ hiddenCount }} 条 · 查看全部
+              </button>
             </div>
           </div>
         </div>
@@ -397,9 +393,7 @@ const COMMIT_TEXT_MAX = 24
 
 function truncateCommitText(text: string): string {
   const chars = Array.from(text)
-  return chars.length > COMMIT_TEXT_MAX
-    ? `${chars.slice(0, COMMIT_TEXT_MAX).join('')}…`
-    : text
+  return chars.length > COMMIT_TEXT_MAX ? `${chars.slice(0, COMMIT_TEXT_MAX).join('')}…` : text
 }
 
 /* 前两条证据 → 两行展示。规则：
@@ -416,8 +410,7 @@ const evidenceLines = computed<EvidenceLine[]>(() => {
     const sep = item.source_id.indexOf(':')
     const prefix = sep === -1 ? '' : item.source_id.slice(0, sep)
     const value = sep === -1 ? item.source_id : item.source_id.slice(sep + 1)
-    const subtext =
-      typeof item.subtext === 'string' && item.subtext !== '' ? item.subtext : null
+    const subtext = typeof item.subtext === 'string' && item.subtext !== '' ? item.subtext : null
     const key = `${item.source_id}:${index}`
 
     if (prefix === 'task') {
@@ -429,10 +422,7 @@ const evidenceLines = computed<EvidenceLine[]>(() => {
         /* 绿点只给「已完成」：任务还在进行中时点成绿色，和标题里的状态对不上 */
         tone: task?.status === 'done' ? 'success' : 'neutral',
         /* 任务还没加载完、或加载失败时只显示编号，不猜状态 */
-        title:
-          task === undefined
-            ? `任务 #${value}`
-            : `任务 #${value} ${statusLabel(task.status)}`,
+        title: task === undefined ? `任务 #${value}` : `任务 #${value} ${statusLabel(task.status)}`,
         mono: false,
         subtext,
       }
@@ -590,9 +580,7 @@ const milestoneNotice = computed<string | null>(() => {
      浏览器本地时区——同 formatMoment 的处理。两个刻度都是 UTC 零点，
      相减就是整天数，跨时区、跨夏令时都算不歪 */
   const now = zoneParts(new Date(), props.timezone)
-  const days = Math.round(
-    (first.tick - Date.UTC(now.year, now.month - 1, now.day)) / 86_400_000,
-  )
+  const days = Math.round((first.tick - Date.UTC(now.year, now.month - 1, now.day)) / 86_400_000)
 
   /* 任务写法跟任务表格一致（#id 标题）。id 也带上：这条提示是拿去
      对着任务表找人的，只有标题还得再搜一遍。截断只切标题，不切 id */

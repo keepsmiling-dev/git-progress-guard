@@ -6,14 +6,10 @@
   <div class="not-found">
     <p class="not-found-code">404</p>
     <h1 class="page-title">页面不存在</h1>
-    <p class="not-found-desc">
-      地址里的项目或页面可能已被删除，或者链接本身写错了。
-    </p>
+    <p class="not-found-desc">地址里的项目或页面可能已被删除，或者链接本身写错了。</p>
 
     <div class="actions">
-      <button type="button" class="btn btn--primary" @click="goOverview">
-        返回项目总览
-      </button>
+      <button type="button" class="btn btn--primary" @click="goOverview">返回项目总览</button>
     </div>
   </div>
 </template>

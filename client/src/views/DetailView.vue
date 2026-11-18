@@ -34,7 +34,10 @@
         <template v-if="projectLoading">正在加载项目...</template>
         <template v-else-if="projectError">{{ projectError }}</template>
         <template v-else-if="project === null">项目不存在。</template>
-        <template v-else>本地仓库 {{ project.repo_path }} · 观察分支 {{ project.branch }} · 最近审查 {{ lastReviewText }}</template>
+        <template v-else
+          >本地仓库 {{ project.repo_path }} · 观察分支 {{ project.branch }} · 最近审查
+          {{ lastReviewText }}</template
+        >
       </p>
     </header>
 
@@ -523,10 +526,7 @@ const stats = computed<StatsItem[]>(() => {
       /* 说明只陈述另外两个计数，不拿它们去推上面那个百分比：
          完成率的分子分母都是**权重**之和（铁律 4），
          和任务条数之间本来就不该有算术关系（api/stats.ts 里写了这件事） */
-      sub:
-        data === null
-          ? '—'
-          : `${data.done_count} 项已完成 · ${data.in_progress_count} 项进行中`,
+      sub: data === null ? '—' : `${data.done_count} 项已完成 · ${data.in_progress_count} 项进行中`,
     },
     {
       label: '当前节点',

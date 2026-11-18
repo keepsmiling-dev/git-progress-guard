@@ -12,10 +12,7 @@ import { GitlabProvider } from './gitlab.provider'
 
    token 为空时由各适配器的构造函数抛错：那是编码错误（调用方没先校验），
    不是远端结果，不在这里吞成返回值。 */
-export function getProvider(
-  platform: Platform,
-  token: string
-): IExternalProvider {
+export function getProvider(platform: Platform, token: string): IExternalProvider {
   switch (platform) {
     case 'github':
       return new GithubProvider(token)

@@ -27,9 +27,7 @@
             <p class="state-desc">连接本地 Git 仓库，并为项目建立计划。</p>
 
             <div class="actions">
-              <button type="button" class="btn btn--primary" @click="goAddProject">
-                添加项目
-              </button>
+              <button type="button" class="btn btn--primary" @click="goAddProject">添加项目</button>
             </div>
           </div>
         </section>
@@ -42,8 +40,7 @@
 
           <div class="card-body">
             <div class="alert alert--danger">
-              C:\Projects\moonlight-api 不可访问。上次成功快照为 9月27日 09:00；
-              当前数据已过期。
+              C:\Projects\moonlight-api 不可访问。上次成功快照为 9月27日 09:00； 当前数据已过期。
             </div>
 
             <div class="actions">
@@ -55,9 +52,7 @@
               >
                 {{ retrying ? '重试中…' : '重试采集' }}
               </button>
-              <button type="button" class="btn btn--ghost" @click="goSettings">
-                检查设置
-              </button>
+              <button type="button" class="btn btn--ghost" @click="goSettings">检查设置</button>
             </div>
           </div>
         </section>
@@ -100,9 +95,7 @@
             <p class="state-desc">已读取 Git 活动，但没有可对照的任务验收或里程碑。</p>
 
             <div class="actions">
-              <button type="button" class="btn btn--ghost" @click="goPlan">
-                建立计划
-              </button>
+              <button type="button" class="btn btn--ghost" @click="goPlan">建立计划</button>
             </div>
           </div>
         </section>
@@ -114,9 +107,7 @@
           </header>
 
           <div class="card-body">
-            <div class="alert alert--neutral">
-              AI 请求超时。Git 快照已保存，规则提醒仍可查看。
-            </div>
+            <div class="alert alert--neutral">AI 请求超时。Git 快照已保存，规则提醒仍可查看。</div>
 
             <div class="actions">
               <button type="button" class="btn btn--ghost" @click="handleRetryEvaluate">
@@ -220,8 +211,7 @@ async function handleRetryCollect(): Promise<void> {
   try {
     const snapshot = await runReview(projectId.value)
     /* 采集失败也会 resolve，只有 status 说了算（见 api/snapshots.ts） */
-    message =
-      snapshot.status === 'success' ? '重试成功' : '重试完成，仓库仍未采集成功'
+    message = snapshot.status === 'success' ? '重试成功' : '重试完成，仓库仍未采集成功'
   } catch (err) {
     message = err instanceof Error ? err.message : String(err)
   } finally {

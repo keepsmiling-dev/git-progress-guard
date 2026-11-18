@@ -1,13 +1,7 @@
 import { Router } from 'express'
 import { db } from '../db'
 import { parseCompletionMeta } from '../utils/completion'
-import {
-  badRequest,
-  parseId,
-  requireProject,
-  toNullableText,
-  toRequiredText,
-} from '../utils/http'
+import { badRequest, parseId, requireProject, toNullableText, toRequiredText } from '../utils/http'
 
 /* 里程碑状态白名单，三档。
    需求文档只在计划与完成率那节给「任务」定了五档（未开始/进行中/受阻/已完成/取消），
@@ -50,9 +44,7 @@ interface Milestone {
 
 const router = Router()
 
-const selectByProject = db.prepare(
-  'SELECT * FROM milestones WHERE project_id = ? ORDER BY id ASC',
-)
+const selectByProject = db.prepare('SELECT * FROM milestones WHERE project_id = ? ORDER BY id ASC')
 const selectMilestoneById = db.prepare('SELECT * FROM milestones WHERE id = ?')
 /* 一建出来就是 done 的里程碑，完成时刻就是这一刻，和 tasks 的写法一致：
    不写 completed_at 的话，它永远不会出现在 Evidence Pack 的「本周期完成」
@@ -125,9 +117,7 @@ router.post('/projects/:projectId/milestones', (req, res) => {
       completedBy: completion.completed_by,
       completionSource: completion.completion_source,
     })
-    const created = selectMilestoneById.get(
-      Number(info.lastInsertRowid),
-    ) as Milestone
+    const created = selectMilestoneById.get(Number(info.lastInsertRowid)) as Milestone
     res.status(201).json(created)
   } catch (err) {
     console.error('POST /api/projects/:projectId/milestones failed:', err)
@@ -194,9 +184,7 @@ router.put('/milestones/:id', (req, res) => {
      所以不经过 patch，由下面拼 SQL 时单独带上 */
   const becameDone = patch.status === 'done' && existing.status !== 'done'
   const leftDone =
-    patch.status !== undefined &&
-    patch.status !== 'done' &&
-    existing.status === 'done'
+    patch.status !== undefined && patch.status !== 'done' && existing.status === 'done'
 
   /* 操作人 / 来源只在真的完成时取：它们不经过 patch，
      只有 becameDone 的那条 UPDATE 会读。默认值和任务那边共用一份
@@ -237,13 +225,7 @@ router.put('/milestones/:id', (req, res) => {
           'completion_source = @completion_source',
         ]
       : []),
-    ...(leftDone
-      ? [
-          'completed_at = NULL',
-          'completed_by = NULL',
-          'completion_source = NULL',
-        ]
-      : []),
+    ...(leftDone ? ['completed_at = NULL', 'completed_by = NULL', 'completion_source = NULL'] : []),
     "updated_at = datetime('now')",
   ].join(', ')
 

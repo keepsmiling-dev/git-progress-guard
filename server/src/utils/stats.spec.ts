@@ -21,9 +21,7 @@ vi.mock('../db', async () => {
 import { db } from '../db'
 import { calcCompletionRate } from './stats'
 
-const insertTask = db.prepare(
-  'INSERT INTO tasks (project_id, status, weight) VALUES (?, ?, ?)'
-)
+const insertTask = db.prepare('INSERT INTO tasks (project_id, status, weight) VALUES (?, ?, ?)')
 
 function seed(projectId: number, tasks: Array<[string, number]>): void {
   for (const [status, weight] of tasks) {

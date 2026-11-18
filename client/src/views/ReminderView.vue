@@ -29,9 +29,7 @@
       <p class="page-subtitle">
         <template v-if="remindersLoading">正在加载提醒…</template>
         <template v-else-if="remindersError">提醒暂时不可用。</template>
-        <template v-else>
-          {{ counts.pending }} 条待处理提醒。相同问题在状态不变时合并。
-        </template>
+        <template v-else> {{ counts.pending }} 条待处理提醒。相同问题在状态不变时合并。 </template>
       </p>
     </header>
 
@@ -196,9 +194,7 @@ let requestSeq = 0
 const projectName = computed(() => project.value?.name ?? '')
 
 /* 已处理时间线按项目时区分组（铁律 9），和总览页同一个默认值 */
-const projectTimezone = computed(
-  () => project.value?.timezone || DEFAULT_TIMEZONE,
-)
+const projectTimezone = computed(() => project.value?.timezone || DEFAULT_TIMEZONE)
 
 async function loadReminders(): Promise<void> {
   const seq = ++requestSeq
@@ -295,8 +291,7 @@ async function handleRetry(): Promise<void> {
     const snapshot = await runReview(projectId.value)
     await loadReminders()
     /* 采集失败也会 resolve，只有 status 说了算（见 api/snapshots.ts） */
-    result =
-      snapshot.status === 'success' ? '重试成功' : '重试完成，仓库仍未采集成功'
+    result = snapshot.status === 'success' ? '重试成功' : '重试完成，仓库仍未采集成功'
   } catch (err) {
     result = err instanceof Error ? err.message : String(err)
   } finally {

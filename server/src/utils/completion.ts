@@ -26,12 +26,9 @@ export interface CompletionMeta {
   completion_source: string
 }
 
-export function parseCompletionMeta(
-  body: Record<string, unknown>
-): CompletionMeta {
+export function parseCompletionMeta(body: Record<string, unknown>): CompletionMeta {
   return {
     completed_by: toNullableText(body.operator) ?? DEFAULT_OPERATOR,
-    completion_source:
-      toNullableText(body.source) ?? DEFAULT_COMPLETION_SOURCE,
+    completion_source: toNullableText(body.source) ?? DEFAULT_COMPLETION_SOURCE,
   }
 }

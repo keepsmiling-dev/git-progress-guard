@@ -6,13 +6,7 @@ import { z } from 'zod'
    2. 生成给模型看的 JSON Schema（prompt.ts）。
    两处同源，所以这里不写第二份手抄版结构说明（规范 5.6）。 */
 
-export const EVALUATION_STATUS = [
-  '推进中',
-  '存在风险',
-  '停滞',
-  '已完成',
-  '证据不足',
-] as const
+export const EVALUATION_STATUS = ['推进中', '存在风险', '停滞', '已完成', '证据不足'] as const
 export const CONFIDENCE_LEVEL = ['高', '中', '低'] as const
 export const RISK_SEVERITY = ['high', 'medium', 'low'] as const
 
@@ -26,9 +20,7 @@ export const SOURCE_ID_PATTERN =
    形状在这里卡死，是否真在 pack 里由 validate.ts 的白名单检查 */
 export const RISK_TARGET_PATTERN = /^(?:task|milestone):\d+$/
 
-const SourceIdSchema = z
-  .string()
-  .regex(SOURCE_ID_PATTERN, 'source_id 必须是 pack 中的合法引用')
+const SourceIdSchema = z.string().regex(SOURCE_ID_PATTERN, 'source_id 必须是 pack 中的合法引用')
 
 const RiskTargetSchema = z
   .string()
@@ -77,10 +69,7 @@ const ActionItemSchema = z.object({
     .describe('固定填 null，服务端按 target_id 补全负责人'),
   time_hint: z
     .string()
-    .regex(
-      /^(?:已逾期|今天内|[1-9]\d*天内)$/,
-      'time_hint 只能是「已逾期」「今天内」或「X天内」'
-    )
+    .regex(/^(?:已逾期|今天内|[1-9]\d*天内)$/, 'time_hint 只能是「已逾期」「今天内」或「X天内」')
     .nullable()
     .describe('固定填 null，服务端按 target_id 的 days_left 补全'),
   detail: z
@@ -108,9 +97,9 @@ export const EvaluationSchema = z
       .min(1)
       .max(20, 'title 超过 20 字硬上限，请压缩成一句话')
       .describe(
-        '一句话说清本周期发生了什么，通常 15 字内，必须带「本周期」，例如：本周期完成2项任务验收／本周期无更新／连续3天无任务更新'
+        '一句话说清本周期发生了什么，通常 15 字内，必须带「本周期」，例如：本周期完成2项任务验收／本周期无更新／连续3天无任务更新',
       ),
-      /* 项目详情页「本次审查」卡片的纯事实摘要：一整段连贯正文，像高管周报的
+    /* 项目详情页「本次审查」卡片的纯事实摘要：一整段连贯正文，像高管周报的
       正文，不承担点击溯源（那是 evidence 的职责）。写法和禁止项见
       prompt.ts 的 CONCISE_EVIDENCE_RULES */
     concise_evidence: z
@@ -121,10 +110,7 @@ export const EvaluationSchema = z
        上限放宽的结果是模型稳定写超，报告页正文变长，而 prompt 里的
        「100 字」变成一句没人执行的话。超长时这里先拒，validate.ts 的
        checkSummary 兜底并给出可操作的提示 */
-    summary: z
-      .string()
-      .min(1)
-      .max(100, '超过 100 字上限，请压缩到 100 字以内重试'),
+    summary: z.string().min(1).max(100, '超过 100 字上限，请压缩到 100 字以内重试'),
     evidence: z.array(EvidenceItemSchema).max(12), // 空数组只在「证据不足」下合法
     risks: z.array(RiskSchema).max(5),
     /* 2026-10-26 起建议拆成「总结性建议 + 具体行动项」（v3.0）：

@@ -22,7 +22,10 @@ const GREEN = '\x1b[32m'
 function tryParseJson(raw: string): unknown | undefined {
   const candidates = [
     raw.trim(),
-    raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''),
+    raw
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, ''),
   ]
 
   const first = raw.indexOf('{')

@@ -14,5 +14,22 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['server/src/**/*.spec.ts'],
+    coverage: {
+      provider: 'v8',
+      /* lcov 给质量平台和 CI 下游读（coverage/lcov.info）；text 看终端，
+         html 给人点开看，json 留给脚本解析。 */
+      reporter: ['text', 'json', 'html', 'lcov'],
+      /* 第一版只做基线，不设阈值。include 收在 server/src，
+         路由 / 脚本 / 入口还没测，先排除掉，免得低百分比全是噪声。
+         db.ts 已有 db.spec.ts 覆盖，不再排除，让它进入真实统计。 */
+      include: ['server/src/**/*.ts'],
+      exclude: [
+        'server/src/**/*.spec.ts',
+        'server/src/**/types.ts',
+        'server/src/routes/**',
+        'server/src/scripts/**',
+        'server/src/index.ts',
+      ],
+    },
   },
 })
