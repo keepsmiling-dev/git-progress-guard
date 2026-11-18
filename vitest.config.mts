@@ -16,7 +16,9 @@ export default defineConfig({
     include: ['server/src/**/*.spec.ts'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'json', 'html'],
+      /* lcov 给质量平台和 CI 下游读（coverage/lcov.info）；text 看终端，
+         html 给人点开看，json 留给脚本解析。 */
+      reporter: ['text', 'json', 'html', 'lcov'],
       /* 第一版只做基线，不设阈值。include 收在 server/src，
          路由 / 脚本 / 入口 / db 还没测，先排除掉，免得低百分比全是噪声。 */
       include: ['server/src/**/*.ts'],
