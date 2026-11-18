@@ -15,40 +15,78 @@ import fs from 'node:fs'
    起因是 2026-11-16：vitest 换 root / --dir 后 vi.mock('../db') 会静默失效，
    测试里的 DELETE FROM tasks 就打在真库上，整张任务表被清空。
    换成内存库后，同样的失效最多让测试之间互相污染，不会动到用户数据。 */
-const dbPath = process.env.VITEST ? ':memory:' : path.join(__dirname, '..', 'data.db')
+const defaultDbPath =
+  process.env.VITEST || process.env.NODE_ENV === 'test'
+    ? ':memory:'
+    : path.join(__dirname, '..', 'data.db')
 
-/* SQLite 不会自己建目录，父目录不存在时 new Database() 直接
+/* 开一条连接并把连接级设置一次配好。
+
+   SQLite 不会自己建目录，父目录不存在时 new Database() 直接
    报 SQLITE_CANTOPEN。现在路径是 server/，这个目录一定存在，
    这一行是防着以后把库挪进子目录；recursive 对已存在的目录是空操作。
-   内存库没有目录可建，跳过 */
-if (dbPath !== ':memory:') {
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true })
-}
+   内存库没有目录可建，跳过。
 
-/* timeout 交给 better-sqlite3 设 busy_timeout：另一条连接正在写时，
+   timeout 交给 better-sqlite3 设 busy_timeout：另一条连接正在写时，
    这里最多等 5 秒再报 SQLITE_BUSY，而不是立刻失败。手动审查、定时审查
    和评估结果落库会同时发生，没有这个等待，PUT /api/tasks/:id 这类
    短写操作很容易撞上锁直接 500 */
-export const db = new Database(dbPath, { timeout: 5000 })
+function openDatabase(filename: string): Database.Database {
+  if (filename !== ':memory:') {
+    fs.mkdirSync(path.dirname(filename), { recursive: true })
+  }
 
-/* 开启 WAL：读写不互斥，写操作不再阻塞查询。
-   切换 WAL 要拿数据库的排他锁，旧进程还没退干净时会抛 SQLITE_BUSY。
-   这里绝不能让它冒出去：WAL 是写进数据库头的持久设置，这次没切上，
-   下次启动会补上；为了一个可以下次再来的优化把整个服务打死不值当 */
-try {
-  db.pragma('journal_mode = WAL')
-} catch (err) {
-  console.warn(
-    '[DB] WAL 模式启用失败（可能是旧进程未退出），将在下次启动时重试',
-    err instanceof Error ? err.message : String(err),
-  )
+  const instance = new Database(filename, { timeout: 5000 })
+
+  /* 开启 WAL：读写不互斥，写操作不再阻塞查询。
+     切换 WAL 要拿数据库的排他锁，旧进程还没退干净时会抛 SQLITE_BUSY。
+     这里绝不能让它冒出去：WAL 是写进数据库头的持久设置，这次没切上，
+     下次启动会补上；为了一个可以下次再来的优化把整个服务打死不值当 */
+  try {
+    instance.pragma('journal_mode = WAL')
+  } catch (err) {
+    console.warn(
+      '[DB] WAL 模式启用失败（可能是旧进程未退出），将在下次启动时重试',
+      err instanceof Error ? err.message : String(err),
+    )
+  }
+
+  // SQLite 默认不开外键，必须手动开
+  instance.pragma('foreign_keys = ON')
+
+  return instance
 }
 
-// SQLite 默认不开外键，必须手动开
-db.pragma('foreign_keys = ON')
+/**
+ * 建表 + 执行全部迁移，返回可直接使用的连接。
+ *
+ * - 传文件名（包括 ':memory:'）：新开一条连接，初始化与迁移一条龙完成。
+ * - 传已有连接：在这条连接上补齐表和列。生产环境不用这条路径，是给测试
+ *   复现「老库结构 → 再跑一次初始化」用的：SQLite 的 ':memory:' 每条连接
+ *   都是独立数据库，老库结构建在 A 连接上，再传一次 ':memory:' 只会拿到
+ *   空库 B，必须把连接本身递进来。
+ *
+ * 函数可以重复调用：CREATE TABLE IF NOT EXISTS 加 PRAGMA table_info 判重，
+ * 已存在的表 / 列都会跳过。
+ */
+export function initDb(target: string | Database.Database = defaultDbPath): Database.Database {
+  const db = typeof target === 'string' ? openDatabase(target) : target
+
+  /* 外部传入的连接也要开外键，否则约束验证测的是另一套行为 */
+  if (typeof target !== 'string') {
+    db.pragma('foreign_keys = ON')
+  }
+
+  applySchema(db)
+  migrateLegacyReminders(db)
+  migrateColumns(db)
+
+  return db
+}
 
 // 执行SQL语句
-db.exec(`
+function applySchema(db: Database.Database): void {
+  db.exec(`
   CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -356,6 +394,7 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `)
+}
 
 /* 老库迁移：resolved_reminders 已废弃，先把历史行搬进 reminders，再删旧表。
    搬过来的行视为 pending 之外的已处理历史，created_at 用当时的 resolved_at
@@ -364,31 +403,33 @@ db.exec(`
 
    只在旧表存在时执行一次；搬完立刻 DROP，下次启动不会重复插入，
    也不会因为表还在而继续走旧代码路径。 */
-const legacyRemindersTable = db
-  .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'resolved_reminders'")
-  .get() as { name: string } | undefined
+function migrateLegacyReminders(db: Database.Database): void {
+  const legacyRemindersTable = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'resolved_reminders'")
+    .get() as { name: string } | undefined
 
-if (legacyRemindersTable) {
-  /* 插入和删表放同一个事务：中途崩溃时要么都做、要么都没做，
+  if (legacyRemindersTable) {
+    /* 插入和删表放同一个事务：中途崩溃时要么都做、要么都没做，
      下次启动重来一遍也不会把历史行插两遍 */
-  const migrated = db.transaction(() => {
-    const changes = db
-      .prepare(
-        `INSERT INTO reminders (
+    const migrated = db.transaction(() => {
+      const changes = db
+        .prepare(
+          `INSERT INTO reminders (
            project_id, source_id, type, level, title, message,
            status, created_at, resolved_at, condition_active
          )
          SELECT project_id, source_id, type, level, title, message,
                 'resolved', resolved_at, resolved_at, 1
          FROM resolved_reminders`,
-      )
-      .run().changes
+        )
+        .run().changes
 
-    db.exec('DROP TABLE resolved_reminders')
-    return changes
-  })()
+      db.exec('DROP TABLE resolved_reminders')
+      return changes
+    })()
 
-  console.log(`[DB] resolved_reminders 已迁移 ${migrated} 行到 reminders，旧表已删除`)
+    console.log(`[DB] resolved_reminders 已迁移 ${migrated} 行到 reminders，旧表已删除`)
+  }
 }
 
 /* 上面是 CREATE TABLE IF NOT EXISTS：库文件已经存在时整段都不生效，
@@ -397,137 +438,138 @@ if (legacyRemindersTable) {
    先查 PRAGMA table_info 再补，而不是无脑 ALTER 再吞异常：
    ALTER 失败时抛的 SQLite 错误里，除了「列已存在」还有「表不存在」
    「磁盘写不了」，一律吞掉的话后两种故障会静默到运行时才炸。 */
-const projectColumns = new Set(
-  (db.prepare('PRAGMA table_info(projects)').all() as { name: string }[]).map(
-    (column) => column.name,
-  ),
-)
+function migrateColumns(db: Database.Database): void {
+  const projectColumns = new Set(
+    (db.prepare('PRAGMA table_info(projects)').all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  )
 
-/* 列定义必须和上面 CREATE TABLE 里的一致，包括 DEFAULT：
+  /* 列定义必须和上面 CREATE TABLE 里的一致，包括 DEFAULT：
    ALTER TABLE 加列时，默认值会写进表结构，老行读出来就是这里的值
    （auto_review_enabled 默认 0，也就是老项目不会被自动开启定时审查） */
-const projectColumnMigrations = [
-  { name: 'auto_review_enabled', definition: 'INTEGER NOT NULL DEFAULT 0' },
-  { name: 'cron_expression', definition: "TEXT DEFAULT '0 9 * * 1-5'" },
-  { name: 'last_scheduled_at', definition: 'TEXT' },
-  {
-    name: 'milestone_reminder_days',
-    definition: 'INTEGER NOT NULL DEFAULT 7',
-  },
-  { name: 'task_stale_days', definition: 'INTEGER NOT NULL DEFAULT 5' },
-  {
-    name: 'review_failed_reminder_enabled',
-    definition: 'INTEGER NOT NULL DEFAULT 1',
-  },
-  /* 外部平台绑定，2026-11-17 加。老库里的行读出来是 NULL，语义就是
+  const projectColumnMigrations = [
+    { name: 'auto_review_enabled', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'cron_expression', definition: "TEXT DEFAULT '0 9 * * 1-5'" },
+    { name: 'last_scheduled_at', definition: 'TEXT' },
+    {
+      name: 'milestone_reminder_days',
+      definition: 'INTEGER NOT NULL DEFAULT 7',
+    },
+    { name: 'task_stale_days', definition: 'INTEGER NOT NULL DEFAULT 5' },
+    {
+      name: 'review_failed_reminder_enabled',
+      definition: 'INTEGER NOT NULL DEFAULT 1',
+    },
+    /* 外部平台绑定，2026-11-17 加。老库里的行读出来是 NULL，语义就是
      「本地仓库」——这正是老数据的真实情况，不需要回填 */
-  { name: 'external_platform', definition: 'TEXT' },
-  { name: 'repo_owner', definition: 'TEXT' },
-  { name: 'repo_name', definition: 'TEXT' },
-] as const
+    { name: 'external_platform', definition: 'TEXT' },
+    { name: 'repo_owner', definition: 'TEXT' },
+    { name: 'repo_name', definition: 'TEXT' },
+  ] as const
 
-for (const column of projectColumnMigrations) {
-  if (projectColumns.has(column.name)) continue
-  db.exec(`ALTER TABLE projects ADD COLUMN ${column.name} ${column.definition}`)
-  console.log(`[DB] projects 表补列：${column.name}`)
-}
+  for (const column of projectColumnMigrations) {
+    if (projectColumns.has(column.name)) continue
+    db.exec(`ALTER TABLE projects ADD COLUMN ${column.name} ${column.definition}`)
+    console.log(`[DB] projects 表补列：${column.name}`)
+  }
 
-/* milestones 的补列。completed_at 是 2026-11-04 加的：里程碑改成 done 的
+  /* milestones 的补列。completed_at 是 2026-11-04 加的：里程碑改成 done 的
    时刻，口径同 tasks.completed_at。老库里已经 done 的里程碑读出来是 NULL，
    不回填——手上的 updated_at 可能被改标题刷新过，拿它当完成时间正是
    tasks 那边修掉的误差。这些历史里程碑不会出现在「本周期完成」里，
    要等它们下一次 done → 其他 → done 之后才开始有记录 */
-const milestoneColumns = new Set(
-  (db.prepare('PRAGMA table_info(milestones)').all() as { name: string }[]).map(
-    (column) => column.name,
-  ),
-)
+  const milestoneColumns = new Set(
+    (db.prepare('PRAGMA table_info(milestones)').all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  )
 
-const milestoneColumnMigrations = [
-  { name: 'completed_at', definition: 'TEXT' },
-  /* completed_by / completion_source 是 2026-11-04 加的（操作审计）：
+  const milestoneColumnMigrations = [
+    { name: 'completed_at', definition: 'TEXT' },
+    /* completed_by / completion_source 是 2026-11-04 加的（操作审计）：
      老库里已经 done 的里程碑读出来是 NULL，不回填——当时没有任何记录
      说明是谁、从哪标的，补只能靠猜。这些历史里程碑的副文本一律按
      「无操作人信息」降级 */
-  { name: 'completed_by', definition: 'TEXT' },
-  { name: 'completion_source', definition: 'TEXT' },
-] as const
+    { name: 'completed_by', definition: 'TEXT' },
+    { name: 'completion_source', definition: 'TEXT' },
+  ] as const
 
-for (const column of milestoneColumnMigrations) {
-  if (milestoneColumns.has(column.name)) continue
-  db.exec(`ALTER TABLE milestones ADD COLUMN ${column.name} ${column.definition}`)
-  console.log(`[DB] milestones 表补列：${column.name}`)
-}
+  for (const column of milestoneColumnMigrations) {
+    if (milestoneColumns.has(column.name)) continue
+    db.exec(`ALTER TABLE milestones ADD COLUMN ${column.name} ${column.definition}`)
+    console.log(`[DB] milestones 表补列：${column.name}`)
+  }
 
-/* reviews 的补列同理。title 是 2026-10-22 加的（Agent设计规范 3.1）：
+  /* reviews 的补列同理。title 是 2026-10-22 加的（Agent设计规范 3.1）：
    报告页的大字标题。原先只能拿 summary 的第一句，带铺垫、不够凝练，
    所以让模型单独给一句 20 字内的结论。老库里已有的 reviews 没有这个值，
    读出来是 NULL，前端按「无标题」降级，不回填 */
-const reviewColumns = new Set(
-  (db.prepare('PRAGMA table_info(reviews)').all() as { name: string }[]).map(
-    (column) => column.name,
-  ),
-)
+  const reviewColumns = new Set(
+    (db.prepare('PRAGMA table_info(reviews)').all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  )
 
-/* summary_advice / action_items 是 2026-10-26 加的（Agent设计规范 3.1，
+  /* summary_advice / action_items 是 2026-10-26 加的（Agent设计规范 3.1，
    PROMPT_VERSION v3.0）：建议拆成「总结性建议 + 具体行动项」两层。
    老库里已有行没有这两个值，读出来是 NULL；报告接口对 action_items
    回退到旧的 next_actions 列，summary_advice 没有可回退的来源，保持 NULL */
-/* parent_review_id 是 2026-10-29 加的（反馈重新评估）：
+  /* parent_review_id 是 2026-10-29 加的（反馈重新评估）：
    ALTER 加带 REFERENCES 的列，SQLite 要求默认值为 NULL，这里正好不写默认值
 
    trigger_type 早就在 CREATE TABLE 里，2026-10-29 补进迁移列表是为了
    更老的库（M1 建表前就存在、后来只跑过上面那段 CREATE IF NOT EXISTS 的）：
    那一版 reviews 没有这一列，报告页读出来全是 undefined。老行默认记成
    'manual'——那时只有手动审查一个入口，这个默认值说的是事实，不是猜的 */
-const reviewColumnMigrations = [
-  { name: 'title', definition: 'TEXT' },
-  /* concise_evidence 是 2026-11-03 加的（Agent设计规范 3.1）：项目详情页
+  const reviewColumnMigrations = [
+    { name: 'title', definition: 'TEXT' },
+    /* concise_evidence 是 2026-11-03 加的（Agent设计规范 3.1）：项目详情页
      「本次审查」卡片的一段纯事实摘要。老行读出来是 NULL，前端回退到 summary，
      不回填——当时的模型没有输出过这个字段，补只能靠猜 */
-  { name: 'concise_evidence', definition: 'TEXT' },
-  { name: 'summary_advice', definition: 'TEXT' },
-  { name: 'action_items', definition: 'TEXT' },
-  {
-    name: 'parent_review_id',
-    definition: 'INTEGER REFERENCES reviews(id) ON DELETE SET NULL',
-  },
-  { name: 'trigger_type', definition: "TEXT NOT NULL DEFAULT 'manual'" },
-] as const
+    { name: 'concise_evidence', definition: 'TEXT' },
+    { name: 'summary_advice', definition: 'TEXT' },
+    { name: 'action_items', definition: 'TEXT' },
+    {
+      name: 'parent_review_id',
+      definition: 'INTEGER REFERENCES reviews(id) ON DELETE SET NULL',
+    },
+    { name: 'trigger_type', definition: "TEXT NOT NULL DEFAULT 'manual'" },
+  ] as const
 
-for (const column of reviewColumnMigrations) {
-  if (reviewColumns.has(column.name)) continue
-  db.exec(`ALTER TABLE reviews ADD COLUMN ${column.name} ${column.definition}`)
-  console.log(`[DB] reviews 表补列：${column.name}`)
-}
+  for (const column of reviewColumnMigrations) {
+    if (reviewColumns.has(column.name)) continue
+    db.exec(`ALTER TABLE reviews ADD COLUMN ${column.name} ${column.definition}`)
+    console.log(`[DB] reviews 表补列：${column.name}`)
+  }
 
-/* corrections 的补列：review_id 是 2026-10-29 加溯源链路时补的。
+  /* corrections 的补列：review_id 是 2026-10-29 加溯源链路时补的。
    老库里的纠错行读出来是 NULL（那时还没有「反馈挂在哪份报告上」这个概念），
    不回填——补只能靠猜，写一个错的关系比没有关系更糟。
    同样受 SQLite 的限制：ALTER 加带 REFERENCES 的列必须默认 NULL，这里正好不写 */
-const correctionColumns = new Set(
-  (db.prepare('PRAGMA table_info(corrections)').all() as { name: string }[]).map(
-    (column) => column.name,
-  ),
-)
+  const correctionColumns = new Set(
+    (db.prepare('PRAGMA table_info(corrections)').all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  )
 
-const correctionColumnMigrations = [
-  {
-    name: 'review_id',
-    definition: 'INTEGER REFERENCES reviews(id) ON DELETE SET NULL',
-  },
-  /* status 是 2026-10-29 加版本树时补的列。老库里的纠错行一律读成
+  const correctionColumnMigrations = [
+    {
+      name: 'review_id',
+      definition: 'INTEGER REFERENCES reviews(id) ON DELETE SET NULL',
+    },
+    /* status 是 2026-10-29 加版本树时补的列。老库里的纠错行一律读成
      'active'：这些反馈当初确实生效过，也没有任何记录说明它们被撤回过 */
-  { name: 'status', definition: "TEXT NOT NULL DEFAULT 'active'" },
-] as const
+    { name: 'status', definition: "TEXT NOT NULL DEFAULT 'active'" },
+  ] as const
 
-for (const column of correctionColumnMigrations) {
-  if (correctionColumns.has(column.name)) continue
-  db.exec(`ALTER TABLE corrections ADD COLUMN ${column.name} ${column.definition}`)
-  console.log(`[DB] corrections 表补列：${column.name}`)
-}
+  for (const column of correctionColumnMigrations) {
+    if (correctionColumns.has(column.name)) continue
+    db.exec(`ALTER TABLE corrections ADD COLUMN ${column.name} ${column.definition}`)
+    console.log(`[DB] corrections 表补列：${column.name}`)
+  }
 
-/* tasks 的补列同理。assignee 是 2026-10-27 加的：任务负责人，选填。
+  /* tasks 的补列同理。assignee 是 2026-10-27 加的：任务负责人，选填。
    老库里已有的任务没有这个值，读出来是 NULL，前端按「未指派」显示破折号，
    不回填——首版是本地单人使用，历史任务本来就没派给谁
 
@@ -535,52 +577,69 @@ for (const column of correctionColumnMigrations) {
    任务读出来是 NULL，同样不回填——手上只有 updated_at，而它可能是改标题
    刷新的，拿它当完成时间正是这次要修掉的误差。这些历史任务不会出现在
    「本周期完成」里，要从它们下一次 done → 其他 → done 之后才开始有记录 */
-const taskColumns = new Set(
-  (db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map((column) => column.name),
-)
+  const taskColumns = new Set(
+    (db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  )
 
-const taskColumnMigrations = [
-  { name: 'assignee', definition: 'TEXT' },
-  { name: 'completed_at', definition: 'TEXT' },
-  /* completed_by / completion_source 是 2026-11-04 加的（操作审计），
+  const taskColumnMigrations = [
+    { name: 'assignee', definition: 'TEXT' },
+    { name: 'completed_at', definition: 'TEXT' },
+    /* completed_by / completion_source 是 2026-11-04 加的（操作审计），
      口径同 milestones：老库里已经 done 的任务读出来是 NULL，不回填。
      assignee 不能拿来顶替 completed_by：它是「谁负责」，不是「谁点的完成」，
      两者在单人使用下常常是同一个人，但那只是巧合，不是证据 */
-  { name: 'completed_by', definition: 'TEXT' },
-  { name: 'completion_source', definition: 'TEXT' },
-] as const
+    { name: 'completed_by', definition: 'TEXT' },
+    { name: 'completion_source', definition: 'TEXT' },
+  ] as const
 
-for (const column of taskColumnMigrations) {
-  if (taskColumns.has(column.name)) continue
-  db.exec(`ALTER TABLE tasks ADD COLUMN ${column.name} ${column.definition}`)
-  console.log(`[DB] tasks 表补列：${column.name}`)
-}
+  for (const column of taskColumnMigrations) {
+    if (taskColumns.has(column.name)) continue
+    db.exec(`ALTER TABLE tasks ADD COLUMN ${column.name} ${column.definition}`)
+    console.log(`[DB] tasks 表补列：${column.name}`)
+  }
 
-/* snapshots 的补列：completion_rate 是 2026-10-30 加的。
+  /* snapshots 的补列：completion_rate 是 2026-10-30 加的。
    老库里已有的快照读出来是 NULL，不回填——当时根本没记这个数，
    按现在的任务状态反推出来的是「今天」的完成率，挂到一条上周的快照上，
    会让模型把它当成上周的真实值去算增量，比没有对比更糟。
    这些老快照只能作为 previous 缺位处理，Prompt 会退化成「只报当前完成率」 */
-const snapshotColumns = new Set(
-  (db.prepare('PRAGMA table_info(snapshots)').all() as { name: string }[]).map(
-    (column) => column.name,
-  ),
-)
+  const snapshotColumns = new Set(
+    (db.prepare('PRAGMA table_info(snapshots)').all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  )
 
-const snapshotColumnMigrations = [
-  { name: 'completion_rate', definition: 'INTEGER' },
-  /* changed_files_stats 是 2026-11-11 加的：每个变更文件的增删行数。
+  const snapshotColumnMigrations = [
+    { name: 'completion_rate', definition: 'INTEGER' },
+    /* changed_files_stats 是 2026-11-11 加的：每个变更文件的增删行数。
      老快照读出来是 NULL，不回填——当时没跑 numstat，按当前工作区反推
      出来的是「今天」的统计，挂到一条旧快照上会让模型和时间对不上，
      界面也显示「—」而不是一个看起来像当时事实的数字 */
-  { name: 'changed_files_stats', definition: 'TEXT' },
-  /* 外部平台快照的 PR 数据，2026-11-17 加。老快照读出来是 NULL，
+    { name: 'changed_files_stats', definition: 'TEXT' },
+    /* 外部平台快照的 PR 数据，2026-11-17 加。老快照读出来是 NULL，
      语义是「本地仓库快照」——老数据全是本地的，不需要回填 */
-  { name: 'external_data', definition: 'TEXT' },
-] as const
+    { name: 'external_data', definition: 'TEXT' },
+  ] as const
 
-for (const column of snapshotColumnMigrations) {
-  if (snapshotColumns.has(column.name)) continue
-  db.exec(`ALTER TABLE snapshots ADD COLUMN ${column.name} ${column.definition}`)
-  console.log(`[DB] snapshots 表补列：${column.name}`)
+  for (const column of snapshotColumnMigrations) {
+    if (snapshotColumns.has(column.name)) continue
+    db.exec(`ALTER TABLE snapshots ADD COLUMN ${column.name} ${column.definition}`)
+    console.log(`[DB] snapshots 表补列：${column.name}`)
+  }
 }
+
+/* 业务单例：路由、定时任务、采集器都 import { db }。
+   模块加载时初始化一次，之后 getDb() 始终返回同一条连接；
+   测试要独立的干净库，直接用 initDb(':memory:') 新建，不碰这条单例。 */
+let singleton: Database.Database | null = null
+
+export function getDb(): Database.Database {
+  if (!singleton) {
+    singleton = initDb(defaultDbPath)
+  }
+  return singleton
+}
+
+export const db = getDb()
