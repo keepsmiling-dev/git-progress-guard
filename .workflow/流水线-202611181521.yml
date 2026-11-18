@@ -1,0 +1,159 @@
+version: "1.0"
+name: ci-security-guard
+displayName: GitProgressGuard 安全&质量专项流水线
+stages:
+- name: parallel-check
+  displayName: 并行检查阶段
+  strategy: naturally
+  trigger: auto
+  steps:
+  # 1. 编码基线检测（临时，拿到基线后可删除）
+  - step: shell@agent
+    name: encoding-check
+    displayName: 🧪 Windows编码环境检测
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      chcp
+      powershell Get-Culture
+      powershell Get-WinSystemLocale
+      powershell "[Console]::InputEncoding"
+      powershell "[Console]::OutputEncoding"
+      node -e "console.log('stdout encoding:', process.stdout.getEncoding?.() ?? 'unsupported')"
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+
+  # 2. 质量检查：前后端 Lint
+  - step: shell@agent
+    name: quality-lint
+    displayName: 🔍 质量检查（前后端Lint）
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      chcp 65001 >nul
+      set NODE_OPTIONS=--default-encoding=utf8
+      echo === 后端Lint ===
+      call npm ci || exit /b 1
+      call npm run lint || exit /b 1
+      echo === 前端Lint ===
+      cd client
+      call npm ci || exit /b 1
+      call npm run lint || exit /b 1
+      echo === Lint全部通过 ===
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+
+  # 3. 依赖安全审计（核心，跑你写好的security-audit.mjs）
+  - step: shell@agent
+    name: security-audit
+    displayName: 🛡️ 依赖安全审计
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      chcp 65001 >nul
+      set NODE_OPTIONS=--default-encoding=utf8
+      echo === 后端安全审计 ===
+      call npm ci || exit /b 1
+      call npm run audit:security || exit /b 1
+      echo === 前端安全审计 ===
+      cd client
+      call npm ci || exit /b 1
+      call npm run audit:security || exit /b 1
+      echo === 安全审计全部通过 ===
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+
+  # 4. 后端测试（类型检查 + 单元测试+覆盖率）
+  - step: shell@agent
+    name: backend-test
+    displayName: ✅ 后端类型检查 & 单元测试
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      chcp 65001 >nul
+      set NODE_OPTIONS=--default-encoding=utf8
+      echo === 后端类型检查、单元测试 ===
+      call npm ci || exit /b 1
+      call npx tsc --noEmit || exit /b 1
+      call npm run test:server || exit /b 1
+      echo === 后端测试通过 ===
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+
+  # 5. 前端构建（type-check + 单元测试 + build）
+  - step: shell@agent
+    name: frontend-build
+    displayName: 🏗️ 前端构建
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      chcp 65001 >nul
+      set NODE_OPTIONS=--default-encoding=utf8
+      echo === 前端类型检查、单元测试、打包 ===
+      cd client
+      call npm ci || exit /b 1
+      call npm run type-check || exit /b 1
+      call npm run test:unit -- --run || exit /b 1
+      call npm run build || exit /b 1
+      echo === 前端构建通过 ===
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+
+- name: gate-stage
+  displayName: 合并门禁
+  strategy: naturally
+  trigger: auto
+  steps:
+  - step: shell@agent
+    name: gate-merge
+    displayName: 🚦 全部检查放行
+    schedulerType: DISTRIBUTED
+    scriptType: BAT
+    script: |-
+      chcp 65001 >nul
+      echo ✅ 【专项流水线】所有并行任务全部成功
+    gitClone: "false"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+
+triggers:
+  trigger: auto
+  pr:
+    branches:
+      prefix:
+      - ""
+      precise: []
+      include: []
+notify: []
+ref_variable:
+- LANG
+- LC_ALL
