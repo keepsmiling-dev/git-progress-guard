@@ -14,5 +14,20 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['server/src/**/*.spec.ts'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json', 'html'],
+      /* 第一版只做基线，不设阈值。include 收在 server/src，
+         路由 / 脚本 / 入口 / db 还没测，先排除掉，免得低百分比全是噪声。 */
+      include: ['server/src/**/*.ts'],
+      exclude: [
+        'server/src/**/*.spec.ts',
+        'server/src/**/types.ts',
+        'server/src/routes/**',
+        'server/src/scripts/**',
+        'server/src/db.ts',
+        'server/src/index.ts',
+      ],
+    },
   },
 })

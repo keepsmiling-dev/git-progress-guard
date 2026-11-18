@@ -13,8 +13,9 @@
     "test:pipeline": "tsx server/src/scripts/test-pipeline.ts",
     "test:feedback": "tsx server/src/scripts/test-feedback.ts",
     "test:eval": "node server/src/scripts/run-eval.mjs",
-    "test:server": "vitest run --pool=vmForks --reporter=dot --exclude=**/scripts/eval.spec.ts",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test:server": "vitest run --pool=vmForks --reporter=dot",
+    "test:coverage": "vitest run --coverage --pool=vmForks",
+    "test": "npm run test:server"
   },
   "keywords": [],
   "author": "",
@@ -33,6 +34,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.5",
+    "@vitest/coverage-v8": "^5.1.0",
     "oxlint": "^1.94.0",
     "prettier": "^3.10.1",
     "tsx": "^4.23.15",
