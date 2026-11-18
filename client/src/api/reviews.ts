@@ -126,14 +126,9 @@ export interface Review {
 
    一条快照可能有多条评估（重试、调试接口、反馈重评），不传 reviewId
    时后端取最新一条；点「查看上一版报告」时带上旧报告的 review id */
-export function getReviewBySnapshot(
-  snapshotId: number,
-  reviewId?: number,
-): Promise<Review | null> {
+export function getReviewBySnapshot(snapshotId: number, reviewId?: number): Promise<Review | null> {
   const query = reviewId === undefined ? '' : `?reviewId=${reviewId}`
-  return request<Review | null>(
-    `${API_ORIGIN}/api/snapshots/${snapshotId}/review${query}`,
-  )
+  return request<Review | null>(`${API_ORIGIN}/api/snapshots/${snapshotId}/review${query}`)
 }
 
 /* ---------- 审查历史列表 ---------- */
@@ -171,10 +166,7 @@ export interface ReviewListItem {
 
    limit 不传时后端默认 50，上限 100；越界回 400 带 field="limit"。
    项目不存在回 404，request 会抛 ApiError */
-export function getProjectReviews(
-  projectId: number,
-  limit?: number,
-): Promise<ReviewListItem[]> {
+export function getProjectReviews(projectId: number, limit?: number): Promise<ReviewListItem[]> {
   const query = limit === undefined ? '' : `?limit=${limit}`
   return request<ReviewListItem[]>(`${BASE_URL}/${projectId}/reviews${query}`)
 }

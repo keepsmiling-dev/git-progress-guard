@@ -124,11 +124,11 @@ defineProps<{ items: StatsItem[] }>()
     border-right: 1px solid $color-border;
     border-bottom: 1px solid $color-border;
 
-    &:nth-child(2n){
+    &:nth-child(2n) {
       border-right: none;
       border-left: none;
     }
-    &:nth-last-child(-n+2){
+    &:nth-last-child(-n + 2) {
       border-bottom: none;
     }
   }

@@ -64,11 +64,7 @@
               </div>
               <!-- 操作列，和任务表同一套按钮外观 -->
               <div class="row-actions">
-                <button
-                  type="button"
-                  class="row-action"
-                  @click="openEditMilestoneForm(milestone)"
-                >
+                <button type="button" class="row-action" @click="openEditMilestoneForm(milestone)">
                   编辑
                 </button>
                 <button
@@ -227,13 +223,7 @@
              （原因见 script 里 form 的注释）。min="0" 管的是上下箭头
              和浏览器自带的校验气泡，这里没走表单校验 API，
              负数仍要自己拦 -->
-        <input
-          id="task-weight"
-          v-model="form.weight"
-          class="field-control"
-          type="number"
-          min="0"
-        />
+        <input id="task-weight" v-model="form.weight" class="field-control" type="number" min="0" />
         <p class="field-error" role="alert">{{ errors.weight }}</p>
       </div>
 
@@ -272,12 +262,7 @@
              这一格 flex: 1 占住左边，按钮出现在它右边、位置不跟着跳 -->
         <p v-if="submitError" class="submit-error" role="alert">{{ submitError }}</p>
         <button type="button" class="btn btn--ghost" @click="closeForm">取消</button>
-        <button
-          type="button"
-          class="btn btn--primary"
-          :disabled="submitting"
-          @click="handleSubmit"
-        >
+        <button type="button" class="btn btn--primary" :disabled="submitting" @click="handleSubmit">
           {{ submitting ? '保存中...' : '保存' }}
         </button>
       </template>
@@ -676,9 +661,7 @@ function milestoneTitle(id: number | null): string {
 
    任务还在加载、或加载失败时整体返回 null，这一列显示破折号。失败时不在
    这里再报一次错——任务那张卡已经把原因写在页面上了 */
-const milestoneTaskCounts = computed<
-  Map<number, { done: number; total: number }> | null
->(() => {
+const milestoneTaskCounts = computed<Map<number, { done: number; total: number }> | null>(() => {
   if (loading.value || error.value) return null
 
   const counts = new Map<number, { done: number; total: number }>()

@@ -39,7 +39,5 @@ export interface GitDashboard {
 
 /* 项目不存在回 404；仓库读不了回 500，request 都会抛出 ApiError */
 export function getGitDashboard(projectId: number): Promise<GitDashboard> {
-  return request<GitDashboard>(
-    `${API_ORIGIN}/api/projects/${projectId}/git-dashboard`,
-  )
+  return request<GitDashboard>(`${API_ORIGIN}/api/projects/${projectId}/git-dashboard`)
 }

@@ -53,9 +53,7 @@
         <section class="block block--conclusion">
           <header class="card-header">
             <h2 class="card-title">审查报告 #{{ selectedId }}</h2>
-            <button type="button" class="card-action" @click="goReportDetail">
-              报告详情 →
-            </button>
+            <button type="button" class="card-action" @click="goReportDetail">报告详情 →</button>
           </header>
 
           <div class="card-body">
@@ -77,10 +75,7 @@
                   <span class="status-dot"></span>
                   {{ detail.ai_status ?? '结论待生成' }}
                 </span>
-                <span
-                  v-if="detail.trigger_type === 'feedback'"
-                  class="feedback-tag"
-                >
+                <span v-if="detail.trigger_type === 'feedback'" class="feedback-tag">
                   基于用户反馈重新评估
                 </span>
                 <span v-if="detail.confidence" class="meta-item">
@@ -122,11 +117,7 @@
                    查不到的提交 / 快照等退回模型原文（evidence-text）。
                    不渲染 source_id 和 subtext：这一栏只回答「AI 读了哪条数据」，
                    原始 id 和审计元信息留给报告详情页 -->
-              <div
-                v-for="row in evidenceRows"
-                :key="row.key"
-                class="evidence-row"
-              >
+              <div v-for="row in evidenceRows" :key="row.key" class="evidence-row">
                 <span class="evidence-label">{{ row.label }}</span>
                 <span class="evidence-title">
                   <span v-if="row.name !== null" class="evidence-primary">

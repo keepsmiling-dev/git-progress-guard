@@ -58,20 +58,14 @@
               <!-- 右半：结论状态 +（采集失败时）采集状态。
                    状态打包成 flags，窄屏换行时箭头仍留在最右 -->
               <span class="report-flags">
-                <span
-                  class="report-status"
-                  :class="`report-status--${group.leaf.tone}`"
-                >
+                <span class="report-status" :class="`report-status--${group.leaf.tone}`">
                   <span class="report-dot"></span>
                   {{ group.leaf.statusText }}
                 </span>
 
                 <!-- 采集失败的那次没有可分析的 Git 数据，
                      和「有结论但结论不好」是两回事，单独标一格 -->
-                <span
-                  v-if="group.leaf.snapshotFailed"
-                  class="report-status report-status--danger"
-                >
+                <span v-if="group.leaf.snapshotFailed" class="report-status report-status--danger">
                   <span class="report-dot"></span>
                   采集失败
                 </span>
@@ -113,10 +107,7 @@
                 <span class="report-time">{{ version.time }}</span>
                 <span class="report-sep">·</span>
                 <span class="report-trigger">{{ version.trigger }}</span>
-                <span
-                  class="report-status"
-                  :class="`report-status--${version.tone}`"
-                >
+                <span class="report-status" :class="`report-status--${version.tone}`">
                   <span class="report-dot"></span>
                   {{ version.statusText }}
                 </span>
@@ -347,8 +338,7 @@ function formatTime(createdAt: string): string {
    但那确实是「昨天」（和 GitView 的 formatDay 同一套口径） */
 function formatListTime(date: Date): string {
   const now = new Date()
-  const dayStart = (d: Date) =>
-    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   /* 四舍五入而不是向下取整：夏令时那两天一天 23 小时、一天 25 小时，
      整除会算成 0.96 天或 1.04 天 */
   const days = Math.round((dayStart(now) - dayStart(date)) / 86_400_000)

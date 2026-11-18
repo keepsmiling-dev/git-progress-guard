@@ -33,10 +33,7 @@
         }"
       >
         <!-- ---------- 左：日期 ---------- -->
-        <div
-          class="timeline-date"
-          :class="{ 'timeline-date--overdue': entry.tone === 'overdue' }"
-        >
+        <div class="timeline-date" :class="{ 'timeline-date--overdue': entry.tone === 'overdue' }">
           <span class="timeline-date-day">{{ entry.dateText }}</span>
           <span class="timeline-date-week">{{ entry.weekdayText }}</span>
           <span v-if="entry.dueSoon" class="timeline-due-soon">即将到期</span>
@@ -67,9 +64,7 @@
             <div class="milestone-side">
               <!-- 悬浮卡片才出现，鼠标移进来以前它占着位置但不显形，
                    所以不会把右边的展开箭头挤动 -->
-              <button type="button" class="milestone-detail" @click="viewDetail">
-                查看详情 →
-              </button>
+              <button type="button" class="milestone-detail" @click="viewDetail">查看详情 →</button>
               <button
                 type="button"
                 class="milestone-toggle"
@@ -108,11 +103,7 @@
             <li v-for="task in entry.tasks" :key="task.id" class="task-row">
               <!-- 圆点档（进行中 / 逾期）不画图标，只剩一个实心点；
                    其余状态仍用状态图标 -->
-              <span
-                v-if="task.tone"
-                class="task-dot"
-                :class="`task-dot--${task.tone}`"
-              ></span>
+              <span v-if="task.tone" class="task-dot" :class="`task-dot--${task.tone}`"></span>
               <VanIcon
                 v-else
                 :name="task.icon"
@@ -132,9 +123,7 @@
                 {{ task.tone === 'overdue' ? '逾期' : statusLabel(task.status) }}
               </span>
             </li>
-            <li v-if="entry.tasks.length === 0" class="task-empty">
-              这个里程碑下还没有任务。
-            </li>
+            <li v-if="entry.tasks.length === 0" class="task-empty">这个里程碑下还没有任务。</li>
           </ul>
         </div>
       </article>
@@ -180,10 +169,7 @@ const error = ref('')
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const [ms, ts] = await Promise.all([
-      getMilestones(props.projectId),
-      getTasks(props.projectId),
-    ])
+    const [ms, ts] = await Promise.all([getMilestones(props.projectId), getTasks(props.projectId)])
     milestones.value = ms
     tasks.value = ts
     /* 这次拉成功了，上一次的失败文案就该消失 */
@@ -352,9 +338,7 @@ interface TimelineEntry {
 /* 折叠面板里：未完成在前、已完成在后。
    sort 是稳定排序，同一组内保持后端给的 id 升序 */
 function sortTasksForMilestone(tasks: Task[]): Task[] {
-  return [...tasks].sort(
-    (a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0),
-  )
+  return [...tasks].sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0))
 }
 
 function buildEntry(milestone: Milestone, today: number): TimelineEntry {
@@ -362,9 +346,7 @@ function buildEntry(milestone: Milestone, today: number): TimelineEntry {
   const daysLeft = daysLeftOf(milestone.due_date, today)
 
   const related: TimelineTask[] = sortTasksForMilestone(
-    tasks.value.filter(
-      (task) => task.milestone_id === milestone.id && task.status !== 'cancelled',
-    ),
+    tasks.value.filter((task) => task.milestone_id === milestone.id && task.status !== 'cancelled'),
   ).map((task) => ({
     id: task.id,
     title: task.title,
@@ -387,17 +369,9 @@ function buildEntry(milestone: Milestone, today: number): TimelineEntry {
     completedTick: completedTick(milestone.completed_at),
     dateText: monthDayText(milestone.due_date),
     weekdayText: weekdayText(dueTick),
-    dueSoon:
-      rank !== RANK_DONE &&
-      daysLeft !== null &&
-      daysLeft >= 0 &&
-      daysLeft <= DUE_SOON_DAYS,
+    dueSoon: rank !== RANK_DONE && daysLeft !== null && daysLeft >= 0 && daysLeft <= DUE_SOON_DAYS,
     tone:
-      rank === RANK_OVERDUE
-        ? 'overdue'
-        : milestone.status === 'in_progress'
-          ? 'active'
-          : 'idle',
+      rank === RANK_OVERDUE ? 'overdue' : milestone.status === 'in_progress' ? 'active' : 'idle',
     tasks: related,
     doneCount,
     totalCount: related.length,

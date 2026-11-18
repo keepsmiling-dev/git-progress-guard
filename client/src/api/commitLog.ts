@@ -61,7 +61,5 @@ export interface CommitLog {
 /* 项目不存在回 404；仓库读不了回 500，request 都会抛出 ApiError。
    空仓库是正常状态，返回 commits: [] */
 export function getCommitLog(projectId: number): Promise<CommitLog> {
-  return request<CommitLog>(
-    `${API_ORIGIN}/api/projects/${projectId}/commit-log`,
-  )
+  return request<CommitLog>(`${API_ORIGIN}/api/projects/${projectId}/commit-log`)
 }

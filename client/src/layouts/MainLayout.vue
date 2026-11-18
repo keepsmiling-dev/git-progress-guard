@@ -152,7 +152,6 @@ const router = useRouter()
 const projectStore = useProjectStore()
 const {
   projects,
-  loading: repoLoading,
   loaded: repoLoaded,
   error: repoError,
   currentProjectId,
@@ -198,9 +197,7 @@ watch(
    MENU_DEFS 只存路由名和图标，id 在每次渲染时补 */
 const menu = computed(() =>
   MENU_DEFS.map((item) => {
-    const params = item.projectScoped
-      ? { id: currentProjectId.value }
-      : undefined
+    const params = item.projectScoped ? { id: currentProjectId.value } : undefined
     return {
       ...item,
       params,
@@ -243,7 +240,7 @@ const today = new Date().toLocaleDateString('zh-CN')
   display: flex;
   height: 100vh;
   overflow: hidden;
-  color: #E4EEF8;
+  color: #e4eef8;
 }
 
 /* ---------- 左侧栏 ---------- */
@@ -554,8 +551,7 @@ const today = new Date().toLocaleDateString('zh-CN')
     // 把「tabbar 高度 + 安全区」补成下内边距，最后一行才滚得出来。
     // 高度读 Vant 的变量而不是写死 50px：Vant 改高度这里跟着走
     padding-bottom: calc(
-      #{$content-padding-mobile} + var(--van-tabbar-height, 50px) +
-        env(safe-area-inset-bottom)
+      #{$content-padding-mobile} + var(--van-tabbar-height, 50px) + env(safe-area-inset-bottom)
     );
   }
 }

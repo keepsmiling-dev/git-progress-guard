@@ -58,11 +58,7 @@
     <div class="tab-panel">
       <!-- 每个 Tab 是一个组件，自己不额外套一层：
            flex 的伸缩和滚动由各组件内部的根元素（.tab-content / .placeholder）负责 -->
-      <TasksMilestonesTab
-        v-if="activeTab === 'tasks'"
-        ref="tasksTab"
-        :project-id="projectId"
-      />
+      <TasksMilestonesTab v-if="activeTab === 'tasks'" ref="tasksTab" :project-id="projectId" />
       <!-- 时间线自己拉里程碑和任务两个接口；「查看详情」落到任务与里程碑 Tab，
            因为里程碑的编辑入口在那里 -->
       <TimelineTab
@@ -94,9 +90,7 @@ import { useProjectStore } from '@/stores/project'
    子组件不再自己去读 store——这一页显示哪个项目由路由决定 */
 const route = useRoute()
 const projectStore = useProjectStore()
-const projectId = computed(
-  () => Number(route.params.id) || projectStore.currentProjectId,
-)
+const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
 
 /* 时间线的日期和「还剩几天」要按项目时区算（铁律 9）。
    项目列表已经由侧栏（MainLayout）拉过一份，这里直接取，不多打一次接口。

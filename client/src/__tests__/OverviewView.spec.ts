@@ -7,7 +7,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Router } from 'vue-router'
 import { getHeatmap } from '@/api/heatmap'
 import type { Heatmap } from '@/api/heatmap'
-import { getProjectsOverview } from '@/api/projects'
+import { getProjects, getProjectsOverview } from '@/api/projects'
 import type { OverviewItem } from '@/api/projects'
 import OverviewView from '@/views/OverviewView.vue'
 
@@ -16,12 +16,12 @@ import OverviewView from '@/views/OverviewView.vue'
 /* getProjects 是同一个模块里给侧栏 / store 用的，页面本身不调，
    但 store 模块会 import 它，一起给个空实现免得拿到 undefined */
 vi.mock('@/api/projects', () => ({
-  getProjectsOverview: vi.fn(),
-  getProjects: vi.fn().mockResolvedValue([]),
+  getProjectsOverview: vi.fn<typeof getProjectsOverview>(),
+  getProjects: vi.fn<typeof getProjects>().mockResolvedValue([]),
 }))
 
 /* 热力图同理：onMounted 里会调一次 getHeatmap */
-vi.mock('@/api/heatmap', () => ({ getHeatmap: vi.fn() }))
+vi.mock('@/api/heatmap', () => ({ getHeatmap: vi.fn<typeof getHeatmap>() }))
 
 const mockGetProjects = vi.mocked(getProjectsOverview)
 const mockGetHeatmap = vi.mocked(getHeatmap)
@@ -106,9 +106,20 @@ function makeProject(overrides: Partial<OverviewItem> = {}): OverviewItem {
 /* 热力图的默认返回：不跨月的一组 14 天，加上覆盖四档的分档值。
    要测加载 / 失败 / 空态的用例自己覆盖 mockGetHeatmap */
 const HEATMAP_DAYS = [
-  '2026-10-15', '2026-10-16', '2026-10-17', '2026-10-18', '2026-10-19',
-  '2026-10-20', '2026-10-21', '2026-10-22', '2026-10-23', '2026-10-24',
-  '2026-10-25', '2026-10-26', '2026-10-27', '2026-10-28',
+  '2026-10-15',
+  '2026-10-16',
+  '2026-10-17',
+  '2026-10-18',
+  '2026-10-19',
+  '2026-10-20',
+  '2026-10-21',
+  '2026-10-22',
+  '2026-10-23',
+  '2026-10-24',
+  '2026-10-25',
+  '2026-10-26',
+  '2026-10-27',
+  '2026-10-28',
 ]
 const HEATMAP_ACTIVITIES = [0, 1, 3, 0, 5, 7, 2, 1, 3, 0, 2, 6, 4, 3]
 
@@ -396,9 +407,7 @@ describe('项目卡片：计划完成 / 下一节点 / 最后审查三列', () =
   it('下一节点列：日期是「10月25日」这种文案，不是接口原值', async () => {
     /* 接口给的是 'YYYY-MM-DD'。原值直接摆出来的话这一列会显示
        "2026-10-25"，和旁边「最后审查」列的口径对不上 */
-    const { wrapper } = await mountLoaded([
-      makeProject({ next_milestone_due_date: '2026-03-05' }),
-    ])
+    const { wrapper } = await mountLoaded([makeProject({ next_milestone_due_date: '2026-03-05' })])
 
     expect(cells(wrapper)[3]?.text()).toBe('M1 可观测 · 3月5日')
   })
@@ -480,9 +489,7 @@ describe('项目卡片：计划完成 / 下一节点 / 最后审查三列', () =
     /* 2026-01-02 03:04:05 UTC 在 Asia/Shanghai 是 11:04。
        刻意挑一个早已过去的日期：它不落在「今天」那一支上，
        断言就不用管测试跑在哪一天 */
-    const { wrapper } = await mountLoaded([
-      makeProject({ last_review_at: '2026-01-02 03:04:05' }),
-    ])
+    const { wrapper } = await mountLoaded([makeProject({ last_review_at: '2026-01-02 03:04:05' })])
 
     expect(cells(wrapper)[4]?.text()).toBe('1月2日 11:04')
   })
@@ -541,7 +548,7 @@ describe('heatmap 结构', () => {
           {
             project_id: 2,
             project_name: 'Nebula 引擎',
-            activities: new Array<number>(14).fill(0),
+            activities: Array.from<number>({ length: 14 }).fill(0),
           },
         ],
       }),
@@ -567,22 +574,48 @@ describe('heatmap 结构', () => {
     expect(wrapper.findAll('.heatmap-month').length).toBe(1)
     expect(wrapper.get('.heatmap-month').text()).toBe('10月')
     const days = wrapper.findAll('.heatmap-day').map((d) => d.text())
-    expect(days).toEqual(['15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28'])
+    expect(days).toEqual([
+      '15',
+      '16',
+      '17',
+      '18',
+      '19',
+      '20',
+      '21',
+      '22',
+      '23',
+      '24',
+      '25',
+      '26',
+      '27',
+      '28',
+    ])
   })
 
   it('跨月时月份写成「9–10月」，不冒充成第一个月', async () => {
     mockGetHeatmap.mockResolvedValue(
       makeHeatmap({
         days: [
-          '2026-09-25', '2026-09-26', '2026-09-27', '2026-09-28', '2026-09-29',
-          '2026-09-30', '2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04',
-          '2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08',
+          '2026-09-25',
+          '2026-09-26',
+          '2026-09-27',
+          '2026-09-28',
+          '2026-09-29',
+          '2026-09-30',
+          '2026-10-01',
+          '2026-10-02',
+          '2026-10-03',
+          '2026-10-04',
+          '2026-10-05',
+          '2026-10-06',
+          '2026-10-07',
+          '2026-10-08',
         ],
         projects: [
           {
             project_id: 1,
             project_name: 'Atlas 工作台',
-            activities: new Array<number>(14).fill(0),
+            activities: Array.from<number>({ length: 14 }).fill(0),
           },
         ],
       }),
@@ -605,13 +638,20 @@ describe('heatmap 结构', () => {
     const kids = wrapper.get('.heatmap-grid').element.children
     const cells = HEATMAP_ACTIVITIES.map((_, i) => childAt(kids, 16 + i).className)
     expect(cells).toEqual([
-      'heatmap-cell heat-level--none', 'heatmap-cell heat-level--low',
-      'heatmap-cell heat-level--mid', 'heatmap-cell heat-level--none',
-      'heatmap-cell heat-level--mid', 'heatmap-cell heat-level--high',
-      'heatmap-cell heat-level--low', 'heatmap-cell heat-level--low',
-      'heatmap-cell heat-level--mid', 'heatmap-cell heat-level--none',
-      'heatmap-cell heat-level--low', 'heatmap-cell heat-level--high',
-      'heatmap-cell heat-level--mid', 'heatmap-cell heat-level--mid',
+      'heatmap-cell heat-level--none',
+      'heatmap-cell heat-level--low',
+      'heatmap-cell heat-level--mid',
+      'heatmap-cell heat-level--none',
+      'heatmap-cell heat-level--mid',
+      'heatmap-cell heat-level--high',
+      'heatmap-cell heat-level--low',
+      'heatmap-cell heat-level--low',
+      'heatmap-cell heat-level--mid',
+      'heatmap-cell heat-level--none',
+      'heatmap-cell heat-level--low',
+      'heatmap-cell heat-level--high',
+      'heatmap-cell heat-level--mid',
+      'heatmap-cell heat-level--mid',
     ])
   })
 
@@ -626,13 +666,13 @@ describe('heatmap 结构', () => {
     const swatches = wrapper.findAll('.heatmap-swatch')
     expect(
       swatches.map((s) => (s.attributes('class') ?? '').replace('heatmap-swatch ', '')),
-    ).toEqual([
-      'heat-level--none', 'heat-level--low', 'heat-level--mid', 'heat-level--high',
-    ])
+    ).toEqual(['heat-level--none', 'heat-level--low', 'heat-level--mid', 'heat-level--high'])
   })
 
   it('底部说明文字', () => {
-    expect(wrapper.get('.heatmap-note').text()).toBe('颜色表示提交或任务更新次数，不参与完成率计算。')
+    expect(wrapper.get('.heatmap-note').text()).toBe(
+      '颜色表示提交或任务更新次数，不参与完成率计算。',
+    )
   })
 })
 

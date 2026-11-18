@@ -24,7 +24,5 @@ export interface CommitTrend {
 /* 项目不存在回 404；仓库读不了或 days 不在 7 / 14 / 30 里回 400 / 500，
    request 都会抛出 ApiError */
 export function getCommitTrend(projectId: number, days: TrendDays): Promise<CommitTrend> {
-  return request<CommitTrend>(
-    `${API_ORIGIN}/api/projects/${projectId}/trends?days=${days}`,
-  )
+  return request<CommitTrend>(`${API_ORIGIN}/api/projects/${projectId}/trends?days=${days}`)
 }

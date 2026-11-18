@@ -11,9 +11,7 @@
       <!-- 图标是装饰，读屏已经能从下面那行标题拿到信息，摘掉 aria -->
       <van-icon name="checked" size="64" class="done-icon" aria-hidden="true" />
       <h2 class="done-title">项目添加成功</h2>
-      <p class="done-subtitle">
-        「{{ projectName }}」已准备就绪，系统将在后台为您监控代码动态。
-      </p>
+      <p class="done-subtitle">「{{ projectName }}」已准备就绪，系统将在后台为您监控代码动态。</p>
     </div>
 
     <!-- 收据卡片：三项配置各一行，行与行之间用细线分开。
@@ -102,10 +100,7 @@ onMounted(async () => {
   }
 
   try {
-    const [milestones, tasks] = await Promise.all([
-      getMilestones(projectId),
-      getTasks(projectId),
-    ])
+    const [milestones, tasks] = await Promise.all([getMilestones(projectId), getTasks(projectId)])
     milestoneCount.value = milestones.length
     taskCount.value = tasks.length
     planState.value = 'ready'

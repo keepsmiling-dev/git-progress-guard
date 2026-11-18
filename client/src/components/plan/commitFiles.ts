@@ -9,12 +9,7 @@
    CommitFileList 和模板只认枚举。 */
 
 export type CommitFileStatus =
-  | 'modified'
-  | 'added'
-  | 'deleted'
-  | 'renamed'
-  | 'untracked'
-  | 'changed'
+  'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'changed'
 
 export interface CommitFile {
   /* 相对仓库根的路径；未提交变更里的重命名沿用 git 的「旧 -> 新」写法，

@@ -7,19 +7,13 @@
       <!-- 加载 → 失败 → 空 → 列表，优先级同待处理 -->
       <div v-if="loading" class="state">加载中...</div>
       <div v-else-if="error" class="state state--error">{{ error }}</div>
-      <div v-else-if="reminders.length === 0" class="state state--empty">
-        暂无已处理提醒
-      </div>
+      <div v-else-if="reminders.length === 0" class="state state--empty">暂无已处理提醒</div>
 
       <div v-else class="timeline">
         <!-- 竖线画在 track 上，只覆盖分组列表；底部的「没有更多了」
              在 track 外面，竖线不会跟着穿过去 -->
         <div class="timeline-track">
-          <section
-            v-for="group in groups"
-            :key="group.key"
-            class="timeline-group"
-          >
+          <section v-for="group in groups" :key="group.key" class="timeline-group">
             <!-- 今天 / 昨天后面跟具体日期（黑色标签 + 灰色日期）；
                  更早不写日期，因为那一组可能横跨很多天，写一个日期反而误导 -->
             <h3 class="group-title">
@@ -31,19 +25,11 @@
             </h3>
 
             <ul class="group-list">
-              <li
-                v-for="item in group.items"
-                :key="item.id"
-                class="timeline-item"
-              >
+              <li v-for="item in group.items" :key="item.id" class="timeline-item">
                 <span class="timeline-dot" aria-hidden="true"></span>
 
                 <article class="resolved-card">
-                  <van-icon
-                    name="passed"
-                    class="resolved-icon"
-                    aria-hidden="true"
-                  />
+                  <van-icon name="passed" class="resolved-icon" aria-hidden="true" />
 
                   <div class="resolved-main">
                     <p class="resolved-title">{{ titleOf(item) }}</p>
@@ -52,11 +38,7 @@
 
                   <div class="resolved-side">
                     <p class="resolved-time">
-                      <van-icon
-                        name="clock-o"
-                        class="resolved-clock"
-                        aria-hidden="true"
-                      />
+                      <van-icon name="clock-o" class="resolved-clock" aria-hidden="true" />
                       <span>
                         已于
                         <strong class="resolved-time-value">
@@ -88,15 +70,9 @@
         <!-- 时间线底部：没有更多了。两侧横线从文字开始向两端渐隐，
              表示这个列表到头了，不是加载中断 -->
         <p class="timeline-end">
-          <span
-            class="timeline-end-line timeline-end-line--start"
-            aria-hidden="true"
-          ></span>
+          <span class="timeline-end-line timeline-end-line--start" aria-hidden="true"></span>
           <span class="timeline-end-text">没有更多了</span>
-          <span
-            class="timeline-end-line timeline-end-line--end"
-            aria-hidden="true"
-          ></span>
+          <span class="timeline-end-line timeline-end-line--end" aria-hidden="true"></span>
         </p>
       </div>
     </div>
@@ -219,10 +195,7 @@ function timeOf(item: Reminder, group: GroupKey): string {
   const at = parseUtc(handledAt(item))
   if (!at) return '—'
 
-  const parts: ZoneDateTime = zoneDateTime(
-    at,
-    props.timezone || DEFAULT_TIMEZONE,
-  )
+  const parts: ZoneDateTime = zoneDateTime(at, props.timezone || DEFAULT_TIMEZONE)
   const clock = clockText(parts)
   return group === 'earlier' ? `${dateText(parts)} ${clock}` : clock
 }

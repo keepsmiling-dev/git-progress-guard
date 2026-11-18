@@ -139,17 +139,14 @@ export interface PrTrendsResult {
    后者在部分浏览器版本里没有，AbortController 到处都有 */
 const PR_TRENDS_TIMEOUT_MS = 15_000
 
-export async function getProjectPrTrends(
-  projectId: number
-): Promise<PrTrendsResult> {
+export async function getProjectPrTrends(projectId: number): Promise<PrTrendsResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), PR_TRENDS_TIMEOUT_MS)
 
   try {
-    return await request<PrTrendsResult>(
-      `${BASE_URL}/${projectId}/pr-trends`,
-      { signal: controller.signal }
-    )
+    return await request<PrTrendsResult>(`${BASE_URL}/${projectId}/pr-trends`, {
+      signal: controller.signal,
+    })
   } finally {
     /* 成功、失败、超时都要清：不清的话这个定时器会拖住测试进程，
        也会让已经完成的请求多一次无意义的 abort 调用 */
@@ -170,10 +167,7 @@ export function createProject(data: CreateProjectInput): Promise<Project> {
    参数类型是 Partial<Project>（响应体的形状），不是 CreateProjectInput：
    调用方手里拿到的就是响应体，省掉一层改名。
    后端（server/src/routes/projects.ts 的 PUT）收的也是这套字段名。 */
-export function updateProject(
-  id: number,
-  data: Partial<Project>
-): Promise<Project> {
+export function updateProject(id: number, data: Partial<Project>): Promise<Project> {
   return request<Project>(`${BASE_URL}/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -244,9 +238,7 @@ export type CheckRemoteResult = CheckRemoteSuccess | CheckRemoteFailure
 
 /* 不落库的只读检测：用设置页保存的账号级 Token 请求 GitHub。
    失败不是异常，调用方要判 result.ok，不能只看 Promise 有没有 reject */
-export function checkRemoteRepo(
-  data: CheckRemoteInput
-): Promise<CheckRemoteResult> {
+export function checkRemoteRepo(data: CheckRemoteInput): Promise<CheckRemoteResult> {
   return request<CheckRemoteResult>(`${BASE_URL}/check-remote`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

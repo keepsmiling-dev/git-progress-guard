@@ -5,11 +5,12 @@ import { createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import MainLayout from '../layouts/MainLayout.vue'
 import { useProjectStore } from '@/stores/project'
+import type { Project } from '@/api/projects'
 
 /* 侧栏挂载时会拉项目列表，不挡掉就是真去打 localhost:3000。
    这里只关心菜单图标，仓库列表给空即可 */
 vi.mock('@/api/projects', () => ({
-  getProjects: vi.fn().mockResolvedValue([]),
+  getProjects: vi.fn<() => Promise<Project[]>>().mockResolvedValue([]),
 }))
 
 // 用桩路由而非真实路由表：真实路由的根记录就是 MainLayout，直接挂载

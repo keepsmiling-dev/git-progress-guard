@@ -21,7 +21,7 @@ $card-min-height: 450px;
 $border-color: #eeeeee;
 
 // 主色
-$color-primary: #145B9C;
+$color-primary: #145b9c;
 $color-primary-light: #ecf3ff;
 
 // 文字
@@ -38,8 +38,7 @@ $color-bg-sidebar: #f7f8fa;
 $color-bg-th: #f7f8fa;
 $color-border: #eeeeee;
 $color-hover-bg: #f2f3f5;
-$color-note-line-neutral: #c9cdd4; 
-
+$color-note-line-neutral: #c9cdd4;
 
 // 状态色
 $color-success: #1a7f4b;
@@ -63,7 +62,6 @@ $color-brand-gitlab: #fc6d26;
 $color-danger-light: #fef3f2;
 $color-warning-light: #fffaeb;
 
-
 // 近 14 天活动热力图四档底色。
 // none 那档和 $color-hover-bg 同值，但语义不同（那边是 hover 底色，
 // 这里是「这天没动」），所以不借用那个名字：以后 $color-hover-bg 调色，
@@ -78,9 +76,8 @@ $color-repo-dot: #1a7f4b;
 
 // 时间线圆点。比 $color-primary 浅一档，和旁边那条更浅的竖线配套，
 // 两者都不用主色，免得整条时间线比卡片标题还抢眼
-$color-timeline-dot: #7DA8C9;
+$color-timeline-dot: #7da8c9;
 
 // 总览页说明区左侧的竖线。比 $color-timeline-dot 再灰一点：
 // 那一段是整页的免责说明，比时间线更靠后，颜色不该比它跳
-$color-note-line: #82A2BD;
-
+$color-note-line: #82a2bd;
