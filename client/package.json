@@ -17,7 +17,9 @@
     "lint:oxlint:check": "oxlint .",
     "lint:eslint:check": "eslint . --cache",
     "format": "prettier --write --experimental-cli src/",
-    "format:check": "prettier --check --experimental-cli src/"
+    "format:check": "prettier --check --experimental-cli src/",
+    "audit:security": "node ../scripts/security-audit.mjs",
+    "audit:security:report": "npm audit --registry=https://registry.npmjs.org"
   },
   "dependencies": {
     "echarts": "^6.1.0",

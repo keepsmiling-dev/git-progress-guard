@@ -15,7 +15,9 @@
     "test:eval": "node server/src/scripts/run-eval.mjs",
     "test:server": "vitest run --pool=vmForks --reporter=dot",
     "test:coverage": "vitest run --coverage --pool=vmForks",
-    "test": "npm run test:server"
+    "test": "npm run test:server",
+    "audit:security": "node scripts/security-audit.mjs",
+    "audit:security:report": "npm audit --registry=https://registry.npmjs.org"
   },
   "keywords": [],
   "author": "",
