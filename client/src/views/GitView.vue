@@ -13,8 +13,9 @@
         <h1 class="page-title">Git 审查</h1>
 
         <div class="page-header-actions">
-          <!-- 「审查计划」指向审查计划配置页，M1 还没有那一页，先不绑事件 -->
-          <button type="button" class="btn btn--ghost">审查计划</button>
+          <!-- 「审查计划」打开配置弹窗，不跳路由。弹窗和设置页共用同一个
+               组件（ScheduleConfigModal），保存走 PUT /api/projects/:id -->
+          <button type="button" class="btn btn--ghost" @click="planOpen = true">审查计划</button>
           <!-- 手动触发一次采集。在途时禁掉：每次点击都会新增一条快照，
                连点两下就是两条重复记录 -->
           <button
@@ -45,7 +46,10 @@
           <span class="page-subtitle-reason">{{ failureReason }}</span>
         </template>
         <template v-else
-          >{{ repoName }} · {{ sourceLabel }} · 上次成功审查 {{ lastSuccessText }}</template
+          >{{ repoName }} · {{ sourceLabel }} · 上次成功审查 {{ lastSuccessText
+          }}<span v-if="scheduleText" class="page-subtitle-plan">
+            · {{ scheduleText }}</span
+          ></template
         >
       </p>
     </header>
@@ -167,8 +171,6 @@
         <section class="block history-card">
           <header class="card-header">
             <h2 class="card-title">审查历史</h2>
-            <!-- 完整的报告列表在 /report，这张卡片只放最近 10 条，暂不绑事件 -->
-            <button type="button" class="card-action">最近报告</button>
           </header>
 
           <div class="card-body">
@@ -393,6 +395,16 @@
         </NoteTip>
       </aside>
     </div>
+
+    <!-- ---------- 审查计划弹窗 ---------- -->
+    <!-- 和设置页用的是同一个组件（components/schedule/ScheduleConfigModal）：
+         组件自己按 projectId 加载 / 保存，保存成功后关闭并回调，
+         这一页只负责把返回值写进副标题的计划文案 -->
+    <ScheduleConfigModal
+      v-model:show="planOpen"
+      :project-id="projectId"
+      @saved="handleScheduleSaved"
+    />
   </div>
 </template>
 
@@ -406,13 +418,15 @@ import 'vant/es/icon/style/index'
    （Toast 是 teleport 到 body 上的，scoped 选择器够不着它） */
 import 'vant/es/toast/style/index'
 import { ApiError } from '@/api/error'
-import { getProjectPrTrends, type PrTrendsResult } from '@/api/projects'
+import { getProjectPrTrends, type Project, type PrTrendsResult } from '@/api/projects'
 import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
 import { getDiff, getSnapshots, runReview, type DiffResult, type Snapshot } from '@/api/snapshots'
 import MiniBarChart from '@/components/common/MiniBarChart.vue'
 import NoteTip from '@/components/common/NoteTip.vue'
+import ScheduleConfigModal from '@/components/schedule/ScheduleConfigModal.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 import { useProjectStore } from '@/stores/project'
+import { describeCron } from '@/utils/cron'
 
 /* ---------- 当前项目 ---------- */
 /* 项目 id 从地址的 /projects/:id 取。store 只做兜底（地址没有 id 时，
@@ -724,6 +738,46 @@ async function handleReview(): Promise<void> {
       message: '定时审查正在后台进行，请稍候刷新查看',
       className: 'review-toast',
     })
+  }
+}
+
+/* ---------- 审查计划 ---------- */
+/* 右上角「审查计划」打开 ScheduleConfigModal——和设置页用的是同一个组件。
+   加载 / 校验 / 保存（PUT /api/projects/:id）都在那边，这里不再维护第二套
+   cron 逻辑，只负责把项目 id 传进去、保存后同步副标题那一句计划文案 */
+
+/* 项目行上的定时配置。项目列表里的两列是初值（watch 跟着列表同步），
+   保存后用组件回调的整行项目覆盖 */
+const savedSchedule = ref<{ enabled: boolean; expression: string | null } | null>(null)
+
+watch(
+  currentProject,
+  (project) => {
+    savedSchedule.value =
+      project === null
+        ? null
+        : { enabled: project.auto_review_enabled === 1, expression: project.cron_expression }
+  },
+  { immediate: true },
+)
+
+const planOpen = ref(false)
+
+/* 副标题里那句计划文案，紧跟在「上次成功审查」后面。
+   describeCron 和设置页摘要、弹窗自己的文案是同一份实现 */
+const scheduleText = computed(() => {
+  const schedule = savedSchedule.value
+  if (schedule === null) return ''
+  if (!schedule.enabled) return '定时审查已关闭'
+  return describeCron(schedule.expression)
+})
+
+/* 组件保存成功后回调。组件已经同步过 store；这里再写一次本地状态，
+   保证即使 store 里还没有这个项目（深链接、列表未加载）文案也立刻更新 */
+function handleScheduleSaved(updated: Project): void {
+  savedSchedule.value = {
+    enabled: updated.auto_review_enabled === 1,
+    expression: updated.cron_expression,
   }
 }
 
@@ -1386,6 +1440,12 @@ watch(
       font-size: 12px;
       color: $color-danger;
       white-space: normal;
+    }
+
+    /* 「上次成功审查」后面那句计划文案。用主文字色把它从灰色口径里拎出来：
+       它说的是当前配置，不是「上次发生了什么」 */
+    &-plan {
+      color: $color-text-primary;
     }
   }
 }
