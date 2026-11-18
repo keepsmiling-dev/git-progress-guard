@@ -15,7 +15,8 @@ stages:
     script: |-
       chcp 65001
       node -e "console.log('中文编码测试：数据库初始化成功')"
-      node -e "process.stdout.write(Buffer.from('e4b8ade69687e7bc96e7a081e6b58be8af95','hex'))"
+      node -e "console.log(Buffer.from('中文编码测试','utf8').toString('hex'))"
+      node -e "console.log('UTF8_ENCODING_TEST_123456')"
       echo === 开始后端检查 ===
       call npm ci || exit /b 1
       call npx tsc --noEmit || exit /b 1
