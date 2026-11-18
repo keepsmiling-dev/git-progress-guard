@@ -50,9 +50,7 @@ const upsertCredential = db.prepare(`
     updated_at = datetime('now')
 `)
 
-const deleteCredentialById = db.prepare(
-  'DELETE FROM platform_credentials WHERE id = ?'
-)
+const deleteCredentialById = db.prepare('DELETE FROM platform_credentials WHERE id = ?')
 
 const router = Router()
 
@@ -120,8 +118,7 @@ router.post('/credentials', async (req, res) => {
   } catch (err) {
     /* 最常见的是没配 ENCRYPTION_KEY。把原因带回去——它只提变量名，
        不含密钥本身；明文 Token 无论如何不进日志、不进响应 */
-    const message =
-      err instanceof Error ? err.message : '保存授权失败'
+    const message = err instanceof Error ? err.message : '保存授权失败'
     console.error('POST /api/settings/credentials failed:', message)
     res.status(500).json({ error: message })
   }
@@ -165,7 +162,7 @@ router.post('/credentials/test', async (req, res) => {
        走到这里的是不可预期的错误 */
     console.error(
       'POST /api/settings/credentials/test failed:',
-      err instanceof Error ? err.message : err
+      err instanceof Error ? err.message : err,
     )
     res.status(500).json({ error: '测试连接失败' })
   }

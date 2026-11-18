@@ -32,11 +32,10 @@ export interface SnapshotRow {
 
 /* 对外的快照。JSON 列在这里是数组——CLAUDE.md 第五节：JSON 字段
    写入前 stringify、读取后 parse，所以出库之前先还原 */
-export interface SnapshotResponse
-  extends Omit<
-    SnapshotRow,
-    'recent_commits' | 'changed_files' | 'changed_files_stats' | 'external_data'
-  > {
+export interface SnapshotResponse extends Omit<
+  SnapshotRow,
+  'recent_commits' | 'changed_files' | 'changed_files_stats' | 'external_data'
+> {
   recent_commits: string[] | null
   changed_files: string[] | null
   changed_files_stats: ChangedFileStat[] | null
@@ -63,9 +62,7 @@ export function toSnapshotResponse(row: SnapshotRow): SnapshotResponse {
     ...row,
     recent_commits: parseJsonColumn<string[]>(row.recent_commits),
     changed_files: parseJsonColumn<string[]>(row.changed_files),
-    changed_files_stats: parseJsonColumn<ChangedFileStat[]>(
-      row.changed_files_stats
-    ),
+    changed_files_stats: parseJsonColumn<ChangedFileStat[]>(row.changed_files_stats),
     external_data: parseJsonColumn<ExternalSnapshotData>(row.external_data),
   }
 }

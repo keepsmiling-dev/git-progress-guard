@@ -39,10 +39,7 @@ export type ReminderStatus = 'pending' | 'resolved'
 
 /* 触发这条提醒的记录
    以前缀区分引用类型，id 各自独立自增 */
-export type ReminderSourceId =
-  | `task:${number}`
-  | `milestone:${number}`
-  | `snapshot:${number}`
+export type ReminderSourceId = `task:${number}` | `milestone:${number}` | `snapshot:${number}`
 
 /* reminders 表的一行（对外形状，不含只给同步逻辑用的 condition_active） */
 export interface Reminder {
@@ -272,24 +269,17 @@ const deactivateResolvedReminder = db.prepare(`
 
 /* 里程碑临期和逾期是同一条规则的两个阶段：日期越过后 type 会变，
    但它们说的是同一个里程碑。按规则族合并，避免状态迁移时留下两条记录 */
-const MILESTONE_DEADLINE_TYPES = new Set<string>([
-  'overdue_milestone',
-  'milestone_due_soon',
-])
+const MILESTONE_DEADLINE_TYPES = new Set<string>(['overdue_milestone', 'milestone_due_soon'])
 
 function reminderKey(type: string, sourceId: string): string {
-  const rule = MILESTONE_DEADLINE_TYPES.has(type)
-    ? 'milestone_deadline'
-    : type
+  const rule = MILESTONE_DEADLINE_TYPES.has(type) ? 'milestone_deadline' : type
   return `${rule}:${sourceId}`
 }
 
 /* 计算一个项目当前的全部风险（不查表、不含已处理过滤）。
    调用方保证 projectId 有效；配置行读不到时按建表默认值兜底 */
 function computeRisks(projectId: number): ReminderRisk[] {
-  const config = selectProjectConfig.get(projectId) as
-    | ProjectReminderConfig
-    | undefined
+  const config = selectProjectConfig.get(projectId) as ProjectReminderConfig | undefined
   /* 配置行读不到时用建表默认值兜底（requireProject 刚查过这一行，
      正常情况下不会走到）。宁可按默认阈值提醒，也不让整个接口 500 */
   const reminderDays = config?.milestone_reminder_days ?? 7
@@ -301,15 +291,10 @@ function computeRisks(projectId: number): ReminderRisk[] {
   const pending = selectPendingMilestones.all(projectId) as PendingMilestone[]
   const stale = selectStaleTasks.all(projectId, staleDays) as StaleTask[]
   const overdue = selectOverdueTasks.all(projectId, today) as OverdueTask[]
-  const latest = selectLatestSnapshot.get(projectId) as
-    | LatestSnapshot
-    | undefined
+  const latest = selectLatestSnapshot.get(projectId) as LatestSnapshot | undefined
   const latestSuccess = selectLatestSuccessSnapshot.get(projectId) as
-    | { id: number; changed_files: string | null }
-    | undefined
-  const latestReview = selectLatestReview.get(projectId) as
-    | LatestReview
-    | undefined
+    { id: number; changed_files: string | null } | undefined
+  const latestReview = selectLatestReview.get(projectId) as LatestReview | undefined
 
   const changedFiles = parseChangedFiles(latestSuccess?.changed_files ?? null)
 
@@ -365,10 +350,7 @@ function computeRisks(projectId: number): ReminderRisk[] {
             level: 'danger',
             /* 外部项目没有本地仓库，「请检查仓库路径」会把人指向一个
                不存在的目录；按 external_platform 换一套文案 */
-            title:
-              config?.external_platform != null
-                ? '外部数据拉取失败'
-                : '代码采集失败',
+            title: config?.external_platform != null ? '外部数据拉取失败' : '代码采集失败',
             message:
               config?.external_platform != null
                 ? '最新一次外部平台 PR 拉取失败，请检查授权或仓库权限。'
@@ -483,9 +465,7 @@ function syncRemindersBody(projectId: number): void {
     }
   }
 
-  const activeKeys = new Set(
-    risks.map((risk) => reminderKey(risk.type, risk.source_id))
-  )
+  const activeKeys = new Set(risks.map((risk) => reminderKey(risk.type, risk.source_id)))
   const refreshedIds = new Set<number>()
 
   for (const risk of risks) {
@@ -578,7 +558,7 @@ function timeOffset(timeRange: ReminderTimeRange | null | undefined): string | n
 function buildFilters(
   projectId: number,
   options: ListRemindersOptions,
-  withStatus: boolean
+  withStatus: boolean,
 ): { clauses: string[]; params: Record<string, string | number> } {
   const status = options.status ?? 'pending'
   const keyword = options.keyword?.trim() ?? ''
@@ -598,9 +578,7 @@ function buildFilters(
   if (offset !== null) {
     /* 待处理用创建时间，已处理用处理时间：两个 Tab 的「最近 7 天」
        问的都是「这条提醒在这段时间里发生过 / 被处理过」 */
-    clauses.push(
-      "COALESCE(resolved_at, created_at) >= datetime('now', @offset)"
-    )
+    clauses.push("COALESCE(resolved_at, created_at) >= datetime('now', @offset)")
     params.offset = offset
   }
 
@@ -617,7 +595,7 @@ const REMINDER_COLUMNS = `
 
 export function listReminders(
   projectId: number,
-  options: ListRemindersOptions = {}
+  options: ListRemindersOptions = {},
 ): ReminderListResult {
   const status = options.status ?? 'pending'
   const { clauses, params } = buildFilters(projectId, options, true)
@@ -647,7 +625,7 @@ export function listReminders(
       `SELECT status, COUNT(*) AS total
        FROM reminders
        WHERE ${countFilters.clauses.join(' AND ')}
-       GROUP BY status`
+       GROUP BY status`,
     )
     .all(countFilters.params) as { status: ReminderStatus; total: number }[]
 
@@ -678,12 +656,8 @@ const selectPendingReminderEvidence = db.prepare(`
   ORDER BY CASE level WHEN 'danger' THEN 0 ELSE 1 END, created_at DESC, id DESC
 `)
 
-export function listPendingReminderEvidence(
-  projectId: number
-): PendingReminderEvidence[] {
-  return selectPendingReminderEvidence.all(
-    projectId
-  ) as PendingReminderEvidence[]
+export function listPendingReminderEvidence(projectId: number): PendingReminderEvidence[] {
+  return selectPendingReminderEvidence.all(projectId) as PendingReminderEvidence[]
 }
 
 /* ---------- 写操作 ---------- */
@@ -742,7 +716,7 @@ export function batchResolveReminders(ids: number[]): number {
     .prepare(
       `UPDATE reminders
        SET status = 'resolved', resolved_at = datetime('now')
-       WHERE status = 'pending' AND id IN (${placeholders})`
+       WHERE status = 'pending' AND id IN (${placeholders})`,
     )
     .run(...ids).changes
 }
@@ -753,7 +727,7 @@ export function markAllRemindersRead(projectId: number): number {
     .prepare(
       `UPDATE reminders
        SET status = 'resolved', resolved_at = datetime('now')
-       WHERE project_id = ? AND status = 'pending'`
+       WHERE project_id = ? AND status = 'pending'`,
     )
     .run(projectId).changes
 }

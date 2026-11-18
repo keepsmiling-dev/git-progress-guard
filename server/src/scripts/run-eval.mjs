@@ -13,19 +13,13 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 /* 按脚本自身位置找根目录，不依赖调用时的 cwd */
-const vitestBin = fileURLToPath(
-  new URL('../../../node_modules/vitest/vitest.mjs', import.meta.url)
-)
+const vitestBin = fileURLToPath(new URL('../../../node_modules/vitest/vitest.mjs', import.meta.url))
 const specPath = fileURLToPath(new URL('./eval.spec.ts', import.meta.url))
 
-const result = spawnSync(
-  process.execPath,
-  [vitestBin, 'run', specPath],
-  {
-    stdio: 'inherit',
-    env: { ...process.env, RUN_AI_EVAL: 'true' },
-  }
-)
+const result = spawnSync(process.execPath, [vitestBin, 'run', specPath], {
+  stdio: 'inherit',
+  env: { ...process.env, RUN_AI_EVAL: 'true' },
+})
 
 if (result.error) {
   console.error(result.error.message)

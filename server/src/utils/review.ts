@@ -1,17 +1,10 @@
 import { evaluateProject, type EvaluateProjectResult } from '../agent/evaluate'
 import { db } from '../db'
 import { getProvider } from '../external/providers/factory'
-import {
-  isPlatform,
-  type ExternalSnapshotData,
-} from '../external/types'
+import { isPlatform, type ExternalSnapshotData } from '../external/types'
 import { collectSnapshot, type ChangedFileStat } from '../git/collector'
 import { decryptToken } from './crypto'
-import {
-  toSnapshotResponse,
-  type SnapshotResponse,
-  type SnapshotRow,
-} from './response'
+import { toSnapshotResponse, type SnapshotResponse, type SnapshotRow } from './response'
 import { syncReminders } from './reminders'
 import { getLatestSnapshot } from './snapshots'
 import { calcCompletionRate } from './stats'
@@ -43,13 +36,13 @@ interface ReviewProjectRow {
 
 const selectProjectForReview = db.prepare(
   'SELECT id, repo_path, branch, external_platform, repo_owner, repo_name ' +
-    'FROM projects WHERE id = ?'
+    'FROM projects WHERE id = ?',
 )
 
 /* 外部平台的授权是账号级的（platform_credentials），和 check-remote 同一份。
    只在这里 SELECT 密文列，且只交给 decryptToken——密文不出后端（铁律 8） */
 const selectCredentialToken = db.prepare(
-  'SELECT access_token_encrypted FROM platform_credentials WHERE platform = ?'
+  'SELECT access_token_encrypted FROM platform_credentials WHERE platform = ?',
 )
 
 interface CredentialTokenRow {
@@ -80,9 +73,7 @@ function failedExternal(reason: string): ExternalCollection {
   }
 }
 
-async function collectExternalSnapshot(
-  project: ReviewProjectRow
-): Promise<ExternalCollection> {
+async function collectExternalSnapshot(project: ReviewProjectRow): Promise<ExternalCollection> {
   const platform = project.external_platform
   if (platform === null || !isPlatform(platform)) {
     return failedExternal(`不支持的外部平台：${platform ?? '（未设置）'}`)
@@ -94,9 +85,7 @@ async function collectExternalSnapshot(
     return failedExternal('外部仓库绑定信息不完整，请重新添加项目')
   }
 
-  const credential = selectCredentialToken.get(platform) as
-    | CredentialTokenRow
-    | undefined
+  const credential = selectCredentialToken.get(platform) as CredentialTokenRow | undefined
   if (!credential) {
     return failedExternal(`尚未配置 ${platform} 授权，请先在设置页添加`)
   }
@@ -106,20 +95,13 @@ async function collectExternalSnapshot(
     accessToken = decryptToken(credential.access_token_encrypted)
   } catch (err) {
     /* 原因只写日志：错误信息里可能带密文片段（同 routes/projects.ts） */
-    console.error(
-      '[Review] 解密外部平台凭据失败:',
-      err instanceof Error ? err.message : err
-    )
+    console.error('[Review] 解密外部平台凭据失败:', err instanceof Error ? err.message : err)
     return failedExternal('读取授权凭据失败，请重新保存授权')
   }
 
   try {
     const provider = getProvider(platform, accessToken)
-    const prs = await provider.fetchPullRequests(
-      owner,
-      repo,
-      EXTERNAL_PR_LIMIT
-    )
+    const prs = await provider.fetchPullRequests(owner, repo, EXTERNAL_PR_LIMIT)
 
     /* 落库时去掉逐条的 source：平台、仓库坐标和 fetched_at 在外层统一给一次，
        逐条重复既占空间，又可能因为逐条时间不同而自相矛盾 */
@@ -143,9 +125,7 @@ async function collectExternalSnapshot(
        落 failed 快照，保留原因。调用方照样往下走——提醒同步和 AI 评估
        都要能看到「这次没采到」 */
     return failedExternal(
-      err instanceof Error && err.message
-        ? err.message
-        : '拉取外部平台数据失败'
+      err instanceof Error && err.message ? err.message : '拉取外部平台数据失败',
     )
   }
 }
@@ -181,9 +161,7 @@ const selectSnapshotById = db.prepare('SELECT * FROM snapshots WHERE id = ?')
 /* JSON 列入参可能是 null。不能直接 JSON.stringify：
    JSON.stringify(null) 得到字符串 "null"，落库后是个有值的字符串，
    和「这列没数据」差得很远——快照表的这几列本来就用 NULL 表示没有 */
-function toJsonColumn(
-  value: string[] | ChangedFileStat[] | null
-): string | null {
+function toJsonColumn(value: string[] | ChangedFileStat[] | null): string | null {
   return value === null ? null : JSON.stringify(value)
 }
 
@@ -194,11 +172,9 @@ function toJsonColumn(
    采集失败不抛异常（collectSnapshot 的约定），仍然落一条 failed 快照。 */
 export async function runReview(
   projectId: number,
-  triggerType: ReviewTrigger
+  triggerType: ReviewTrigger,
 ): Promise<SnapshotResponse | null> {
-  const project = selectProjectForReview.get(projectId) as
-    | ReviewProjectRow
-    | undefined
+  const project = selectProjectForReview.get(projectId) as ReviewProjectRow | undefined
 
   if (!project) return null
 
@@ -251,8 +227,7 @@ export async function runReview(
 
   /* 失败快照不写完成率：快照差异只比成功快照，失败快照永远当不了
      下一轮 previous 的起点，写一个没人读的数只是给这张表添噪声 */
-  const completionRate =
-    snapshotValues.status === 'success' ? calcCompletionRate(project.id) : null
+  const completionRate = snapshotValues.status === 'success' ? calcCompletionRate(project.id) : null
 
   const info = insertSnapshot.run({
     projectId: project.id,
@@ -260,14 +235,12 @@ export async function runReview(
     completionRate,
   })
 
-  const snapshot = selectSnapshotById.get(
-    Number(info.lastInsertRowid)
-  ) as SnapshotRow
+  const snapshot = selectSnapshotById.get(Number(info.lastInsertRowid)) as SnapshotRow
 
   /* 定时任务没有接口响应可看，这行日志是它唯一的执行痕迹。
      采集失败也走到这里，status 会如实写成 failed */
   console.log(
-    `[Review] 项目 ${project.id} ${triggerType} 审查完成：快照 ${snapshot.id}（${snapshot.status}）`
+    `[Review] 项目 ${project.id} ${triggerType} 审查完成：快照 ${snapshot.id}（${snapshot.status}）`,
   )
 
   /* 快照落库后先同步提醒，再调 AI 评估：
@@ -319,7 +292,7 @@ export async function runReview(
    没有快照就无处可挂。调用方据此告诉用户「暂无可重新评估的审查」。 */
 export async function reevaluateWithFeedback(
   projectId: number,
-  parentReviewId: number | null
+  parentReviewId: number | null,
 ): Promise<{ snapshotId: number; result: EvaluateProjectResult } | null> {
   const snapshot = getLatestSnapshot(projectId)
   if (snapshot === null) return null
@@ -331,7 +304,7 @@ export async function reevaluateWithFeedback(
   })
 
   console.log(
-    `[Review] 项目 ${projectId} 反馈重评完成：review ${result.reviewId}，父报告 ${parentReviewId ?? '—'}`
+    `[Review] 项目 ${projectId} 反馈重评完成：review ${result.reviewId}，父报告 ${parentReviewId ?? '—'}`,
   )
 
   return { snapshotId: snapshot.id, result }

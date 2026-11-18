@@ -9,13 +9,15 @@ stages:
   steps:
   - step: shell@agent
     name: backend-typecheck
-    displayName: 后端 TypeScript 类型检查与单元测试
+    displayName: 后端 Lint、格式化、类型检查与单元测试
     schedulerType: DISTRIBUTED
     scriptType: BAT
     script: |-
       echo === 开始后端检查 ===
       call npm ci || exit /b 1
-      call npx tsc --noEmit || exit /b 1
+      call npm run lint:check || exit /b 1
+      call npm run format:check || exit /b 1
+      call npm run type-check || exit /b 1
       call npm run test:server || exit /b 1
       echo === 后端检查通过 ===
     gitClone: "true"
@@ -39,6 +41,8 @@ stages:
       echo === 开始前端构建 ===
       cd client
       call npm ci || exit /b 1
+      call npm run lint:check || exit /b 1
+      call npm run format:check || exit /b 1
       call npm run type-check || exit /b 1
       call npm run test:unit -- --run || exit /b 1
       call npm run build || exit /b 1

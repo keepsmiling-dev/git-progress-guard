@@ -16,15 +16,12 @@ function timeHint(daysLeft: number | null): string | null {
 }
 
 // 补充建议操作
-export function enrichActionItems(
-  evaluation: Evaluation,
-  pack: EvidencePack
-): Evaluation {
+export function enrichActionItems(evaluation: Evaluation, pack: EvidencePack): Evaluation {
   const tasks = new Map<string, PlanTask>(
-    pack.plan_snapshot.tasks.map((task) => [task.source_id, task])
+    pack.plan_snapshot.tasks.map((task) => [task.source_id, task]),
   )
   const milestones = new Map<string, PlanMilestone>(
-    pack.plan_snapshot.milestones.map((milestone) => [milestone.source_id, milestone])
+    pack.plan_snapshot.milestones.map((milestone) => [milestone.source_id, milestone]),
   )
 
   return {

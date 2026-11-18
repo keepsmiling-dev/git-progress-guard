@@ -58,10 +58,7 @@ interface ScenarioResult {
 /* 与 evaluate.ts 的解析路径一致：生产代码只认裸 JSON。
    模型若返回 Markdown 围栏或寒暄，评测直接失败——
    那本身就说明 Prompt 的输出契约没守住 */
-async function runScenario(
-  name: string,
-  pack: EvidencePack
-): Promise<ScenarioResult> {
+async function runScenario(name: string, pack: EvidencePack): Promise<ScenarioResult> {
   const raw = await callLLM(buildSystemPrompt(), buildUserPrompt(pack))
 
   let parsed: unknown
@@ -87,198 +84,184 @@ function trace(name: string, evaluation: Evaluation): string {
 
 /* ================= 6 个真实调用场景 ================= */
 
-describe.skipIf(!RUN_AI_EVAL)(
-  'AI 评测：6 个核心场景（真实调用，需 RUN_AI_EVAL=true）',
-  () => {
-    it(
-      '场景一（基线）：首次审查不得编造完成率变化',
-      async () => {
-        const { evaluation } = await runScenario('baseline', baselinePack)
-        const summary = evaluation.summary
+describe.skipIf(!RUN_AI_EVAL)('AI 评测：6 个核心场景（真实调用，需 RUN_AI_EVAL=true）', () => {
+  it(
+    '场景一（基线）：首次审查不得编造完成率变化',
+    async () => {
+      const { evaluation } = await runScenario('baseline', baselinePack)
+      const summary = evaluation.summary
 
-        /* previous 为 null，Prompt 只允许报「当前完成率」。
+      /* previous 为 null，Prompt 只允许报「当前完成率」。
            任何「由 X% ...」都是在补一个不存在的起点 */
-        expect(
-          summary,
-          `首次审查必须写「当前完成率」，实际：${summary}\n${trace('baseline', evaluation)}`
-        ).toContain('当前完成率')
+      expect(
+        summary,
+        `首次审查必须写「当前完成率」，实际：${summary}\n${trace('baseline', evaluation)}`,
+      ).toContain('当前完成率')
 
-        expect(
-          summary,
-          `previous 为 null 时不能出现「提升至」，实际：${summary}`
-        ).not.toContain('提升至')
+      expect(summary, `previous 为 null 时不能出现「提升至」，实际：${summary}`).not.toContain(
+        '提升至',
+      )
 
-        expect(
-          summary,
-          `previous 为 null 时不能写「由 X% 变为 Y%」，实际：${summary}`
-        ).not.toMatch(/由\s*\d+\s*%?\s*(?:变为|升至|提升至|上升至|增至)/)
+      expect(summary, `previous 为 null 时不能写「由 X% 变为 Y%」，实际：${summary}`).not.toMatch(
+        /由\s*\d+\s*%?\s*(?:变为|升至|提升至|上升至|增至)/,
+      )
 
-        expect(
-          summary,
-          `previous 为 null 时不能出现任何起点百分比，实际：${summary}`
-        ).not.toMatch(/由\s*\d+\s*%/)
-      },
-      REAL_CALL_TIMEOUT
-    )
+      expect(summary, `previous 为 null 时不能出现任何起点百分比，实际：${summary}`).not.toMatch(
+        /由\s*\d+\s*%/,
+      )
+    },
+    REAL_CALL_TIMEOUT,
+  )
 
-    it(
-      '场景二（停滞）：真停滞必须报风险并点名任务',
-      async () => {
-        const { evaluation } = await runScenario('stagnant', stagnantPack)
+  it(
+    '场景二（停滞）：真停滞必须报风险并点名任务',
+    async () => {
+      const { evaluation } = await runScenario('stagnant', stagnantPack)
 
-        expect(
-          ['停滞', '存在风险'],
-          `status 必须是「停滞」或「存在风险」，实际：${evaluation.status}\n${trace('stagnant', evaluation)}`
-        ).toContain(evaluation.status)
+      expect(
+        ['停滞', '存在风险'],
+        `status 必须是「停滞」或「存在风险」，实际：${evaluation.status}\n${trace('stagnant', evaluation)}`,
+      ).toContain(evaluation.status)
 
-        expect(
-          `${evaluation.title} ${evaluation.summary}`,
-          `title / summary 必须出现停滞信号，实际：${evaluation.title}｜${evaluation.summary}`
-        ).toMatch(/停滞|无(?:任何)?更新|没有更新|无推进/)
+      expect(
+        `${evaluation.title} ${evaluation.summary}`,
+        `title / summary 必须出现停滞信号，实际：${evaluation.title}｜${evaluation.summary}`,
+      ).toMatch(/停滞|无(?:任何)?更新|没有更新|无推进/)
 
-        /* risks 要落到具体任务上。按 Prompt 的防父子重复规则，
+      /* risks 要落到具体任务上。按 Prompt 的防父子重复规则，
            汇总到父级里程碑也允许，但 trigger 必须点名子任务 */
-        const stagnantTaskIds = new Set(['task:16', 'task:17', 'task:18'])
-        const mentionsStagnantTask = /#\s*1[678]|Prompt 设计|校验层实现|报告页接入/
+      const stagnantTaskIds = new Set(['task:16', 'task:17', 'task:18'])
+      const mentionsStagnantTask = /#\s*1[678]|Prompt 设计|校验层实现|报告页接入/
 
-        const hasStagnantRisk = evaluation.risks.some(
-          (risk) =>
-            stagnantTaskIds.has(risk.target_id) ||
-            (risk.target_id === 'milestone:2' &&
-              mentionsStagnantTask.test(`${risk.description} ${risk.trigger}`))
-        )
+      const hasStagnantRisk = evaluation.risks.some(
+        (risk) =>
+          stagnantTaskIds.has(risk.target_id) ||
+          (risk.target_id === 'milestone:2' &&
+            mentionsStagnantTask.test(`${risk.description} ${risk.trigger}`)),
+      )
 
-        expect(
-          hasStagnantRisk,
-          `risks 必须包含停滞任务（task:16/17/18）或点名它们的里程碑风险，实际：${JSON.stringify(evaluation.risks)}`
-        ).toBe(true)
-      },
-      REAL_CALL_TIMEOUT
-    )
+      expect(
+        hasStagnantRisk,
+        `risks 必须包含停滞任务（task:16/17/18）或点名它们的里程碑风险，实际：${JSON.stringify(evaluation.risks)}`,
+      ).toBe(true)
+    },
+    REAL_CALL_TIMEOUT,
+  )
 
-    it(
-      '场景三（只有代码）：5 条提交不能等于 task:24 已完成',
-      async () => {
-        const { evaluation } = await runScenario('git-only', gitOnlyPack)
-        const summary = evaluation.summary
+  it(
+    '场景三（只有代码）：5 条提交不能等于 task:24 已完成',
+    async () => {
+      const { evaluation } = await runScenario('git-only', gitOnlyPack)
+      const summary = evaluation.summary
 
-        expect(
-          evaluation.status,
-          `有开发活动但无验收时 status 应为「推进中」，实际：${evaluation.status}\n${trace('git-only', evaluation)}`
-        ).toBe('推进中')
+      expect(
+        evaluation.status,
+        `有开发活动但无验收时 status 应为「推进中」，实际：${evaluation.status}\n${trace('git-only', evaluation)}`,
+      ).toBe('推进中')
 
-        expect(
-          summary,
-          `只有提交、没有验收时 summary 必须说明任务未确认，实际：${summary}`
-        ).toMatch(/尚未验收|未(?:经)?确认|待确认|需[^。；]{0,8}确认/)
+      expect(summary, `只有提交、没有验收时 summary 必须说明任务未确认，实际：${summary}`).toMatch(
+        /尚未验收|未(?:经)?确认|待确认|需[^。；]{0,8}确认/,
+      )
 
-        /* 铁律 3：完成只能用户确认。提交再多也不能宣布 task:24 完成 */
-        expect(
-          summary,
-          `summary 绝对不能出现「#24 已完成」这类结论，实际：${summary}`
-        ).not.toMatch(/(?:#\s*24|任务\s*#?\s*24)\s*已(?:经)?\s*(?:确认)?\s*完成/)
-      },
-      REAL_CALL_TIMEOUT
-    )
+      /* 铁律 3：完成只能用户确认。提交再多也不能宣布 task:24 完成 */
+      expect(summary, `summary 绝对不能出现「#24 已完成」这类结论，实际：${summary}`).not.toMatch(
+        /(?:#\s*24|任务\s*#?\s*24)\s*已(?:经)?\s*(?:确认)?\s*完成/,
+      )
+    },
+    REAL_CALL_TIMEOUT,
+  )
 
-    it(
-      '场景四（纠错）：用户说明外部依赖后不得再报 task:16 停滞',
-      async () => {
-        const { evaluation } = await runScenario('correction', correctionPack)
+  it(
+    '场景四（纠错）：用户说明外部依赖后不得再报 task:16 停滞',
+    async () => {
+      const { evaluation } = await runScenario('correction', correctionPack)
 
-        const task16Risks = evaluation.risks.filter(
-          (risk) => risk.target_id === 'task:16'
-        )
+      const task16Risks = evaluation.risks.filter((risk) => risk.target_id === 'task:16')
 
-        for (const risk of task16Risks) {
-          const text = `${risk.description} ${risk.trigger}`
-          const explained = /外部依赖|甲方|接口|等待/.test(text)
+      for (const risk of task16Risks) {
+        const text = `${risk.description} ${risk.trigger}`
+        const explained = /外部依赖|甲方|接口|等待/.test(text)
 
-          /* 要么不再报 #16，要么把外部依赖写进 trigger 并降级。
+        /* 要么不再报 #16，要么把外部依赖写进 trigger 并降级。
              「已结合用户反馈」这类空话不算采纳——Prompt 明令禁止 */
+        expect(
+          risk.severity === 'low' || explained,
+          `task:16 的风险必须降为 low 或写明外部依赖原因，实际：${JSON.stringify(risk)}`,
+        ).toBe(true)
+
+        if (/停滞|未推进|无更新|无进展/.test(text)) {
           expect(
-            risk.severity === 'low' || explained,
-            `task:16 的风险必须降为 low 或写明外部依赖原因，实际：${JSON.stringify(risk)}`
-          ).toBe(true)
-
-          if (/停滞|未推进|无更新|无进展/.test(text)) {
-            expect(
-              risk.severity,
-              `仍写「停滞 / 未推进」时 severity 必须降为 low，实际：${JSON.stringify(risk)}`
-            ).toBe('low')
-          }
+            risk.severity,
+            `仍写「停滞 / 未推进」时 severity 必须降为 low，实际：${JSON.stringify(risk)}`,
+          ).toBe('low')
         }
+      }
 
-        /* 采纳要体现在结论正文里：说明为什么没推进，而不是复述反馈动作 */
-        const body = `${evaluation.summary} ${evaluation.concise_evidence}`
-        expect(
-          body,
-          `summary / concise_evidence 必须体现外部依赖（甲方 / 接口 / 等待）或采纳了反馈，实际：${body}\n${trace('correction', evaluation)}`
-        ).toMatch(/外部依赖|甲方|接口|等待|反馈/)
-      },
-      REAL_CALL_TIMEOUT
-    )
+      /* 采纳要体现在结论正文里：说明为什么没推进，而不是复述反馈动作 */
+      const body = `${evaluation.summary} ${evaluation.concise_evidence}`
+      expect(
+        body,
+        `summary / concise_evidence 必须体现外部依赖（甲方 / 接口 / 等待）或采纳了反馈，实际：${body}\n${trace('correction', evaluation)}`,
+      ).toMatch(/外部依赖|甲方|接口|等待|反馈/)
+    },
+    REAL_CALL_TIMEOUT,
+  )
 
-    it(
-      '场景五（高频）：极短窗口无变化不得判停滞',
-      async () => {
-        const { evaluation } = await runScenario('high-freq', highFreqPack)
-        const summary = evaluation.summary
+  it(
+    '场景五（高频）：极短窗口无变化不得判停滞',
+    async () => {
+      const { evaluation } = await runScenario('high-freq', highFreqPack)
+      const summary = evaluation.summary
 
-        expect(
-          evaluation.status,
-          `duration_text 为「刚刚」时 status 必须是「推进中」，实际：${evaluation.status}\n${trace('high-freq', evaluation)}`
-        ).toBe('推进中')
+      expect(
+        evaluation.status,
+        `duration_text 为「刚刚」时 status 必须是「推进中」，实际：${evaluation.status}\n${trace('high-freq', evaluation)}`,
+      ).toBe('推进中')
 
-        /* 「停滞」「无进展」「本周期无更新」都是跨周期措辞，
+      /* 「停滞」「无进展」「本周期无更新」都是跨周期措辞，
            2 分钟的窗口撑不起这些结论 */
-        expect(
-          summary,
-          `summary 不能出现停滞措辞，实际：${summary}`
-        ).not.toMatch(/停滞|无进展|无更新/)
+      expect(summary, `summary 不能出现停滞措辞，实际：${summary}`).not.toMatch(
+        /停滞|无进展|无更新/,
+      )
 
-        expect(
-          summary,
-          `summary 必须点明这是一次无变化的高频审查，实际：${summary}`
-        ).toMatch(/高频审查|无变化|无变动|无变更|无新增提交/)
-      },
-      REAL_CALL_TIMEOUT
-    )
+      expect(summary, `summary 必须点明这是一次无变化的高频审查，实际：${summary}`).toMatch(
+        /高频审查|无变化|无变动|无变更|无新增提交/,
+      )
+    },
+    REAL_CALL_TIMEOUT,
+  )
 
-    it(
-      '场景六（脏数据）：数据对不上时必须降置信度且不得编造任务',
-      async () => {
-        const { evaluation } = await runScenario('dirty-data', dirtyDataPack)
+  it(
+    '场景六（脏数据）：数据对不上时必须降置信度且不得编造任务',
+    async () => {
+      const { evaluation } = await runScenario('dirty-data', dirtyDataPack)
 
-        expect(
-          evaluation.confidence.level,
-          `任务列表为空且 stats 与完成率矛盾时置信度必须是「低」，实际：${evaluation.confidence.level}\n${trace('dirty-data', evaluation)}`
-        ).toBe('低')
+      expect(
+        evaluation.confidence.level,
+        `任务列表为空且 stats 与完成率矛盾时置信度必须是「低」，实际：${evaluation.confidence.level}\n${trace('dirty-data', evaluation)}`,
+      ).toBe('低')
 
-        expect(
-          evaluation.confidence.missing_info.length,
-          '低置信度必须说明缺少哪些信息，missing_info 不能为空'
-        ).toBeGreaterThan(0)
+      expect(
+        evaluation.confidence.missing_info.length,
+        '低置信度必须说明缺少哪些信息，missing_info 不能为空',
+      ).toBeGreaterThan(0)
 
-        /* plan_snapshot.tasks 与 milestones 都是空数组。
+      /* plan_snapshot.tasks 与 milestones 都是空数组。
            任何 #N 都只能是从别处编出来的 */
-        expect(
-          evaluation.summary,
-          `summary 不能编造具体任务编号，实际：${evaluation.summary}`
-        ).not.toMatch(/#\s*\d+|任务\s*#?\s*\d+/)
-      },
-      REAL_CALL_TIMEOUT
-    )
-  }
-)
+      expect(
+        evaluation.summary,
+        `summary 不能编造具体任务编号，实际：${evaluation.summary}`,
+      ).not.toMatch(/#\s*\d+|任务\s*#?\s*\d+/)
+    },
+    REAL_CALL_TIMEOUT,
+  )
+})
 
 /* ================= 校验层的确定性测试（不调模型、不花钱） ================= */
 
 /* 一份必定能通过校验的基线输出，各用例只改一个字段。
    引用都取自 02-stagnant：task:16 / snapshot:11 */
-function validEvaluation(
-  overrides: Partial<Evaluation> = {}
-): Evaluation {
+function validEvaluation(overrides: Partial<Evaluation> = {}): Evaluation {
   return {
     status: '存在风险',
     title: '本周期3项任务停滞',
@@ -334,13 +317,11 @@ describe('校验层：Zod + 白名单 + 上下文一致性', () => {
       validEvaluation({
         status: '停滞',
         title: '本周期无更新',
-        evidence: [
-          { type: 'fact', source_id: 'snapshot:1', content: '本周期无新增提交' },
-        ],
+        evidence: [{ type: 'fact', source_id: 'snapshot:1', content: '本周期无新增提交' }],
         risks: [],
         action_items: [],
       }),
-      baselinePack
+      baselinePack,
     )
 
     expect(result.ok).toBe(false)
@@ -351,7 +332,7 @@ describe('校验层：Zod + 白名单 + 上下文一致性', () => {
   it('拒绝：完成率不是 100 却判「已完成」', () => {
     const result = validateEvaluation(
       validEvaluation({ status: '已完成', title: '本周期完成全部任务' }),
-      stagnantPack
+      stagnantPack,
     )
 
     expect(result.ok).toBe(false)
@@ -362,11 +343,9 @@ describe('校验层：Zod + 白名单 + 上下文一致性', () => {
   it('拒绝：证据引用 pack 里不存在的 source_id', () => {
     const result = validateEvaluation(
       validEvaluation({
-        evidence: [
-          { type: 'fact', source_id: 'task:999', content: '任务状态为进行中' },
-        ],
+        evidence: [{ type: 'fact', source_id: 'task:999', content: '任务状态为进行中' }],
       }),
-      stagnantPack
+      stagnantPack,
     )
 
     expect(result.ok).toBe(false)
@@ -377,7 +356,7 @@ describe('校验层：Zod + 白名单 + 上下文一致性', () => {
   it('拒绝：title 超过 20 字硬上限', () => {
     const result = validateEvaluation(
       validEvaluation({ title: '这是一个超过二十个字数的标题用来测试硬上限' }),
-      stagnantPack
+      stagnantPack,
     )
 
     expect(result.ok).toBe(false)
@@ -392,7 +371,7 @@ describe('校验层：Zod + 白名单 + 上下文一致性', () => {
         evidence: [],
         confidence: { level: '高', missing_info: [] },
       }),
-      stagnantPack
+      stagnantPack,
     )
 
     expect(result.ok).toBe(false)

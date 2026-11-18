@@ -97,12 +97,15 @@ function redactKeys(text: string): string {
 
   result = result.replace(JWT_PATTERN, REDACTED_TOKEN)
   result = result.replace(BEARER_PATTERN, `$1 ${REDACTED_TOKEN}`)
-  result = result.replace(KV_PATTERN, (match, key: string, sep: string, quote: string, value: string) => {
-    if (KV_SKIP_VALUES.has(value.toLowerCase())) return match
-    /* 前面几条规则留下的占位符不再洗一遍，否则 key 和 token 的区别就没了 */
-    if (value.startsWith('[REDACTED_')) return match
-    return `${key}${sep}${quote}${REDACTED_TOKEN}${quote}`
-  })
+  result = result.replace(
+    KV_PATTERN,
+    (match, key: string, sep: string, quote: string, value: string) => {
+      if (KV_SKIP_VALUES.has(value.toLowerCase())) return match
+      /* 前面几条规则留下的占位符不再洗一遍，否则 key 和 token 的区别就没了 */
+      if (value.startsWith('[REDACTED_')) return match
+      return `${key}${sep}${quote}${REDACTED_TOKEN}${quote}`
+    },
+  )
 
   return result
 }

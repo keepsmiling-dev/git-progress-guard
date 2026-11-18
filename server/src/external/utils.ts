@@ -40,14 +40,10 @@ export function aggregateCiStatus(statuses: string[]): CiStatus {
  */
 export function ensurePRInvariants(pr: ExternalPR): void {
   if (pr.status === 'merged' && pr.merged_at === null) {
-    throw new Error(
-      `[external] PR #${pr.number} 状态为 merged，但 merged_at 为 null`
-    )
+    throw new Error(`[external] PR #${pr.number} 状态为 merged，但 merged_at 为 null`)
   }
   if (pr.status !== 'merged' && pr.merged_at !== null) {
-    throw new Error(
-      `[external] PR #${pr.number} 状态为 ${pr.status}，但 merged_at 不为 null`
-    )
+    throw new Error(`[external] PR #${pr.number} 状态为 ${pr.status}，但 merged_at 不为 null`)
   }
 }
 
@@ -89,10 +85,7 @@ export function toIsoOrNull(value: unknown): string | null {
    否则 open / opened 算 open，其余一律 closed。
    不按平台把 state 里的值原样透传：上层和前端只认三档，多一个 locked
    就得在每个调用点各兜一次。 */
-export function pullRequestStatus(
-  state: unknown,
-  mergedAt: string | null
-): ExternalPR['status'] {
+export function pullRequestStatus(state: unknown, mergedAt: string | null): ExternalPR['status'] {
   if (mergedAt !== null) return 'merged'
   return state === 'open' || state === 'opened' ? 'open' : 'closed'
 }
@@ -115,10 +108,7 @@ export function userLogin(value: unknown, field = 'login'): string {
 
    数据不合法直接抛错而不是跳过：少一条 PR 会让这天的数偏小，
    而界面上看不出来「少了」——宁可让这次统计整体失败 */
-export function parsePullRequestTrendItems(
-  data: unknown[],
-  label: string
-): PullRequestTrendItem[] {
+export function parsePullRequestTrendItems(data: unknown[], label: string): PullRequestTrendItem[] {
   const items: PullRequestTrendItem[] = []
 
   for (const item of data) {

@@ -16,11 +16,7 @@ interface ZonedParts {
 /* 按项目时区取年月日时分秒。en-CA 的日期形态就是 'YYYY-MM-DD'。
    hourCycle 用 'h23'：默认的 h24 会把午夜输出成 '24:00'，
    local_now 会多出一天 */
-function zonedParts(
-  timezone: string | null,
-  now: Date,
-  withSeconds = false
-): ZonedParts {
+function zonedParts(timezone: string | null, now: Date, withSeconds = false): ZonedParts {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: timezone ?? 'UTC',
@@ -59,10 +55,7 @@ function zonedNow(timezone: string | null, now: Date): ZonedParts {
 /* 项目时区里的「今天」，'YYYY-MM-DD'。
    必须按项目时区算，不能直接取 UTC 的日期：'Asia/Shanghai' 比 UTC 早 8 小时，
    界面上的日期也是按项目时区展示的（铁律 9），两处口径必须一致 */
-export function todayIn(
-  timezone: string | null,
-  now: Date = new Date()
-): string {
+export function todayIn(timezone: string | null, now: Date = new Date()): string {
   return zonedNow(timezone, now).date
 }
 
@@ -77,10 +70,7 @@ export function dateIn(timezone: string | null, at: Date): string {
 }
 
 /* 项目时区里的当前时刻，Evidence Pack 的 local_now 用，'YYYY-MM-DD HH:mm' */
-export function localNowIn(
-  timezone: string | null,
-  now: Date = new Date()
-): string {
+export function localNowIn(timezone: string | null, now: Date = new Date()): string {
   const zoned = zonedNow(timezone, now)
   return `${zoned.date} ${zoned.time}`
 }
@@ -112,8 +102,7 @@ export function toLocalIn(timezone: string | null, utcText: string): string {
      UTC ISO 8601（'2026-11-16T08:00:00.000Z'，见 snapshots.external_data）。
      后者本身带时区标记，不能再拼一个 Z——拼出来是非法字符串，
      这里会静默退回原值，模型看到一串 UTC 和一堆本地时间混在一起 */
-  const parsed =
-    /Z$|[+-]\d{2}:\d{2}$/.test(utcText) ? new Date(utcText) : parseUtcText(utcText)
+  const parsed = /Z$|[+-]\d{2}:\d{2}$/.test(utcText) ? new Date(utcText) : parseUtcText(utcText)
   if (parsed === null || Number.isNaN(parsed.getTime())) return utcText
   const zoned = zonedParts(timezone, parsed, true)
   return `${zoned.date} ${zoned.time}`
@@ -135,7 +124,7 @@ export function daysUntil(today: string, dueDate: string): number | null {
   const now = Date.UTC(
     Number(today.slice(0, 4)),
     Number(today.slice(5, 7)) - 1,
-    Number(today.slice(8, 10))
+    Number(today.slice(8, 10)),
   )
   return Math.round((due - now) / 86_400_000)
 }

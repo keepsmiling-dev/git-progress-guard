@@ -97,7 +97,7 @@ export class GiteeProvider implements IExternalProvider {
     /* 两段分别编码、中间保留 `/`：Gitee 的仓库接口按路径分段解析，
        整串编码反而找不到仓库（这点和 GitLab 正好相反） */
     const result = await this.get(
-      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}`
+      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}`,
     )
     if (!result.ok) {
       if (result.status === 401 || result.status === 404) {
@@ -119,9 +119,7 @@ export class GiteeProvider implements IExternalProvider {
     return {
       ok: true,
       full_name:
-        typeof payload.full_name === 'string'
-          ? payload.full_name
-          : `${cleanOwner}/${cleanRepo}`,
+        typeof payload.full_name === 'string' ? payload.full_name : `${cleanOwner}/${cleanRepo}`,
       html_url:
         typeof payload.html_url === 'string'
           ? payload.html_url
@@ -143,11 +141,7 @@ export class GiteeProvider implements IExternalProvider {
 
      ci_status 不采集（逐 PR 请求检查状态会把一次审查变成 N+1 次请求），
      填 'none' 表示未知，不是通过。 */
-  async fetchPullRequests(
-    owner: string,
-    repo: string,
-    limit: number
-  ): Promise<ExternalPR[]> {
+  async fetchPullRequests(owner: string, repo: string, limit: number): Promise<ExternalPR[]> {
     const cleanOwner = owner.trim()
     const cleanRepo = repo.trim()
     const perPage = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
@@ -159,7 +153,7 @@ export class GiteeProvider implements IExternalProvider {
 
     const result = await this.get(
       `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
-        `/pulls?state=all&sort=updated&direction=desc&per_page=${perPage}`
+        `/pulls?state=all&sort=updated&direction=desc&per_page=${perPage}`,
     )
     if (!result.ok) {
       if (result.status === 401 || result.status === 404) {
@@ -232,7 +226,7 @@ export class GiteeProvider implements IExternalProvider {
     owner: string,
     repo: string,
     page: number,
-    perPage: number
+    perPage: number,
   ): Promise<PullRequestPage> {
     const cleanOwner = owner.trim()
     const cleanRepo = repo.trim()
@@ -249,7 +243,7 @@ export class GiteeProvider implements IExternalProvider {
     const result = await this.get(
       `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
         `/pulls?state=all&sort=updated&direction=desc` +
-        `&page=${safePage}&per_page=${safePerPage}`
+        `&page=${safePage}&per_page=${safePerPage}`,
     )
     if (!result.ok) {
       if (result.status === 401 || result.status === 404) {
@@ -279,7 +273,7 @@ export class GiteeProvider implements IExternalProvider {
       {
         Accept: 'application/json',
         'User-Agent': USER_AGENT,
-      }
+      },
     )
   }
 }

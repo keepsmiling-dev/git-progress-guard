@@ -1,25 +1,13 @@
 import { Router } from 'express'
 import { db } from '../db'
 import { parseCompletionMeta } from '../utils/completion'
-import {
-  badRequest,
-  parseId,
-  requireProject,
-  toNullableText,
-  toRequiredText,
-} from '../utils/http'
+import { badRequest, parseId, requireProject, toNullableText, toRequiredText } from '../utils/http'
 
 /* 任务状态白名单，值取自 CLAUDE.md 铁律 10 和 db.ts 的列默认值。
    列是 TEXT，数据库不会拦错值：写成 'doing' 也能存进去，
    要等前端拿它去映射中文时才暴露。所以在入口拦掉，
    报 400 让调用方知道是自己传错了，而不是等出了怪现象再回头查库 */
-const TASK_STATUSES = [
-  'not_started',
-  'in_progress',
-  'blocked',
-  'done',
-  'cancelled',
-] as const
+const TASK_STATUSES = ['not_started', 'in_progress', 'blocked', 'done', 'cancelled'] as const
 
 type TaskStatus = (typeof TASK_STATUSES)[number]
 
@@ -92,13 +80,9 @@ function parseWeight(value: unknown): { value: number } | { error: string } {
 
 const router = Router()
 
-const selectByProject = db.prepare(
-  'SELECT * FROM tasks WHERE project_id = ? ORDER BY id ASC',
-)
+const selectByProject = db.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY id ASC')
 const selectTaskById = db.prepare('SELECT * FROM tasks WHERE id = ?')
-const selectMilestoneById = db.prepare(
-  'SELECT project_id FROM milestones WHERE id = ?',
-)
+const selectMilestoneById = db.prepare('SELECT project_id FROM milestones WHERE id = ?')
 /* 一建出来就是 done 的任务，完成时刻就是这一刻：不写 completed_at 的话，
    它永远不会出现在 Evidence Pack 的「本周期完成」里，而它明明刚被标成 done。
    在 SQL 里写 CASE 而不是在 JS 里算，是为了和 PUT 用同一个时间源
@@ -133,9 +117,7 @@ function resolveMilestone(
   const id = parseId(value)
   if (id === null) return { error: 'milestoneId 必须是正整数' }
 
-  const milestone = selectMilestoneById.get(id) as
-    | { project_id: number }
-    | undefined
+  const milestone = selectMilestoneById.get(id) as { project_id: number } | undefined
   if (!milestone) return { error: '里程碑不存在' }
   if (milestone.project_id !== projectId) return { error: '里程碑不属于该项目' }
 
@@ -221,9 +203,7 @@ router.post('/projects/:projectId/tasks', (req, res) => {
       completedBy: completion.completed_by,
       completionSource: completion.completion_source,
     })
-    const created = selectTaskById.get(
-      Number(info.lastInsertRowid),
-    ) as Task
+    const created = selectTaskById.get(Number(info.lastInsertRowid)) as Task
     res.status(201).json(created)
   } catch (err) {
     console.error('POST /api/projects/:projectId/tasks failed:', err)
@@ -258,13 +238,7 @@ router.put('/tasks/:id', (req, res) => {
   const patch: Partial<
     Pick<
       Task,
-      | 'title'
-      | 'status'
-      | 'weight'
-      | 'due_date'
-      | 'done_criteria'
-      | 'assignee'
-      | 'milestone_id'
+      'title' | 'status' | 'weight' | 'due_date' | 'done_criteria' | 'assignee' | 'milestone_id'
     >
   > = {}
 
@@ -336,9 +310,7 @@ router.put('/tasks/:id', (req, res) => {
      比对用严格相等：patch 里的值都来自请求解析、类型和 existing
      的列是同一套（weight 是 number，文本列是 string | null），
      不会出现 '1' !== 1 这种类型不同但值相等的情况 */
-  const changedColumns = columns.filter(
-    (column) => patch[column] !== existing[column],
-  )
+  const changedColumns = columns.filter((column) => patch[column] !== existing[column])
 
   /* completed_at 跟着 status 的迁移走，两件事必须在同一条 UPDATE 里：
      分两次写的话，中间崩了就会留下「done 但没有完成时刻」（那次完成
@@ -349,9 +321,7 @@ router.put('/tasks/:id', (req, res) => {
      根本走不到这里），所以不会每保存一次就刷新完成时间 */
   const becameDone = patch.status === 'done' && existing.status !== 'done'
   const leftDone =
-    patch.status !== undefined &&
-    patch.status !== 'done' &&
-    existing.status === 'done'
+    patch.status !== undefined && patch.status !== 'done' && existing.status === 'done'
 
   /* 操作人 / 来源只在真的完成时取，其余分支连解析都不做：
      它们不是能直接写库的用户字段，只有 becameDone 那一行 UPDATE 会读。
@@ -387,13 +357,7 @@ router.put('/tasks/:id', (req, res) => {
           'completion_source = @completion_source',
         ]
       : []),
-    ...(leftDone
-      ? [
-          'completed_at = NULL',
-          'completed_by = NULL',
-          'completion_source = NULL',
-        ]
-      : []),
+    ...(leftDone ? ['completed_at = NULL', 'completed_by = NULL', 'completion_source = NULL'] : []),
     "updated_at = datetime('now')",
   ].join(', ')
 

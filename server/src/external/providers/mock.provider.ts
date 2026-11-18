@@ -72,11 +72,7 @@ export class MockProvider implements IExternalProvider {
     }
   }
 
-  async fetchPullRequests(
-    _owner: string,
-    _repo: string,
-    limit: number
-  ): Promise<ExternalPR[]> {
+  async fetchPullRequests(_owner: string, _repo: string, limit: number): Promise<ExternalPR[]> {
     const list = MOCK_PRS.slice(0, Math.max(0, limit))
 
     // 出口统一校验：返回给上层之前就把自相矛盾的数据拦下来
@@ -94,12 +90,10 @@ export class MockProvider implements IExternalProvider {
     _owner: string,
     _repo: string,
     page: number,
-    perPage: number
+    perPage: number,
   ): Promise<PullRequestPage> {
     const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1
-    const safePerPage = Number.isFinite(perPage)
-      ? Math.max(1, Math.floor(perPage))
-      : 100
+    const safePerPage = Number.isFinite(perPage) ? Math.max(1, Math.floor(perPage)) : 100
     const start = (safePage - 1) * safePerPage
     const items = MOCK_PRS.slice(start, start + safePerPage).map((pr) => ({
       id: pr.number,

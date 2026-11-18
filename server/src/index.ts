@@ -7,10 +7,7 @@ import tasksRouter from './routes/tasks'
 import milestonesRouter from './routes/milestones'
 import statsRouter from './routes/stats'
 import heatmapRouter from './routes/heatmap'
-import reviewsRouter, {
-  reviewExportRouter,
-  snapshotReportsRouter,
-} from './routes/reviews'
+import reviewsRouter, { reviewExportRouter, snapshotReportsRouter } from './routes/reviews'
 import snapshotsRouter from './routes/snapshots'
 import diffsRouter from './routes/diffs'
 import trendsRouter from './routes/trends'
@@ -21,7 +18,6 @@ import settingsRouter from './routes/settings'
 import { initScheduler } from './jobs/scheduler'
 import './db'
 import cors from 'cors'
-
 
 const app = express()
 
@@ -63,4 +59,3 @@ app.listen(3000, () => {
 
 /* 启动定时任务 */
 initScheduler()
-

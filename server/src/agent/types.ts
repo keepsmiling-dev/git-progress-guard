@@ -7,12 +7,7 @@
 
 import type { Platform } from '../external/types'
 
-export type TaskStatus =
-  | 'not_started'
-  | 'in_progress'
-  | 'blocked'
-  | 'done'
-  | 'cancelled'
+export type TaskStatus = 'not_started' | 'in_progress' | 'blocked' | 'done' | 'cancelled'
 
 export type MilestoneStatus = 'not_started' | 'in_progress' | 'done'
 

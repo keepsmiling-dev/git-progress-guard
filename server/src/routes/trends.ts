@@ -70,10 +70,7 @@ router.get('/:projectId/trends', async (req, res) => {
        同一套逻辑——证据不足时不下结论）。热力图那边少一半还能看任务
        更新，这里整张图只有提交数，零值会直接画成一条贴底的假趋势 */
     if (!result.ok) {
-      console.error(
-        `GET /api/projects/${project.id}/trends failed:`,
-        result.error ?? '未知错误'
-      )
+      console.error(`GET /api/projects/${project.id}/trends failed:`, result.error ?? '未知错误')
       res.status(500).json({ error: '读取仓库提交记录失败' })
       return
     }

@@ -23,11 +23,7 @@ const router = Router()
    提醒已经落表（2026-11-12），GET 不再现算：status / keyword / timeRange
    都直接进 SQL。 */
 
-const STATUS_FILTERS: readonly ReminderStatusFilter[] = [
-  'pending',
-  'resolved',
-  'all',
-]
+const STATUS_FILTERS: readonly ReminderStatusFilter[] = ['pending', 'resolved', 'all']
 
 const TIME_RANGES: readonly ReminderTimeRange[] = ['7d', '30d']
 
@@ -44,9 +40,7 @@ function parseStatus(value: unknown): ReminderStatusFilter | null {
 function parseTimeRange(value: unknown): ReminderTimeRange | null {
   if (value === undefined || value === '') return null
   if (typeof value !== 'string') return null
-  return TIME_RANGES.includes(value as ReminderTimeRange)
-    ? (value as ReminderTimeRange)
-    : null
+  return TIME_RANGES.includes(value as ReminderTimeRange) ? (value as ReminderTimeRange) : null
 }
 
 // GET /api/projects/:projectId/reminders?status=&keyword=&timeRange=
@@ -78,7 +72,7 @@ router.get('/:projectId/reminders', (req, res) => {
         status,
         keyword: keyword?.trim() ?? '',
         timeRange,
-      })
+      }),
     )
   } catch (err) {
     console.error('GET /api/projects/:projectId/reminders failed:', err)
@@ -136,10 +130,7 @@ reminderActionsRouter.put('/batch-resolve', (req, res) => {
 // PUT /api/reminders/mark-all-read
 /* 请求体 { projectId }（也收 project_id）。把该项目所有待处理转成已处理 */
 reminderActionsRouter.put('/mark-all-read', (req, res) => {
-  const project = requireProject(
-    res,
-    parseId(req.body?.projectId ?? req.body?.project_id)
-  )
+  const project = requireProject(res, parseId(req.body?.projectId ?? req.body?.project_id))
   if (!project) return
 
   try {

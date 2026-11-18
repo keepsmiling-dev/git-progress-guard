@@ -29,9 +29,7 @@ function getKey(): Buffer {
      整个服务不该因为一个还没开通的功能起不来。等到真正要加解密时再报错，
      错误信息直接告诉运维该配哪个变量 */
   if (!secret) {
-    throw new Error(
-      '[crypto] 缺少环境变量 ENCRYPTION_KEY，无法加解密外部平台 Token'
-    )
+    throw new Error('[crypto] 缺少环境变量 ENCRYPTION_KEY，无法加解密外部平台 Token')
   }
 
   /* 固定盐 'salt'：这里派生的是「用口令生成定长密钥」，不是存用户密码。
@@ -92,11 +90,7 @@ export function decryptToken(hash: string): string {
     throw new Error('[crypto] 密文数据不合法')
   }
 
-  const decipher = crypto.createDecipheriv(
-    ALGORITHM,
-    getKey(),
-    Buffer.from(ivHex, 'hex')
-  )
+  const decipher = crypto.createDecipheriv(ALGORITHM, getKey(), Buffer.from(ivHex, 'hex'))
   const decrypted = Buffer.concat([
     decipher.update(Buffer.from(encryptedHex, 'hex')),
     decipher.final(),

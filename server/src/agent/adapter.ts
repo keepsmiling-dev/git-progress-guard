@@ -27,10 +27,7 @@ interface ChatCompletionResponse {
 }
 
 /** 返回模型输出的原始文本，调用方自己决定怎么解析 */
-export async function callLLM(
-  systemPrompt: string,
-  userPrompt: string
-): Promise<string> {
+export async function callLLM(systemPrompt: string, userPrompt: string): Promise<string> {
   const apiKey = process.env.LLM_API_KEY
   if (!apiKey) {
     throw new Error('LLM_API_KEY 未配置，检查项目根目录的 .env')

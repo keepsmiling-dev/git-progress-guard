@@ -100,10 +100,7 @@ router.post('/check', async (req, res) => {
       return
     }
 
-    const ref = await runGit(
-      { subcommand: 'rev-parse', args: ['--verify', branch] },
-      repoPath,
-    )
+    const ref = await runGit({ subcommand: 'rev-parse', args: ['--verify', branch] }, repoPath)
     result.branchExists = ref.ok
     if (!result.branchExists) {
       /* git 自己那句是 "fatal: Needed a single revision"，
@@ -122,6 +119,3 @@ router.post('/check', async (req, res) => {
 })
 
 export default router
-
-
-

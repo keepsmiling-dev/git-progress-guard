@@ -90,10 +90,7 @@ function endWithPeriod(text: string): string {
 /* created_at 是 UTC 文本（'YYYY-MM-DD HH:mm:ss'）。传了项目时区就转成
    本地时间；没传就原样输出并标注 UTC，不按服务器本机时区换算。
    本地时间截到分钟：报告头的生成时间不需要精确到秒 */
-function formatGeneratedAt(
-  createdAt: string,
-  timezone: string | null | undefined
-): string {
+function formatGeneratedAt(createdAt: string, timezone: string | null | undefined): string {
   if (typeof timezone === 'string' && timezone.trim() !== '') {
     const local = toLocalIn(timezone, createdAt)
     return local.length >= 16 ? local.slice(0, 16) : local
@@ -123,18 +120,13 @@ function renderConclusion(review: MarkdownReview): string {
         ? '结论待生成'
         : '评估已生成')
 
-  const summary =
-    singleLine(review.summary) ||
-    singleLine(review.error_message) ||
-    '暂无摘要'
+  const summary = singleLine(review.summary) || singleLine(review.error_message) || '暂无摘要'
 
   return `**${title}**\n${summary}`
 }
 
 function renderRisks(risks: MarkdownReviewRisk[] | null): string {
-  const list = (risks ?? []).filter(
-    (risk) => singleLine(risk.description) !== ''
-  )
+  const list = (risks ?? []).filter((risk) => singleLine(risk.description) !== '')
 
   if (list.length === 0) return '暂无发现明显风险'
 
@@ -199,7 +191,7 @@ function renderActionItems(items: MarkdownReviewActionItem[] | null): string {
 export function formatReviewToMarkdown(
   review: MarkdownReview,
   projectName: string,
-  timezone?: string | null
+  timezone?: string | null,
 ): string {
   const advice = singleLine(review.summary_advice) || '暂无核心建议'
 

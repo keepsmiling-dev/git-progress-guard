@@ -111,11 +111,7 @@ describe('GithubProvider.fetchPullRequests', () => {
   it('按状态映射 merged / open / closed，并带上 owner/repo#number', async () => {
     const fetchMock = mockFetch(jsonResponse(200, PRS))
 
-    const prs = await new GithubProvider('ghp_valid').fetchPullRequests(
-      'octo',
-      'hello',
-      10
-    )
+    const prs = await new GithubProvider('ghp_valid').fetchPullRequests('octo', 'hello', 10)
 
     expect(prs.map((pr) => pr.status)).toEqual(['merged', 'open', 'closed'])
     expect(prs[0]?.source.external_id).toBe('octo/hello#7')
@@ -128,7 +124,7 @@ describe('GithubProvider.fetchPullRequests', () => {
     const [url] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe(
       'https://api.github.com/repos/octo/hello/pulls' +
-        '?state=all&sort=updated&direction=desc&per_page=10'
+        '?state=all&sort=updated&direction=desc&per_page=10',
     )
   })
 
@@ -136,7 +132,7 @@ describe('GithubProvider.fetchPullRequests', () => {
     const fetchMock = mockFetch(jsonResponse(200, PRS))
 
     await expect(
-      new GithubProvider('ghp_valid').fetchPullRequests('octo', 'hello', 0)
+      new GithubProvider('ghp_valid').fetchPullRequests('octo', 'hello', 0),
     ).resolves.toEqual([])
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -145,7 +141,7 @@ describe('GithubProvider.fetchPullRequests', () => {
     mockFetch(jsonResponse(404, { message: 'Not Found' }))
 
     await expect(
-      new GithubProvider('ghp_valid').fetchPullRequests('octo', 'missing', 10)
+      new GithubProvider('ghp_valid').fetchPullRequests('octo', 'missing', 10),
     ).rejects.toThrow('仓库不存在或 Token 无效')
   })
 })
@@ -161,16 +157,9 @@ describe('GithubProvider.fetchPullRequestPage', () => {
   })
 
   it('带 page / per_page 请求，并归一化成趋势要的四个字段', async () => {
-    const fetchMock = mockFetch(
-      jsonResponse(200, [pageOf(1), pageOf(2)])
-    )
+    const fetchMock = mockFetch(jsonResponse(200, [pageOf(1), pageOf(2)]))
 
-    const page = await new GithubProvider('ghp_valid').fetchPullRequestPage(
-      'octo',
-      'hello',
-      2,
-      2
-    )
+    const page = await new GithubProvider('ghp_valid').fetchPullRequestPage('octo', 'hello', 2, 2)
 
     expect(page.items).toEqual([
       {
@@ -192,7 +181,7 @@ describe('GithubProvider.fetchPullRequestPage', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe(
       'https://api.github.com/repos/octo/hello/pulls' +
-        '?state=all&sort=updated&direction=desc&page=2&per_page=2'
+        '?state=all&sort=updated&direction=desc&page=2&per_page=2',
     )
     expect(init.headers).toMatchObject({
       Authorization: 'Bearer ghp_valid',
@@ -202,12 +191,7 @@ describe('GithubProvider.fetchPullRequestPage', () => {
   it('不满一页时 hasNext 为 false', async () => {
     mockFetch(jsonResponse(200, [pageOf(3)]))
 
-    const page = await new GithubProvider('ghp_valid').fetchPullRequestPage(
-      'octo',
-      'hello',
-      1,
-      100
-    )
+    const page = await new GithubProvider('ghp_valid').fetchPullRequestPage('octo', 'hello', 1, 100)
 
     expect(page.hasNext).toBe(false)
   })

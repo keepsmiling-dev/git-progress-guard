@@ -44,17 +44,13 @@ export type EvaluateProjectResult =
    已存在同版本号时不覆盖：原文是随代码发布的，重写只会掩盖「改了 prompt
    却忘了升 PROMPT_VERSION」——那样两次审查的 rule_version 相同、实际发给
    模型的提示词不同，可追溯性就是假的。所以这里只 warn，让问题在日志里露头 */
-const selectPromptVersion = db.prepare(
-  'SELECT content FROM prompt_versions WHERE version = ?'
-)
+const selectPromptVersion = db.prepare('SELECT content FROM prompt_versions WHERE version = ?')
 const insertPromptVersion = db.prepare(
-  'INSERT OR IGNORE INTO prompt_versions (version, content) VALUES (?, ?)'
+  'INSERT OR IGNORE INTO prompt_versions (version, content) VALUES (?, ?)',
 )
 
 function ensurePromptVersion(version: string, content: string): void {
-  const existing = selectPromptVersion.get(version) as
-    | { content: string }
-    | undefined
+  const existing = selectPromptVersion.get(version) as { content: string } | undefined
 
   if (existing === undefined) {
     insertPromptVersion.run(version, content)
@@ -64,7 +60,7 @@ function ensurePromptVersion(version: string, content: string): void {
 
   if (existing.content !== content) {
     console.warn(
-      `[Agent] 提示词内容已改但 PROMPT_VERSION 仍是 ${version}，本次审查无法追溯到实际发送的 prompt，请升版本号`
+      `[Agent] 提示词内容已改但 PROMPT_VERSION 仍是 ${version}，本次审查无法追溯到实际发送的 prompt，请升版本号`,
     )
   }
 }
@@ -116,7 +112,7 @@ function truncate(text: string): string {
    全量计划的历史由 snapshots 和任务自己的 updated_at 承担 */
 function baseInsert(
   pack: EvidencePack,
-  options: EvaluateOptions
+  options: EvaluateOptions,
 ): Pick<
   ReviewInsert,
   | 'projectId'
@@ -143,7 +139,7 @@ function baseInsert(
 function recordSuccess(
   pack: EvidencePack,
   options: EvaluateOptions,
-  evaluation: EnrichedEvaluation
+  evaluation: EnrichedEvaluation,
 ): number {
   const info = insertReview.run({
     ...baseInsert(pack, options),
@@ -163,11 +159,7 @@ function recordSuccess(
   return Number(info.lastInsertRowid)
 }
 
-function recordFailure(
-  pack: EvidencePack,
-  options: EvaluateOptions,
-  reason: string
-): number {
+function recordFailure(pack: EvidencePack, options: EvaluateOptions, reason: string): number {
   const info = insertReview.run({
     ...baseInsert(pack, options),
     aiStatus: '评估不可用',
@@ -187,7 +179,7 @@ function recordFailure(
 
 export async function evaluateProject(
   projectId: number,
-  options: EvaluateOptions
+  options: EvaluateOptions,
 ): Promise<EvaluateProjectResult> {
   /* 触发方式和父报告要带进 pack：meta.review_window 靠它们决定窗口
      跟哪两条快照对齐（反馈重评继承父报告，不重新取 NOW()） */
@@ -231,9 +223,7 @@ export async function evaluateProject(
     } catch (err) {
       reason = err instanceof Error ? err.message : String(err)
       retryReason = '输出不是合法 JSON'
-      console.warn(
-        `[Agent] 项目 ${projectId} 第 ${attempt} 次输出不是合法 JSON（${reason}）`
-      )
+      console.warn(`[Agent] 项目 ${projectId} 第 ${attempt} 次输出不是合法 JSON（${reason}）`)
       continue
     }
 
@@ -243,22 +233,15 @@ export async function evaluateProject(
     if (result.ok) {
       /* 校验通过后再补负责人、剩余时间和证据副文本：这两步只补数据、
          不改结论，放在校验之后就不用为它们再跑一遍白名单 */
-      const evaluation = attachEvidenceSubtext(
-        enrichActionItems(result.value, pack),
-        pack
-      )
+      const evaluation = attachEvidenceSubtext(enrichActionItems(result.value, pack), pack)
       const reviewId = recordSuccess(pack, options, evaluation)
-      console.log(
-        `[Agent] 项目 ${projectId} 评估完成：${evaluation.status}（review ${reviewId}）`
-      )
+      console.log(`[Agent] 项目 ${projectId} 评估完成：${evaluation.status}（review ${reviewId}）`)
       return { ok: true, evaluation, raw, reviewId }
     }
 
     reason = result.reason
     retryReason = result.reason
-    console.warn(
-      `[Agent] 项目 ${projectId} 第 ${attempt} 次评估未通过校验：${reason}`
-    )
+    console.warn(`[Agent] 项目 ${projectId} 第 ${attempt} 次评估未通过校验：${reason}`)
   }
 
   const reviewId = recordFailure(pack, options, reason)

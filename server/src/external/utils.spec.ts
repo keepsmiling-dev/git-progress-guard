@@ -56,7 +56,7 @@ describe('ensurePRInvariants', () => {
         ...base,
         status: 'merged',
         merged_at: '2026-11-16T09:00:00.000Z',
-      })
+      }),
     ).not.toThrow()
   })
 
@@ -65,9 +65,9 @@ describe('ensurePRInvariants', () => {
   })
 
   it('merged 但 merged_at 为 null 时抛错', () => {
-    expect(() =>
-      ensurePRInvariants({ ...base, status: 'merged', merged_at: null })
-    ).toThrow(/merged_at/)
+    expect(() => ensurePRInvariants({ ...base, status: 'merged', merged_at: null })).toThrow(
+      /merged_at/,
+    )
   })
 
   it('非 merged 但 merged_at 有值时抛错', () => {
@@ -76,7 +76,7 @@ describe('ensurePRInvariants', () => {
         ...base,
         status: 'closed',
         merged_at: '2026-11-16T09:00:00.000Z',
-      })
+      }),
     ).toThrow(/merged_at/)
   })
 })
@@ -106,11 +106,7 @@ describe('MockProvider', () => {
 
   it('遵守 limit', async () => {
     const provider = new MockProvider()
-    await expect(
-      provider.fetchPullRequests('example', 'repo', 0)
-    ).resolves.toEqual([])
-    expect(
-      (await provider.fetchPullRequests('example', 'repo', 1)).length
-    ).toBe(1)
+    await expect(provider.fetchPullRequests('example', 'repo', 0)).resolves.toEqual([])
+    expect((await provider.fetchPullRequests('example', 'repo', 1)).length).toBe(1)
   })
 })

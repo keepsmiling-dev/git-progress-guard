@@ -1,27 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { EvidencePack } from '../agent/types'
-import {
-  REDACTED_KEY,
-  REDACTED_PATH,
-  redactSensitiveData,
-  redactString,
-} from './redact'
+import { REDACTED_KEY, REDACTED_PATH, redactSensitiveData, redactString } from './redact'
 
 /* 脱敏是发往模型前的唯一出口（铁律 8）。这里测的是「离开本机的东西
    长什么样」，不是规则本身怎么实现：命中与否最终都反映为占位符。 */
 
 describe('redactString', () => {
   it('把带前缀的密钥替换成 [REDACTED_KEY]', () => {
-    expect(redactString('token: sk-1234567890abcdef')).toBe(
-      `token: ${REDACTED_KEY}`
-    )
+    expect(redactString('token: sk-1234567890abcdef')).toBe(`token: ${REDACTED_KEY}`)
   })
 
   it('把敏感路径替换成 [REDACTED_PATH]', () => {
     expect(redactString('读取 .env 文件')).toBe(`读取 ${REDACTED_PATH} 文件`)
-    expect(redactString('cat /home/user/.ssh/id_rsa')).toBe(
-      `cat ${REDACTED_PATH}`
-    )
+    expect(redactString('cat /home/user/.ssh/id_rsa')).toBe(`cat ${REDACTED_PATH}`)
   })
 
   it('不误伤普通正文里的「密码」二字', () => {
@@ -61,7 +52,7 @@ describe('redactSensitiveData', () => {
 
     expect(result.project_info.name).toBe(`${REDACTED_KEY} 项目`)
     expect(result.user_corrections[0]?.content).toBe(
-      `部署时误把 ${REDACTED_PATH} 里的 key 贴进了提交信息`
+      `部署时误把 ${REDACTED_PATH} 里的 key 贴进了提交信息`,
     )
     // 结构、字段名、source_id 原样保留，白名单和前端都靠它们
     expect(result.user_corrections[0]?.source_id).toBe('correction:1')

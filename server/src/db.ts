@@ -40,7 +40,7 @@ try {
 } catch (err) {
   console.warn(
     '[DB] WAL 模式启用失败（可能是旧进程未退出），将在下次启动时重试',
-    err instanceof Error ? err.message : String(err)
+    err instanceof Error ? err.message : String(err),
   )
 }
 
@@ -365,9 +365,7 @@ db.exec(`
    只在旧表存在时执行一次；搬完立刻 DROP，下次启动不会重复插入，
    也不会因为表还在而继续走旧代码路径。 */
 const legacyRemindersTable = db
-  .prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'resolved_reminders'"
-  )
+  .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'resolved_reminders'")
   .get() as { name: string } | undefined
 
 if (legacyRemindersTable) {
@@ -382,7 +380,7 @@ if (legacyRemindersTable) {
          )
          SELECT project_id, source_id, type, level, title, message,
                 'resolved', resolved_at, resolved_at, 1
-         FROM resolved_reminders`
+         FROM resolved_reminders`,
       )
       .run().changes
 
@@ -390,9 +388,7 @@ if (legacyRemindersTable) {
     return changes
   })()
 
-  console.log(
-    `[DB] resolved_reminders 已迁移 ${migrated} 行到 reminders，旧表已删除`
-  )
+  console.log(`[DB] resolved_reminders 已迁移 ${migrated} 行到 reminders，旧表已删除`)
 }
 
 /* 上面是 CREATE TABLE IF NOT EXISTS：库文件已经存在时整段都不生效，
@@ -403,8 +399,8 @@ if (legacyRemindersTable) {
    「磁盘写不了」，一律吞掉的话后两种故障会静默到运行时才炸。 */
 const projectColumns = new Set(
   (db.prepare('PRAGMA table_info(projects)').all() as { name: string }[]).map(
-    (column) => column.name
-  )
+    (column) => column.name,
+  ),
 )
 
 /* 列定义必须和上面 CREATE TABLE 里的一致，包括 DEFAULT：
@@ -443,8 +439,8 @@ for (const column of projectColumnMigrations) {
    要等它们下一次 done → 其他 → done 之后才开始有记录 */
 const milestoneColumns = new Set(
   (db.prepare('PRAGMA table_info(milestones)').all() as { name: string }[]).map(
-    (column) => column.name
-  )
+    (column) => column.name,
+  ),
 )
 
 const milestoneColumnMigrations = [
@@ -469,8 +465,8 @@ for (const column of milestoneColumnMigrations) {
    读出来是 NULL，前端按「无标题」降级，不回填 */
 const reviewColumns = new Set(
   (db.prepare('PRAGMA table_info(reviews)').all() as { name: string }[]).map(
-    (column) => column.name
-  )
+    (column) => column.name,
+  ),
 )
 
 /* summary_advice / action_items 是 2026-10-26 加的（Agent设计规范 3.1，
@@ -511,8 +507,8 @@ for (const column of reviewColumnMigrations) {
    同样受 SQLite 的限制：ALTER 加带 REFERENCES 的列必须默认 NULL，这里正好不写 */
 const correctionColumns = new Set(
   (db.prepare('PRAGMA table_info(corrections)').all() as { name: string }[]).map(
-    (column) => column.name
-  )
+    (column) => column.name,
+  ),
 )
 
 const correctionColumnMigrations = [
@@ -540,9 +536,7 @@ for (const column of correctionColumnMigrations) {
    刷新的，拿它当完成时间正是这次要修掉的误差。这些历史任务不会出现在
    「本周期完成」里，要从它们下一次 done → 其他 → done 之后才开始有记录 */
 const taskColumns = new Set(
-  (db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map(
-    (column) => column.name
-  )
+  (db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map((column) => column.name),
 )
 
 const taskColumnMigrations = [
@@ -569,8 +563,8 @@ for (const column of taskColumnMigrations) {
    这些老快照只能作为 previous 缺位处理，Prompt 会退化成「只报当前完成率」 */
 const snapshotColumns = new Set(
   (db.prepare('PRAGMA table_info(snapshots)').all() as { name: string }[]).map(
-    (column) => column.name
-  )
+    (column) => column.name,
+  ),
 )
 
 const snapshotColumnMigrations = [

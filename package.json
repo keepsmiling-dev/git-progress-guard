@@ -4,7 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "typecheck": "tsc -p .",
+    "type-check": "tsc -p .",
+    "lint": "oxlint server/src --fix",
+    "format": "prettier --write server/src/",
+    "lint:check": "oxlint server/src",
+    "format:check": "prettier --check server/src/",
     "test:prompt": "tsx server/src/scripts/test-prompt.ts",
     "test:pipeline": "tsx server/src/scripts/test-pipeline.ts",
     "test:feedback": "tsx server/src/scripts/test-feedback.ts",
@@ -29,6 +33,8 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.5",
+    "oxlint": "^1.94.0",
+    "prettier": "^3.10.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"

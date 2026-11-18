@@ -84,7 +84,7 @@ function countTaskUpdatesPerDay(
   projectId: number,
   days: string[],
   timezone: string | null,
-  sinceUtc: string
+  sinceUtc: string,
 ): number[] {
   const counts = new Array<number>(days.length).fill(0)
 
@@ -107,7 +107,7 @@ router.get('/heatmap', async (_req, res) => {
 
     const days = recentDays(todayIn(timezone, now), WINDOW_DAYS)
     const sinceUtc = utcNowText(
-      new Date(now.getTime() - (WINDOW_DAYS + QUERY_MARGIN_DAYS) * 86_400_000)
+      new Date(now.getTime() - (WINDOW_DAYS + QUERY_MARGIN_DAYS) * 86_400_000),
     )
 
     const projects = selectActiveProjects.all() as ProjectRow[]
@@ -124,7 +124,7 @@ router.get('/heatmap', async (_req, res) => {
            由「采集失败」提醒报出来，不在这个接口里重复报 */
         if (!commitResult.ok) {
           console.warn(
-            `[Heatmap] ${project.name} 读取提交记录失败：${commitResult.error ?? '未知错误'}`
+            `[Heatmap] ${project.name} 读取提交记录失败：${commitResult.error ?? '未知错误'}`,
           )
         }
         const commits = commitResult.counts
@@ -133,7 +133,7 @@ router.get('/heatmap', async (_req, res) => {
            前端只按这个总数定方块深浅（铁律 1：Git 活动不等于业务进度，
            这个数不参与完成率） */
         const activities = days.map(
-          (_day, index) => (commits[index] ?? 0) + (taskUpdates[index] ?? 0)
+          (_day, index) => (commits[index] ?? 0) + (taskUpdates[index] ?? 0),
         )
 
         return {
@@ -141,7 +141,7 @@ router.get('/heatmap', async (_req, res) => {
           project_name: project.name,
           activities,
         }
-      })
+      }),
     )
 
     res.json({ days, projects: rows })
