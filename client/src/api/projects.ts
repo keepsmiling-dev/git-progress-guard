@@ -112,10 +112,44 @@ export interface OverviewItem {
   review_count: number
 }
 
-/* 总览页要的那一份数据。比 getProjects 多三个统计字段，
+/* 「审查记录」卡片的一行：全部项目里最新的一份报告。
+   后端实现在 server/src/routes/overview.ts，和 GET /api/projects/:id/reviews
+   同源（reviews 行），只是不带项目限定、固定取最近 3 条 */
+export interface RecentReview {
+  /* reviews 主键。是「报告」的 id，不是快照 id——反馈重评会在同一快照上
+     再插一条报告，两者不能混用 */
+  review_id: number
+  project_id: number
+  /* 项目名由后端 JOIN 带出，前端不再为这一列查一次项目列表 */
+  project_name: string
+  /* 报告挂的快照 id。点「报告」跳 /report/:id 用的就是它（地址里是快照 id） */
+  snapshot_id: number
+  /* manual / scheduled / feedback，界面映射成 手动 / 定时 / 反馈 */
+  trigger_type: string
+  /* 推进中 / 存在风险 / 停滞 / 已完成 / 证据不足 / 评估不可用；
+     老库里的行可能是 null，界面显示破折号 */
+  ai_status: string | null
+  /* 那一轮采集的结果：success / failed。失败时操作列是「原因」 */
+  snapshot_status: string
+  /* 采集失败的原因（优先）或评估失败的原因，点「原因」时弹出来 */
+  error_message: string | null
+  /* 报告的生成时间，UTC，形如 "2026-11-12 03:20:00"；
+     按每行自己项目的时区展示，不是快照时间 */
+  created_at: string
+}
+
+/* GET /api/projects/overview 的响应：项目表格 + 审查记录卡片一次拿全。
+   原先两件事是两个请求（项目列表 + 当前项目的快照列表），
+   而审查记录现在列的是全部项目的最新报告，本来就和项目表格同源 */
+export interface OverviewResult {
+  projects: OverviewItem[]
+  recent_reviews: RecentReview[]
+}
+
+/* 总览页要的那一份数据。比 getProjects 多几个统计字段，
    一个请求换掉原先「项目列表 + 每行再拉一次统计」的写法 */
-export function getProjectsOverview(): Promise<OverviewItem[]> {
-  return request<OverviewItem[]>(`${BASE_URL}/overview`)
+export function getProjectsOverview(): Promise<OverviewResult> {
+  return request<OverviewResult>(`${BASE_URL}/overview`)
 }
 
 /* PR 活跃度趋势（GET /api/projects/:id/pr-trends）。

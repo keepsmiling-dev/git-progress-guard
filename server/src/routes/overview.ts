@@ -48,6 +48,58 @@ interface OverviewRow extends ProjectRow {
   review_count: number
 }
 
+/* 总览页「审查记录」卡片：全部项目里最新的三条**报告**（reviews 行）。
+   和 GET /api/projects/:projectId/reviews 取的是同一张表，只是不带项目
+   限定、条数固定；字段也照那个列表来，外加 JOIN 出来的 project_name。
+
+   为什么从 reviews 出发而不是 snapshots：这张卡片要显示 AI 结论
+   （ai_status）和触发方式（trigger_type），两者都只存在于 reviews 行上；
+   从快照出发再 LEFT JOIN 最新报告，等于先拿一批可能没有报告的老快照
+   再来筛，最后还是要读 reviews。M3 起每次审查落快照后都会写一条报告
+   （采集失败也写，见 utils/review.ts），所以「一次审查 = 一条报告」
+   对当前的数据成立。 */
+const RECENT_REVIEW_LIMIT = 3
+
+/* 一次快照上可能挂着多条报告（重试、反馈重评），这里**不做去重**：
+   反馈重评产出的是更新的结论，藏掉它反而让卡片停在旧结论上。
+   trigger_type 里就会出现第三种值 feedback，前端按「反馈」显示。 */
+interface RecentReviewRow {
+  review_id: number
+  project_id: number
+  project_name: string
+  snapshot_id: number
+  /* manual / scheduled / feedback */
+  trigger_type: string
+  /* 推进中 / 存在风险 / 停滞 / 已完成 / 证据不足 / 评估不可用；
+     理论上也可能为 NULL（老库里的行），前端按「—」处理 */
+  ai_status: string | null
+  /* 那条快照的采集结果：success / failed */
+  snapshot_status: string
+  /* 采集失败的原因；评估自己失败（ai_status = 评估不可用）时退回
+     报告行上的 error_message。两处都有值时优先采集失败——那是更近的
+     一次事实，前端「原因」按钮弹的就是它 */
+  error_message: string | null
+  /* 报告的生成时间，UTC。不是快照时间：反馈重评不会新采快照，
+     卡片这一列回答的是「这份结论什么时候出的」 */
+  created_at: string
+}
+
+/* 按 id DESC 取最近三条：id 是自增主键，插入顺序就是业务先后
+   （反馈重评必然晚于被反馈的报告），和 reviews 列表接口同一套排序。
+   created_at 只到秒，同一秒内的两行靠它分不出先后，所以不拿它当主排序 */
+const selectRecentReviews = db.prepare(`
+  SELECT r.id AS review_id, r.project_id, p.name AS project_name,
+         r.snapshot_id, r.trigger_type, r.ai_status,
+         s.status AS snapshot_status,
+         COALESCE(s.error_message, r.error_message) AS error_message,
+         r.created_at
+  FROM reviews r
+  JOIN projects p ON p.id = r.project_id
+  JOIN snapshots s ON s.id = r.snapshot_id
+  ORDER BY r.id DESC
+  LIMIT ?
+`)
+
 const router = Router()
 
 /* 排序用 id ASC，和 projects.ts 的 GET / 保持一致：
@@ -121,7 +173,13 @@ router.get('/overview', (_req, res) => {
       }
     })
 
-    res.json(rows)
+    /* 审查记录卡片和项目表格出自同一个请求：卡片原来单独拉一次
+       当前项目的快照列表，而它现在列的是全部项目里最新的报告——
+       两件事本来就要一起拿，分两个接口只会多一次往返
+       （和当初把项目列表四个数合并进这个接口是同一个理由） */
+    const recentReviews = selectRecentReviews.all(RECENT_REVIEW_LIMIT) as RecentReviewRow[]
+
+    res.json({ projects: rows, recent_reviews: recentReviews })
   } catch (err) {
     console.error('GET /api/projects/overview failed:', err)
     res.status(500).json({ error: '查询项目总览失败' })
