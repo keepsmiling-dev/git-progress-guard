@@ -15,6 +15,7 @@ stages:
     script: |-
       chcp 65001
       node -e "console.log('中文编码测试：数据库初始化成功')"
+      node -e "console.log('\u4e2d\u6587\u7f16\u7801\u6d4b\u8bd5\uff1a\u6b63\u5e38')"
       echo === 开始后端检查 ===
       call npm ci || exit /b 1
       call npx tsc --noEmit || exit /b 1
