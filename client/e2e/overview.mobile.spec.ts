@@ -1,14 +1,17 @@
 import { expect, test } from '@playwright/test'
+import { setupApiMocks } from './helpers/api-mock'
 
-/* 第一阶段最小冒烟：移动端视口打开总览页，确认前端能起、能渲染基础布局。
-   后端默认由 playwright.config.ts 拉起（内存测试库）；
-   E2E_BACKEND=0 时只验证前端壳，跳过依赖接口的空态断言 */
-const backendEnabled = process.env.E2E_BACKEND !== '0'
+/* 早期的最小冒烟：移动端视口打开总览页，确认前端能起、能渲染基础布局。
+   接口统一走 API Mock，不依赖测试后端的真实数据——布局断言只该由固定假数据决定。 */
 
 test.describe('总览页 · 移动端', () => {
   /* playwright.config.ts 现在有 mobile / mobile-large / tablet / desktop 四个
      Project；这一组断言的是移动端布局，桌面视口直接跳过 */
   test.skip(({ viewport }) => viewport === null || viewport.width > 768, '仅移动端视口（≤768px）')
+
+  test.beforeEach(async ({ page }) => {
+    await setupApiMocks(page)
+  })
 
   test('能打开并渲染基础布局', async ({ page }) => {
     await page.goto('/overview')
@@ -25,12 +28,11 @@ test.describe('总览页 · 移动端', () => {
     await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible()
   })
 
-  test('空库时项目卡片显示空态', async ({ page }) => {
-    test.skip(!backendEnabled, 'E2E_BACKEND=0，未启动后端')
-
+  test('项目卡片渲染 Mock 中的示例项目', async ({ page }) => {
     await page.goto('/overview')
-    /* 多张卡片共用 .project-state，必须限定在项目卡片内；
-       其他卡片（审查记录 / 提醒 / 节点 / 热力图）有自己的空态文案 */
-    await expect(page.locator('.project-card .project-state')).toHaveText('还没有项目')
+    /* Mock 的 /api/projects/overview 返回一个 id=1 的示例项目。
+       原先这里断言的是「空库空态」，接入 Mock 后页面会渲染表格，
+       因此改为断言列表里出现 Mock 的项目名 */
+    await expect(page.locator('.project-card .project-name')).toHaveText('E2E 示例项目')
   })
 })
