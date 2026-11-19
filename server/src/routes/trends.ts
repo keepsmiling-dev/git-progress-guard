@@ -1,5 +1,4 @@
 import { Router } from 'express'
-import { db } from '../db'
 import { countCommitsPerDay, recentDays } from '../utils/commits'
 import { badRequest, parseId, requireProject } from '../utils/http'
 import { todayIn } from '../utils/time'
@@ -36,14 +35,6 @@ function parseDays(value: unknown): number | null {
   return ALLOWED_DAYS.includes(n) ? n : null
 }
 
-/* 项目时区。requireProject 只回 id / name / repo_path（见 utils/http.ts），
-   这里单独取一列，不为趋势接口去改那个多路由共用的 ProjectRef */
-const selectTimezone = db.prepare('SELECT timezone FROM projects WHERE id = ?')
-
-interface TimezoneRow {
-  timezone: string
-}
-
 // GET /api/projects/:projectId/trends?days=7|14|30
 router.get('/:projectId/trends', async (req, res) => {
   const project = requireProject(res, parseId(req.params.projectId))
@@ -57,8 +48,9 @@ router.get('/:projectId/trends', async (req, res) => {
 
   try {
     const now = new Date()
-    const row = selectTimezone.get(project.id) as TimezoneRow | undefined
-    const timezone = row?.timezone ?? null
+    /* 时区由 requireProject 一起取回（ProjectRef.timezone）。
+       NULL 交给 todayIn / countCommitsPerDay 退回服务进程本地时区 */
+    const timezone = project.timezone
 
     /* 日期轴由后端算好再发，前端不自己推：两边各算一遍，
        跨时区的那几小时会错开一格（同 heatmap.ts 的 days） */

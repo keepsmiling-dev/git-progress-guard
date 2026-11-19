@@ -426,7 +426,9 @@ import NoteTip from '@/components/common/NoteTip.vue'
 import ScheduleConfigModal from '@/components/schedule/ScheduleConfigModal.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 import { useProjectStore } from '@/stores/project'
+import { splitCommitLine } from '@/utils/commitLine'
 import { describeCron } from '@/utils/cron'
+import { parseGitDate } from '@/utils/datetime'
 
 /* ---------- 当前项目 ---------- */
 /* 项目 id 从地址的 /projects/:id 取。store 只做兜底（地址没有 id 时，
@@ -1197,81 +1199,32 @@ interface CommitRow {
   time: string | null
 }
 
-/* 数据源是最近一条快照的 recent_commits。这里拆成三个字段是因为界面上
-   hash、提交信息、作者 · 时间三行，字号和颜色都不同，存成整串再在前端
-   切开就等于在实现一遍 git log 的格式规则。
-
-   两种行格式都要认：
-   - 2026-11-04 起：Tab 分隔的四段「hash \t 作者 \t 时间 \t 标题」
-   - 之前：--oneline 的「hash + 空格 + 标题」，没有作者和时间
-   旧快照还留在库里，只认新格式的话历史提交会显示成乱码 */
-function splitCommitLine(line: string): CommitRow {
-  const fields = line.split('\t')
-  if (fields.length >= 4) {
-    const [hash = '', author = '', date = ''] = fields
-    return {
-      hash,
-      /* 标题是最后一段，自己带 Tab 时多出来的段也全归它 */
-      subject: fields.slice(3).join('\t'),
-      author: author === '' ? null : author,
-      time: formatCommitDate(date),
-    }
-  }
-
-  const separator = line.search(/[ \t]/)
-  if (separator === -1) {
-    return { hash: line, subject: '', author: null, time: null }
-  }
+/* 数据源是最近一条快照的 recent_commits。拆行规则在 utils/commitLine
+   （报告页「原始快照」弹窗也解析同一列，规则只留一份）；
+   这里再把原始时刻文本排成界面要的样式，分成三行是因为 hash、
+   提交信息、作者 · 时间的字号和颜色都不同 */
+function toCommitRow(line: string): CommitRow {
+  const parsed = splitCommitLine(line)
   return {
-    hash: line.slice(0, separator),
-    subject: line.slice(separator + 1),
-    author: null,
-    time: null,
+    hash: parsed.hash,
+    subject: parsed.subject,
+    author: parsed.author,
+    time: parsed.date === null ? null : formatCommitDate(parsed.date),
   }
 }
 
 /* '2026-11-03 11:50:13 +0800' → '11月3日 11:50'。
-   显式拆字段再 Date.UTC 组装，不交给 Date.parse 的宽松解析：这个格式
-   不是严格 ISO 8601，各浏览器引擎认不认没有保证。
-   偏移是「本地时间 − UTC」，所以要在 UTC 毫秒数上减掉。
+   偏移解析在 utils/datetime 的 parseGitDate（报告页「原始快照」弹窗
+   也解析同一列，规则只留一份）；这里只负责排版。
 
    显示按浏览器时区换算，和本文件其余时间一致（接项目时区的欠账见 parseUtc） */
 function formatCommitDate(text: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*([+-])(\d{2})(\d{2})$/.exec(
-    text.trim(),
-  )
-  if (!match) return null
-
-  const [
-    ,
-    year = '',
-    month = '',
-    day = '',
-    hour = '',
-    minute = '',
-    second = '',
-    sign = '+',
-    offsetHour = '',
-    offsetMinute = '',
-  ] = match
-  const offsetMinutes = (Number(offsetHour) * 60 + Number(offsetMinute)) * (sign === '-' ? -1 : 1)
-  const ms =
-    Date.UTC(
-      Number(year),
-      Number(month) - 1,
-      Number(day),
-      Number(hour),
-      Number(minute),
-      Number(second),
-    ) -
-    offsetMinutes * 60_000
-
-  const date = new Date(ms)
-  return Number.isNaN(date.getTime()) ? null : formatMoment(date)
+  const date = parseGitDate(text)
+  return date === null ? null : formatMoment(date)
 }
 
 const commitRows = computed<CommitRow[]>(() =>
-  (latest.value?.recent_commits ?? []).map(splitCommitLine),
+  (latest.value?.recent_commits ?? []).map(toCommitRow),
 )
 
 /* 窄屏下「最近提交」默认显示几条。连同这个数和它加一的关系写在这里：

@@ -193,6 +193,10 @@ GitProgressGuard/
   「最新版」由 `GET .../review` 的 `latest_leaf_review_id` 顺着 `parent_review_id` 走到终点得出
 - projects 的定时审查字段：`auto_review_enabled`（默认 0）/ `cron_expression`（默认 `0 9 * * 1-5`）/ `last_scheduled_at`（UTC）；老库由 `db.ts` 里的 `ALTER TABLE` 自动补齐
 - projects 的提醒阈值字段：`milestone_reminder_days`（默认 7）/ `task_stale_days`（默认 5）/ `review_failed_reminder_enabled`（默认 1）；同样由 `db.ts` 补列
+- projects 的 AI 数据范围字段（2026-11-19）：`ai_api_mode`（`api_key` / `ollama`，默认 `api_key`）+
+  `share_plan` / `share_git_meta`（默认 1）/ `share_code_content` / `share_remote_status`（默认 0），
+  同样由 `db.ts` 补列。**目前只保存配置，`buildEvidencePack` 还没读取**
+  （界面已标注），FR-10 真正接入后再按开关裁剪 pack
 - `reminders`：提醒不再每次请求现算。`syncReminders` 在每次审查采集落库后执行，
   把当前风险同步成 `status = 'pending'` 的行；GET 只查表。
 - 提醒去重身份是 `(project_id, type, source_id)`，唯一索引只约束 `pending`。

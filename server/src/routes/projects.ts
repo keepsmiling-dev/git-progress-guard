@@ -30,6 +30,13 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* AI 数据范围配置（FR-10，2026-11-19 加）。设置页和报告页的数据设置
+     弹窗读写这五列；目前只保存配置，buildEvidencePack 还没读取 */
+  ai_api_mode: string
+  share_plan: number
+  share_git_meta: number
+  share_code_content: number
+  share_remote_status: number
   /* 外部托管平台绑定（FR-13）。本地仓库三个都是 NULL；
      外部项目三个一起有值。判断「是不是外部项目」只看 external_platform，
      不要去切 repo_path 里有没有斜杠——本地路径在 Windows 上也有反斜杠 */
@@ -429,6 +436,16 @@ function isPositiveInteger(value: unknown): value is number {
 /* 这几个字段改了要重载调度器。放在一处，PUT 里判断完就不用再写第二遍 */
 const SCHEDULE_COLUMNS = ['auto_review_enabled', 'cron_expression', 'timezone'] as const
 
+/* AI 数据范围（FR-10）。api_mode 用英文枚举存（铁律 10），界面映射中文；
+   四个 share_* 是 0 / 1，和 auto_review_enabled 同一套校验 */
+const AI_API_MODES = ['api_key', 'ollama'] as const
+const DATA_SCOPE_COLUMNS = [
+  'share_plan',
+  'share_git_meta',
+  'share_code_content',
+  'share_remote_status',
+] as const
+
 // PUT /api/projects/:id
 router.put('/:id', (req, res) => {
   const id = parseId(req.params.id)
@@ -558,6 +575,27 @@ router.put('/:id', (req, res) => {
       return
     }
     patch.review_failed_reminder_enabled = enabled
+  }
+
+  /* AI 数据范围。目前只落库，不参与 Evidence Pack 组装：
+     等 FR-10 真正接入时再在 pack 里按这几列裁剪发送内容 */
+  if (body.ai_api_mode !== undefined) {
+    const mode = body.ai_api_mode
+    if (typeof mode !== 'string' || !(AI_API_MODES as readonly string[]).includes(mode)) {
+      badRequest(res, `ai_api_mode 只支持 ${AI_API_MODES.join(' / ')}`, 'ai_api_mode')
+      return
+    }
+    patch.ai_api_mode = mode
+  }
+
+  for (const column of DATA_SCOPE_COLUMNS) {
+    const value = body[column]
+    if (value === undefined) continue
+    if (value !== 0 && value !== 1) {
+      badRequest(res, `${column} 只能是 0 或 1`, column)
+      return
+    }
+    patch[column] = value
   }
 
   const columns = Object.keys(patch)

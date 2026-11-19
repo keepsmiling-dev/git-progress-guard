@@ -39,6 +39,14 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* AI 数据范围配置（FR-10，2026-11-19 加）。api_mode 是英文枚举
+     （api_key / ollama），四个 share_* 是 0 / 1。目前只保存配置，
+     Agent 还没按它们裁剪 Evidence Pack */
+  ai_api_mode: string
+  share_plan: number
+  share_git_meta: number
+  share_code_content: number
+  share_remote_status: number
   /* 外部托管平台绑定（FR-13）。本地仓库三个都是 null；
      外部项目三个一起有值。判断接入方式只看 external_platform */
   external_platform: string | null

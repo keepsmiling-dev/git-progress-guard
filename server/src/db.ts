@@ -101,6 +101,17 @@ function applySchema(db: Database.Database): void {
     milestone_reminder_days INTEGER NOT NULL DEFAULT 7,
     task_stale_days INTEGER NOT NULL DEFAULT 5,
     review_failed_reminder_enabled INTEGER NOT NULL DEFAULT 1,
+    /* AI 数据范围配置（FR-10，2026-11-19 加）。设置页「AI 数据范围」
+       卡片和报告页「数据设置」弹窗读写这五列。
+       目前只保存配置，Agent 的 buildEvidencePack 还没读取它们——
+       FR-10 真正接入时再按开关裁剪 pack，界面已标注这一点。
+       四个 share_* 是 0 / 1（SQLite 没有布尔类型），默认值和当前
+       pack 的实际行为一致：计划 + Git 元数据发，代码内容 / 远端不发 */
+    ai_api_mode TEXT NOT NULL DEFAULT 'api_key',
+    share_plan INTEGER NOT NULL DEFAULT 1,
+    share_git_meta INTEGER NOT NULL DEFAULT 1,
+    share_code_content INTEGER NOT NULL DEFAULT 0,
+    share_remote_status INTEGER NOT NULL DEFAULT 0,
     /* FR-13 外部托管平台绑定（2026-11-17 加）。三个列要么一起有值、
        要么一起为 NULL（本地仓库）。external_platform 是判断「这条项目
        是不是外部项目」的唯一依据；repo_path 对外部项目存 owner/repo，
@@ -461,6 +472,14 @@ function migrateColumns(db: Database.Database): void {
       name: 'review_failed_reminder_enabled',
       definition: 'INTEGER NOT NULL DEFAULT 1',
     },
+    /* AI 数据范围配置，2026-11-19 加。默认值和 CREATE TABLE 一致；
+       老项目读出来就是默认值（计划 / Git 元数据开，代码 / 远端关），
+       和它们此前的实际行为一样，不需要回填 */
+    { name: 'ai_api_mode', definition: "TEXT NOT NULL DEFAULT 'api_key'" },
+    { name: 'share_plan', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'share_git_meta', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'share_code_content', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'share_remote_status', definition: 'INTEGER NOT NULL DEFAULT 0' },
     /* 外部平台绑定，2026-11-17 加。老库里的行读出来是 NULL，语义就是
      「本地仓库」——这正是老数据的真实情况，不需要回填 */
     { name: 'external_platform', definition: 'TEXT' },

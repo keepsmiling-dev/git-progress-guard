@@ -152,61 +152,16 @@
       <!-- ========== 右栏 ========== -->
       <aside class="right-column">
         <!-- ---------- AI 数据范围 ---------- -->
+        <!-- 字段本身抽到了 components/data-scope/AiDataScopeFields.vue，
+             和报告页的配置弹窗是同一个组件。卡片外观、位置都不变：
+             这一页仍然是「保存更改」一次提交定时配置、提醒阈值和数据范围 -->
         <section class="block ai-data-range-card">
           <header class="card-header">
             <h2 class="card-title">AI 数据范围</h2>
           </header>
 
           <div class="card-body">
-            <!-- 独占一行，理由同项目时区：取值是长串 -->
-            <div class="field">
-              <label class="field-label" for="settings-api-mode">服务方式</label>
-              <select id="settings-api-mode" class="field-control">
-                <option
-                  v-for="option in apiModeOptions"
-                  :key="option"
-                  :selected="option === apiMode"
-                >
-                  {{ option }}
-                </option>
-              </select>
-            </div>
-
-            <!-- 四行开关是这一页最需要交代清楚的一处：它们决定哪些数据会离开本机
-                 （铁律 8）。所以每一行都配了小字说明，而不是只留一个开关标签——
-                 关着的两项写的是「默认不发送」「默认不连接远端」，
-                 说的是默认值，不是当前被谁改过 -->
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">任务与里程碑</div>
-                <div class="field-hint">用于对照计划与完成标准</div>
-              </div>
-              <van-switch :model-value="shareTasks" />
-            </div>
-
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">Git 元数据和文件名</div>
-                <div class="field-hint">提交 ID、时间、文件名与变更统计</div>
-              </div>
-              <van-switch :model-value="shareGitMeta" />
-            </div>
-
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">完整代码内容</div>
-                <div class="field-hint">默认不发送</div>
-              </div>
-              <van-switch :model-value="shareCode" />
-            </div>
-
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">远端仓库状态</div>
-                <div class="field-hint">默认不连接远端</div>
-              </div>
-              <van-switch :model-value="shareRemote" />
-            </div>
+            <AiDataScopeFields v-model="aiDataScope" />
           </div>
         </section>
 
@@ -393,6 +348,13 @@ import 'vant/es/switch/style/index'
 import 'vant/es/toast/style/index'
 import { getProjects, updateProject } from '@/api/projects'
 import {
+  DEFAULT_AI_DATA_SCOPE,
+  toAiDataScope,
+  toAiDataScopePatch,
+  type AiDataScope,
+} from '@/api/dataScope'
+import AiDataScopeFields from '@/components/data-scope/AiDataScopeFields.vue'
+import {
   deleteCredential,
   getCredentials,
   saveCredential,
@@ -497,6 +459,10 @@ const milestoneReminderDays = ref<number | string>(7)
 const taskStaleDays = ref<number | string>(5)
 const reviewFailedReminder = ref(true)
 
+/* AI 数据范围（FR-10）。字段抽到了 components/data-scope/AiDataScopeFields，
+   这里只保留受控状态；读写映射在 api/dataScope.ts，和报告页弹窗共用 */
+const aiDataScope = ref<AiDataScope>({ ...DEFAULT_AI_DATA_SCOPE })
+
 /* loading 初值给 true：请求在 onMounted 里发，组件挂载后到数据回来之前
    会先渲染一次，初值给 false 的话那一次表单会闪一下默认值 */
 const loading = ref(true)
@@ -538,6 +504,7 @@ async function load(): Promise<void> {
     milestoneReminderDays.value = found.milestone_reminder_days ?? 7
     taskStaleDays.value = found.task_stale_days ?? 5
     reviewFailedReminder.value = found.review_failed_reminder_enabled !== 0
+    aiDataScope.value = toAiDataScope(found)
     loadError.value = ''
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : String(err)
@@ -583,6 +550,9 @@ async function handleSave(): Promise<void> {
       milestone_reminder_days: milestoneDays,
       task_stale_days: staleDays,
       review_failed_reminder_enabled: reviewFailedReminder.value ? 1 : 0,
+      /* 数据范围和其余项目配置一次提交：两次请求会出现
+         「前一半存了、后一半失败」的半保存状态 */
+      ...toAiDataScopePatch(aiDataScope.value),
     })
 
     /* 用响应回写表单：后端会做 trim 之类的处理，以后端为准，
@@ -592,6 +562,7 @@ async function handleSave(): Promise<void> {
     milestoneReminderDays.value = updated.milestone_reminder_days ?? 7
     taskStaleDays.value = updated.task_stale_days ?? 5
     reviewFailedReminder.value = updated.review_failed_reminder_enabled !== 0
+    aiDataScope.value = toAiDataScope(updated)
     saveMessage.value = '已保存'
   } catch (err) {
     saveError.value = err instanceof Error ? err.message : String(err)
@@ -796,16 +767,6 @@ void loadCredentials()
 /* ---------- 仍是假数据的卡片 ---------- */
 /* 下面这些 M2 还没有对应的表或接口，先按设计稿写死。
    分成两类：xxxOptions 是下拉的候选项，不带后缀的那个是界面上显示的值 */
-
-/* AI 数据范围。第二项是 CLAUDE.md 技术栈里预留的本地模型（M3 的适配器） */
-const apiModeOptions = ['用户自备 API Key', '本地模型（Ollama）']
-const apiMode = '用户自备 API Key'
-
-/* 四项的初值按设计稿：任务和元数据默认发，代码内容和远端默认不发 */
-const shareTasks = true
-const shareGitMeta = true
-const shareCode = false
-const shareRemote = false
 
 /* 历史记录 */
 const retentionOptions = ['30 天', '90 天', '永久']
@@ -1074,6 +1035,13 @@ const retention = '90 天'
    而组件自己已经按同一套几何给过了——这里把外层收掉，
    卡片外观和抽出去之前完全一致 */
 .scheduled-review-card .card-body > * {
+  padding: 0;
+}
+
+/* AI 数据范围的字段同样在子组件里（components/data-scope/AiDataScopeFields）。
+   理由同上：外层 .card-body > * 那层 16px 由组件自己的 spacing 给过，
+   这里收掉，卡片外观和抽出去之前完全一致 */
+.ai-data-range-card .card-body > * {
   padding: 0;
 }
 

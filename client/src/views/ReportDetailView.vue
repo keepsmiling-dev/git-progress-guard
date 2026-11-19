@@ -145,7 +145,12 @@
         <section class="block evidence-card">
           <header class="card-header">
             <h2 class="card-title">证据</h2>
-            <button type="button" class="card-action">原始快照</button>
+            <!-- 打开当次采集的原始数据（Git 快照 + 计划快照）。
+                 按钮不依赖 review：M2 的老快照没有 AI 报告，
+                 但 Git 数据照样能追（计划那半块会说明没有记录） -->
+            <button type="button" class="card-action" @click="rawSnapshotVisible = true">
+              原始快照
+            </button>
           </header>
 
           <div class="card-body">
@@ -278,7 +283,9 @@
         <section class="block sources-card">
           <header class="card-header">
             <h2 class="card-title">本次使用的数据</h2>
-            <button type="button" class="card-action">数据设置</button>
+            <!-- 打开项目级的 AI 数据范围配置。卡片本身展示的是**这份报告**
+                 当时实际发出去的数据，保存配置不会改它——新配置影响下一次审查 -->
+            <button type="button" class="card-action" @click="openDataScope">数据设置</button>
           </header>
 
           <div class="card-body">
@@ -309,6 +316,27 @@
       @submitted="handleCorrectionSubmitted"
     />
 
+    <!-- ---------- 原始快照弹窗 ---------- -->
+    <!-- 计划快照来自 review（报告落库时存的），Git 数据由弹窗按快照 id 现拉。
+         v-if 挂载：每次打开重新请求，不缓存上一次的快照 -->
+    <RawSnapshotDialog
+      v-if="rawSnapshotVisible && snapshotId !== null"
+      :snapshot-id="snapshotId"
+      :plan-snapshot="review?.plan_snapshot ?? null"
+      :plan-loading="loading"
+      @close="rawSnapshotVisible = false"
+    />
+
+    <!-- ---------- AI 数据范围弹窗 ---------- -->
+    <!-- 和设置页共用同一份字段与读写逻辑（components/data-scope）。
+         保存只影响下一次审查；这份报告的「本次使用的数据」是当时的记录，
+         不能跟着配置变（可追溯性） -->
+    <AiDataScopeModal
+      v-model:show="dataScopeOpen"
+      :project-id="projectId"
+      @saved="handleDataScopeSaved"
+    />
+
     <!-- ---------- 提交成功提示 ---------- -->
     <Transition name="toast">
       <div v-if="toastVisible" class="toast" role="status" aria-live="polite">
@@ -323,12 +351,15 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NoteTip from '@/components/common/NoteTip.vue'
 import CorrectionDialog from '@/components/report/CorrectionDialog.vue'
+import RawSnapshotDialog from '@/components/report/RawSnapshotDialog.vue'
+import AiDataScopeModal from '@/components/data-scope/AiDataScopeModal.vue'
 import { API_ORIGIN } from '@/api/config'
 import type { CorrectionResult } from '@/api/corrections'
 import { getReviewBySnapshot, type Review } from '@/api/reviews'
 import { getTasks, type Task } from '@/api/tasks'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { useProjectStore } from '@/stores/project'
+import { formatDateTimeIn, parseUtc } from '@/utils/datetime'
 
 /* ---------- 当前项目 ---------- */
 /* 报告页地址里只有快照 id（/report/:id），不带项目 id。当前项目有两个来源：
@@ -351,6 +382,13 @@ const error = ref('')
 /* 当前读的是哪个项目：报告回来之后以 report.project_id 为准，
    回来之前临时用 store 里的选中项。store 的同步在 loadReview 里做 */
 const projectId = computed(() => review.value?.project_id ?? projectStore.currentProjectId)
+
+/* 地址里的 id 就是快照主键（/report/:id）。「原始快照」弹窗按它取数，
+   不依赖 review：M2 的老快照没有 AI 报告，但那条采集记录还在 */
+const snapshotId = computed<number | null>(() => {
+  const id = Number(route.params.id)
+  return Number.isInteger(id) && id > 0 ? id : null
+})
 
 /* 标题里的编号是 reviews.id，不是地址里的快照 id（/report/28 的 28 是快照主键）。
    同一条快照可能被评估多次（重试、反馈重评），快照 id 标不出一份报告。
@@ -824,23 +862,45 @@ const subtitle = computed(() => {
   if (current === null) return '还没有 AI 评估'
 
   const trigger = TRIGGER_TEXT[current.trigger_type] ?? current.trigger_type
-  return `${current.project_name} · ${trigger} · ${formatUtc(current.created_at)}`
+  /* 生成时间按报告所属项目的时区展示（铁律 9）。project_timezone 跟报告
+     一起回来；老库里的项目可能为 null，这时 formatUtc 退回浏览器本地时区 */
+  return `${current.project_name} · ${trigger} · ${formatUtc(current.created_at, current.project_timezone ?? undefined)}`
 })
 
 /* reviews.created_at 是 UTC（SQLite 的 datetime('now') 输出带空格、不带时区），
-   补成 T + Z 才是明确的 UTC 时刻（铁律 9），再按浏览器时区显示——
-   项目时区要等接口带上项目信息再换，和 ReportView 的 parseUtc 同一套口径 */
-function formatUtc(createdAt: string): string {
-  const ms = Date.parse(`${createdAt.replace(' ', 'T')}Z`)
-  if (Number.isNaN(ms)) return '—'
-
-  const date = new Date(ms)
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+   parseUtc 补成 T + Z 得到明确的 UTC 时刻，再交给 formatDateTimeIn
+   按项目时区排版 */
+function formatUtc(createdAt: string, timeZone: string | undefined): string {
+  const date = parseUtc(createdAt)
+  return date === null ? '—' : formatDateTimeIn(date, timeZone)
 }
 
 /* ---------- 反馈结论 ---------- */
 const correctionVisible = ref(false)
+/* 原始快照弹窗。「证据」卡片的按钮打开它，每次挂载都是新的一份 */
+const rawSnapshotVisible = ref(false)
+
+/* AI 数据范围弹窗。「本次使用的数据」卡片右上角的「数据设置」打开它。
+   保存成功后只做提示：这张卡片展示的是这份报告落库时记下的 data_scope，
+   是当时真正发出去的内容，不能跟着新配置改（可追溯性）。
+   新配置从下一次审查开始生效——不过 Agent 目前还没按开关裁剪 pack，
+   弹窗里已如实标注 */
+const dataScopeOpen = ref(false)
+
+/* 打开前确认项目身份：报告回来之前 projectId 只能靠 store 兜底，
+   直接粘链接时可能不是报告所属的项目。数据范围是按项目存的，
+   宁可不打开，也不能把 B 项目的配置写进 A 项目 */
+function openDataScope(): void {
+  if (review.value === null) {
+    showToast(loading.value ? '报告还在加载，请稍后再设置' : '这份报告没有关联项目信息，无法设置')
+    return
+  }
+  dataScopeOpen.value = true
+}
+
+function handleDataScopeSaved(): void {
+  showToast('数据范围已保存，下次审查生效')
+}
 const toastVisible = ref(false)
 const toastText = ref('')
 
