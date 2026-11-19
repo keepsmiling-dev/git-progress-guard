@@ -35,5 +35,13 @@ coverage
 # Vitest
 __screenshots__/
 
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+# 认证状态文件（后续需要登录态时用，绝不提交）
+/e2e/.auth/
+
 # Vite
 *.timestamp-*-*.mjs

@@ -56,8 +56,12 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true })
 })
 
-app.listen(3000, () => {
-  console.log('http://localhost:3000')
+/* 端口可用 PORT 覆盖：E2E 时起一个独立端口上的测试后端，
+   不和本地开发服务抢 3000，也不会误连到正在跑的开发后端 */
+const PORT = Number(process.env.PORT) || 3000
+
+app.listen(PORT, () => {
+  console.log(`http://localhost:${PORT}`)
 })
 
 /* 启动定时任务 */

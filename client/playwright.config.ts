@@ -1,0 +1,73 @@
+import { defineConfig, devices } from '@playwright/test'
+
+/* E2E 走独立端口：前端 5273、后端 3100。
+   刻意不用开发时的 5173 / 3000——本地开着开发服务也能跑测试，
+   而且 reuseExistingServer 全部关掉，避免复用到连着真实库的后端。
+
+   E2E_BACKEND=0 时只拉前端，做纯前端壳测试（总览页会显示接口不可用）。 */
+const WEB_PORT = 5273
+const API_PORT = 3100
+const backendEnabled = process.env.E2E_BACKEND !== '0'
+
+const frontendServer = {
+  name: 'client',
+  command: `npm run dev -- --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
+  url: `http://127.0.0.1:${WEB_PORT}`,
+  reuseExistingServer: false,
+  timeout: 120_000,
+  /* 前端代码里的 API_ORIGIN 读这个变量（src/api/config.ts） */
+  env: { VITE_API_ORIGIN: `http://127.0.0.1:${API_PORT}` },
+}
+
+const backendServer = {
+  name: 'server',
+  /* 从仓库根目录启动：dotenv 读根目录的 .env；
+     数据库路径由 db.ts 用文件位置定位，与 cwd 无关 */
+  cwd: '..',
+  command: 'node node_modules/tsx/dist/cli.mjs server/src/index.ts',
+  url: `http://127.0.0.1:${API_PORT}/api/health`,
+  reuseExistingServer: false,
+  timeout: 120_000,
+  /* NODE_ENV=test 让 db.ts 使用 :memory:（见 server/src/db.ts），
+     绝不连接 server/data.db；进程退出即丢弃，无需清理 */
+  env: { NODE_ENV: 'test', PORT: String(API_PORT) },
+}
+
+export default defineConfig({
+  testDir: './e2e',
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 2 : 0,
+  workers: process.env.CI ? 1 : undefined,
+  timeout: 30_000,
+  expect: { timeout: 10_000 },
+
+  outputDir: 'test-results',
+
+  reporter: [
+    ['list'],
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    ['junit', { outputFile: 'test-results/junit.xml' }],
+  ],
+
+  use: {
+    baseURL: `http://127.0.0.1:${WEB_PORT}`,
+    /* 失败留证：截图 + trace；trace 只在失败时保留，跑批不会无限膨胀 */
+    screenshot: 'only-on-failure',
+    trace: 'retain-on-failure',
+    video: 'retain-on-failure',
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
+  },
+
+  projects: [
+    {
+      name: 'mobile-chromium',
+      /* 第一阶段只跑 Chromium；视口用 iPhone 14 Pro 的尺寸与触控参数，
+         browserName 显式覆盖设备默认的 webkit */
+      use: { ...devices['iPhone 14 Pro'], browserName: 'chromium' },
+    },
+  ],
+
+  webServer: backendEnabled ? [frontendServer, backendServer] : [frontendServer],
+})
