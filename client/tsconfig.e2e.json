@@ -4,6 +4,8 @@
   "compilerOptions": {
     "module": "preserve",
     "moduleResolution": "bundler",
+    /* page.evaluate 的回调在浏览器里执行，需要 DOM 类型（document / window） */
+    "lib": ["es2024", "dom", "dom.iterable"],
     "types": ["node"],
     "noEmit": true,
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo"

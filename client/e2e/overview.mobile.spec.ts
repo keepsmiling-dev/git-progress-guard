@@ -6,6 +6,10 @@ import { expect, test } from '@playwright/test'
 const backendEnabled = process.env.E2E_BACKEND !== '0'
 
 test.describe('总览页 · 移动端', () => {
+  /* playwright.config.ts 现在有 mobile / mobile-large / tablet / desktop 四个
+     Project；这一组断言的是移动端布局，桌面视口直接跳过 */
+  test.skip(({ viewport }) => viewport === null || viewport.width > 768, '仅移动端视口（≤768px）')
+
   test('能打开并渲染基础布局', async ({ page }) => {
     await page.goto('/overview')
 

@@ -1,4 +1,4 @@
-import { defineConfig, devices } from '@playwright/test'
+import { defineConfig } from '@playwright/test'
 
 /* E2E 走独立端口：前端 5273、后端 3100。
    刻意不用开发时的 5173 / 3000——本地开着开发服务也能跑测试，
@@ -60,12 +60,42 @@ export default defineConfig({
     navigationTimeout: 30_000,
   },
 
+  /* 四个专属视口，覆盖 $breakpoint-md（768）两侧和 $breakpoint-lg（1200）以上：
+     mobile / mobile-large 走手机布局，tablet 恰好落在 768 断点上（≤768 走移动端），
+     desktop 走完整桌面两栏布局。第一阶段全部用 Chromium */
   projects: [
     {
-      name: 'mobile-chromium',
-      /* 第一阶段只跑 Chromium；视口用 iPhone 14 Pro 的尺寸与触控参数，
-         browserName 显式覆盖设备默认的 webkit */
-      use: { ...devices['iPhone 14 Pro'], browserName: 'chromium' },
+      name: 'mobile',
+      use: {
+        browserName: 'chromium',
+        viewport: { width: 375, height: 812 },
+        isMobile: true,
+        hasTouch: true,
+      },
+    },
+    {
+      name: 'mobile-large',
+      use: {
+        browserName: 'chromium',
+        viewport: { width: 430, height: 932 },
+        isMobile: true,
+        hasTouch: true,
+      },
+    },
+    {
+      name: 'tablet',
+      use: {
+        browserName: 'chromium',
+        viewport: { width: 768, height: 1024 },
+        hasTouch: true,
+      },
+    },
+    {
+      name: 'desktop',
+      use: {
+        browserName: 'chromium',
+        viewport: { width: 1440, height: 900 },
+      },
     },
   ],
 

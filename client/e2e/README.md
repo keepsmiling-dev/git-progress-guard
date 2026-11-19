@@ -1,6 +1,16 @@
 # E2E 测试（Playwright）
 
-独立于 `src/__tests__/` 的 Vitest 单元测试。当前只有 Chromium + iPhone 14 Pro 视口。
+独立于 `src/__tests__/` 的 Vitest 单元测试。统一用 Chromium，四个视口：
+`mobile` 375×812、`mobile-large` 430×932、`tablet` 768×1024、`desktop` 1440×900。
+
+## 用例清单
+
+| 文件 | 覆盖内容 |
+| --- | --- |
+| `01-smoke.spec.ts` | 主要路由在四个视口下能加载、导航随断点切换、无未处理错误 |
+| `02-layout.spec.ts` | 横向溢出、关键按钮与卡片标题可见性、表格内部滚动 |
+| `03-navigation.spec.ts` | 移动端底部 Tab 切换与高亮、桌面侧边栏跳转 |
+| `overview.mobile.spec.ts` | 早期总览页移动端冒烟（走真实测试后端） |
 
 ## 首次准备
 
@@ -24,6 +34,15 @@ npm run test:e2e:report   # 打开上一次的 HTML 报告
 ```bash
 E2E_BACKEND=0 npm run test:e2e
 ```
+
+## API Mock
+
+`helpers/api-mock.ts` 的 `setupApiMocks(page)` 会拦截所有 `/api/**` 请求，返回稳定的假数据，
+E2E 因此不依赖后端真实数据，也不会再因空库 404 产生 console.error。
+必须在 `page.goto` 之前调用（通常放在 `beforeEach` 里）。
+
+新增接口时补到 `resolveMock`。未覆盖的接口会返回 200 空对象，并在测试输出里打印
+`[api-mock] 未覆盖的接口` 警告。
 
 ## 端口与数据隔离
 
