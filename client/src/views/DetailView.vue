@@ -15,7 +15,16 @@
     <header class="page-header">
       <!-- 第一行：左标题、右按钮，两端对齐（同 OverviewView / PlanView / GitView） -->
       <div class="page-header-row">
-        <h1 class="page-title">{{ project === null ? '—' : project.name }}</h1>
+        <!-- 标题 + 停用标签。标签跟在标题后面而不是放进副标题：
+             副标题那行是「仓库 · 分支 · 最近审查」，扫过去是一串技术信息，
+             一个状态词混在里面看不见。灰底白字的 Tag 一眼就能认出
+             「这个项目已经不监控了」 -->
+        <div class="page-title-group">
+          <h1 class="page-title">{{ project === null ? '—' : project.name }}</h1>
+          <van-tag v-if="project !== null && !isEnabled" type="default" class="project-off-tag">
+            已停用
+          </van-tag>
+        </div>
 
         <div class="page-header-actions">
           <!-- 前两个按钮跳出本页，去各自独立的页面：
@@ -206,8 +215,9 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 /* 项目启停用 Vant 的开关（和设置页同一套组件，靠尺寸变量适配桌面 / 移动端） */
-import { Switch as VanSwitch } from 'vant'
+import { Switch as VanSwitch, Tag as VanTag } from 'vant'
 import 'vant/es/switch/style/index'
+import 'vant/es/tag/style/index'
 import 'vant/es/toast/style/index'
 /* 统计方块的形状也跟着组件走：四个方块拼出来的东西直接喂给 StatsCard，
    字段名只在那一个地方定义 */
@@ -785,7 +795,12 @@ const snapshotNotice = computed(() => {
     align-items: center;
     justify-content: space-between;
 
-    > :first-child {
+    /* 标题和右侧按钮组两端对齐。标题那一组拿走剩余宽度，
+       标题过长时折行而不是把按钮挤出去 */
+    .page-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       flex: 1;
       min-width: 0;
     }
@@ -805,6 +820,18 @@ const snapshotNotice = computed(() => {
   .page-title {
     color: $color-text-primary;
     overflow-wrap: anywhere;
+  }
+
+  /* 标题右侧的「已停用」。Vant 的 type="default" 给的是灰底白字，
+     在白底页面上足够显眼，又不像红色那样读到「出错了」。
+     字号和标题差一档：它是一句补语，不该和项目名抢主次 */
+  .project-off-tag {
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+    border-radius: 4px;
   }
 
   /* 副标题没有全局样式，得自己写（OverviewView 也是这么做的） */
