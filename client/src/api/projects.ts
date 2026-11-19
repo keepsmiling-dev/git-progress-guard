@@ -208,13 +208,25 @@ export function createProject(data: CreateProjectInput): Promise<Project> {
 
    参数类型是 Partial<Project>（响应体的形状），不是 CreateProjectInput：
    调用方手里拿到的就是响应体，省掉一层改名。
-   后端（server/src/routes/projects.ts 的 PUT）收的也是这套字段名。 */
+   后端（server/src/routes/projects.ts 的 PUT）收的也是这套字段名。
+   `enabled`（0 / 1）也在这里改：后端改完会立刻重载调度器，
+   停用的项目不再被定时审查。 */
 export function updateProject(id: number, data: Partial<Project>): Promise<Project> {
   return request<Project>(`${BASE_URL}/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   })
+}
+
+/* 删除项目（DELETE /api/projects/:id）。
+
+   后端只删 projects 一行，关联数据由 SQLite 外键级联带走
+   （任务、里程碑、快照、报告、纠错、提醒），所以这里不需要先逐个删。
+   项目不存在回 404，正在定时审查中回 409，其余失败回 500——
+   调用方按 ApiError 的 status 区分即可，成功只回 { ok: true } */
+export function deleteProject(id: number): Promise<{ ok: true }> {
+  return request<{ ok: true }>(`${BASE_URL}/${id}`, { method: 'DELETE' })
 }
 
 /* 连接检查的请求体。branch 也是必填（后端对空值回 400），

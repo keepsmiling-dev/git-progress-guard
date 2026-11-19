@@ -59,12 +59,21 @@
                 <div>最后审查</div>
               </div>
 
-              <div v-for="project in projects" :key="project.id" class="project-table-row">
+              <!-- 停用的项目整行降一档灰度（.project-table-row--disabled），
+                   名字后面再挂一个「已停用」小标签：只靠灰度在暖色屏幕上
+                   分不出是停用还是「这一行本来就淡」 -->
+              <div
+                v-for="project in projects"
+                :key="project.id"
+                class="project-table-row"
+                :class="{ 'project-table-row--disabled': project.enabled !== 1 }"
+              >
                 <div>
                   <!-- 项目名可点，进详情页（/projects/:id） -->
                   <button type="button" class="project-name" @click="goDetail(project.id)">
                     {{ project.name }}
                   </button>
+                  <span v-if="project.enabled !== 1" class="project-off-tag">已停用</span>
                   <!-- 第二行「分支 · 短 sha」。两个值来自同一条快照：
                        从来没审查过时只有分支，不补破折号——分支本身已经把
                        这一格填上了，再挂一个破折号像是本来该有 HEAD 却没采到
@@ -1423,6 +1432,32 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
 
   &:hover {
     color: $color-primary;
+  }
+}
+
+/* 「已停用」小标签，跟在项目名后面。用次色描边 + 浅底，
+   和「判断」列的文字区分开：那一列是状态描述，这一格是提醒
+   「这个项目已经不在监控里了」 */
+.project-off-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: $color-text-secondary;
+  background: $color-bg-th;
+  border: 1px solid $color-border;
+  border-radius: 3px;
+  vertical-align: 1px;
+}
+
+/* 停用项目的整行灰度。只压文字色，不动背景和边框——
+   整行铺一块灰底会在表格里显得像「选中的行」。
+   百分比也跟着淡下去：它和项目名描述的是同一个项目，一边灰一边黑会割裂 */
+.project-table-row--disabled {
+  .project-name,
+  .progress-text {
+    color: $color-text-secondary;
   }
 }
 

@@ -203,6 +203,21 @@ export function stopScheduler(): void {
   tasks.clear()
 }
 
+/* 只摘掉一个项目的定时任务。删项目时用它：整表重载会顺带把其他项目的
+   任务也重建一遍，日志里留下一串无意义的注册记录，中间还有一个
+   「刚停、还没注册」的窗口。
+
+   返回是否真的摘掉了一个。没注册过（没开定时审查、enabled = 0、
+   或 cron 配错被跳过）也是正常状态，调用方只记日志，不当失败。 */
+export function removeScheduledProject(projectId: number): boolean {
+  const task = tasks.get(projectId)
+  if (!task) return false
+
+  task.destroy()
+  tasks.delete(projectId)
+  return true
+}
+
 export interface SchedulerOptions {
   /* 启动时为 true：距上次定时执行超过 24 小时的项目补跑一次。
      项目编辑接口重载时传 false——那只是让新配置生效，

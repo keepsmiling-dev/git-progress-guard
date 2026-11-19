@@ -665,6 +665,22 @@ describe('项目卡片：字段映射', () => {
     expect(wrapper.find('.status').text()).toBe('停用')
   })
 
+  it('停用的项目挂「已停用」标签并整行降灰，启用的不挂', async () => {
+    /* 只靠「判断」列那两个灰字不够：扫一眼表格时分不出是停用还是
+       这一列本来就用次色，所以名字后面还要有一个标签 */
+    const { wrapper } = await mountLoaded([
+      makeProject({ id: 1, enabled: 1 }),
+      makeProject({ id: 2, name: '停用的仓库', enabled: 0 }),
+    ])
+    const rows = wrapper.findAll('.project-table-row')
+
+    expect(rows[0]?.classes()).not.toContain('project-table-row--disabled')
+    expect(rows[0]?.find('.project-off-tag').exists()).toBe(false)
+
+    expect(rows[1]?.classes()).toContain('project-table-row--disabled')
+    expect(rows[1]?.find('.project-off-tag').text()).toBe('已停用')
+  })
+
   it('每行固定五格：后三列有没有值都只占一格', async () => {
     /* 空值形态也要占一格，不能因为没值就少一个 div——
        移动端的精简列按 nth-child 定位（见 OverviewView 末尾那一档） */

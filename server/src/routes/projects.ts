@@ -6,7 +6,7 @@ import { db } from '../db'
 import type { Platform } from '../external/types'
 import { getProvider } from '../external/providers/factory'
 import { getGitDashboardData } from '../git/collector'
-import { initScheduler } from '../jobs/scheduler'
+import { initScheduler, isProjectReviewing, removeScheduledProject } from '../jobs/scheduler'
 import { decryptToken } from '../utils/crypto'
 import { toSnapshotResponse } from '../utils/response'
 import { getLatestSnapshot } from '../utils/snapshots'
@@ -52,6 +52,10 @@ const router = Router()
 // sql预编译语句对象
 const selectAll = db.prepare('SELECT * FROM projects ORDER BY id ASC')
 const selectById = db.prepare('SELECT * FROM projects WHERE id = ?')
+/* 只删 projects 这一行：milestones / tasks / snapshots / reviews /
+   corrections / reminders / project_integrations 都是 ON DELETE CASCADE
+   （见 db.ts 建表），连接上已开 foreign_keys，级联由 SQLite 完成 */
+const deleteById = db.prepare('DELETE FROM projects WHERE id = ?')
 const insertProject = db.prepare(`
   INSERT INTO projects (name, repo_path, branch, timezone, description,
                         external_platform, repo_owner, repo_name)
@@ -433,8 +437,12 @@ function isPositiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1
 }
 
-/* 这几个字段改了要重载调度器。放在一处，PUT 里判断完就不用再写第二遍 */
-const SCHEDULE_COLUMNS = ['auto_review_enabled', 'cron_expression', 'timezone'] as const
+/* 这几个字段改了要重载调度器。放在一处，PUT 里判断完就不用再写第二遍。
+
+   enabled 也在里面：调度器只注册 `enabled = 1 AND auto_review_enabled = 1`
+   的项目（jobs/scheduler.ts 的 selectScheduledProjects），停用后重载一次
+   就会把这个项目从调度器里摘掉，重新启用时再挂回去。 */
+const SCHEDULE_COLUMNS = ['enabled', 'auto_review_enabled', 'cron_expression', 'timezone'] as const
 
 /* AI 数据范围（FR-10）。api_mode 用英文枚举存（铁律 10），界面映射中文；
    四个 share_* 是 0 / 1，和 auto_review_enabled 同一套校验 */
@@ -522,6 +530,19 @@ router.put('/:id', (req, res) => {
   /* projects 表用 0 / 1 表示开关（SQLite 没有布尔类型）。这里只认
      数字 0 和 1：true / "1" 这类写法让调用方自己转，含糊地都收下，
      会出现「前端以为传了 false，库里存的是字符串 "false"」 */
+
+  /* enabled 是「这个项目还在不在监控里」（FR-01 的停用）。
+     置 0 后调度器不再为它注册任务，热力图也不列它；
+     任务、里程碑、历史快照都原样保留，重新启用后照常继续 */
+  if (body.enabled !== undefined) {
+    const enabled = body.enabled
+    if (enabled !== 0 && enabled !== 1) {
+      badRequest(res, 'enabled 只能是 0 或 1', 'enabled')
+      return
+    }
+    patch.enabled = enabled
+  }
+
   if (body.auto_review_enabled !== undefined) {
     const enabled = body.auto_review_enabled
     if (enabled !== 0 && enabled !== 1) {
@@ -644,6 +665,7 @@ router.put('/:id', (req, res) => {
       initScheduler({ catchUp: false })
       console.log(
         `[Projects] 项目 ${id}（${updated.name}）定时配置已更新：` +
+          `enabled=${updated.enabled}, ` +
           `auto_review_enabled=${updated.auto_review_enabled}, ` +
           `cron_expression=${updated.cron_expression ?? 'NULL'}, ` +
           `timezone=${updated.timezone}，调度器已重载`,
@@ -654,6 +676,51 @@ router.put('/:id', (req, res) => {
   }
 
   res.json(updated)
+})
+
+/* DELETE /api/projects/:id
+
+   删除项目行，关联数据由外键级联带走：里程碑、任务、快照、报告、纠错、
+   提醒，以及已废弃但仍有外键的 project_integrations。不再手写一串
+   DELETE——顺序写错一次就会留下孤儿行，或者因为外键挡住而删一半。
+
+   定时任务在删除成功之后才摘：反过来先摘的话，删除失败会让项目
+   既留在库里、又不再被定时审查，界面上却看不到任何异样。
+   即使真有一轮定时在删除后触发，runReview 也会因项目不存在返回 null，
+   调度器只记一行日志（jobs/scheduler.ts 已兜住）。 */
+router.delete('/:id', (req, res) => {
+  const id = parseId(req.params.id)
+  const project = id === null ? undefined : (selectById.get(id) as Project | undefined)
+
+  if (!project) {
+    res.status(404).json({ error: '项目不存在' })
+    return
+  }
+
+  /* 一轮定时审查正在跑时拒绝删除：采集和落快照在 await 前后是两段，
+     中间删掉项目会让那次 runReview 撞上外键，落一条刺眼的 500 日志。
+     409 和手动审查撞上定时任务时是同一个口径：请稍后再试 */
+  if (isProjectReviewing(project.id)) {
+    res.status(409).json({ error: '该项目正在审查中，请稍后再试' })
+    return
+  }
+
+  try {
+    deleteById.run(project.id)
+  } catch (err) {
+    console.error('DELETE /api/projects/:id failed:', err)
+    res.status(500).json({ error: '删除项目失败' })
+    return
+  }
+
+  /* 没注册过定时任务也是正常的（没开定时、或 enabled = 0），
+     只把结果写进日志，不回给前端 */
+  const hadTask = removeScheduledProject(project.id)
+  console.log(
+    `[Projects] 项目 ${project.id}（${project.name}）已删除` + (hadTask ? '，定时任务已移除' : ''),
+  )
+
+  res.json({ ok: true })
 })
 
 /* 最新快照里的未提交变更数：工作区 + 暂存区的变更（changed_files）
