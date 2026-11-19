@@ -199,6 +199,11 @@
         <section class="block todo-card">
           <header class="card-header">
             <h2 class="card-title">需要处理 · {{ reminders.length }}</h2>
+            <!-- 「全部提醒」跳提醒页（/projects/:id/reminder）。
+                 这张卡只列 pending，行内不可点——筛选、批量处理、
+                 已处理记录都在提醒页。按钮用 .card-action，
+                 和「全部记录」「查看计划」是同一套标题栏文字按钮 -->
+            <button type="button" class="card-action" @click="goReminders">全部提醒</button>
           </header>
           <div class="card-body">
             <!-- 四种状态互斥，按「加载 → 失败 → 空 → 列表」排优先级，同其他卡片。
@@ -845,6 +850,13 @@ function goReviews(): void {
   router.push({ name: 'report', params: { id: projectId.value } })
 }
 
+/* 「全部提醒」跳提醒页。同样挂在项目前缀下（/projects/:id/reminder），
+   没有跨项目的全局提醒页——reminders 按 project_id 存，
+   这条卡片列的也只是当前项目的那几条 */
+function goReminders(): void {
+  router.push({ name: 'reminder', params: { id: projectId.value } })
+}
+
 /* 两个接口并发取，各自回来各自赋值——谁先到都不影响结果 */
 async function loadWeekNodes(): Promise<void> {
   nodesLoading.value = true
@@ -1242,7 +1254,8 @@ $node-card-min-height: 145px;
 
 /* 标题栏右侧按钮、表格「操作」列的按钮：只有文字和指针，没有按钮外观。
    不复用 .btn——那是页面级按钮，带高度、边框和圆角。
-   「需要处理」卡片接上提醒接口后没有行内按钮了（提醒只读，点不了） */
+   「需要处理」卡片只有标题栏的「全部提醒」用这一档，
+   行内的提醒条目仍然不可点（处理动作都在提醒页里做） */
 .card-action,
 .table-action {
   padding: 0;

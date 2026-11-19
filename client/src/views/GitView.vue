@@ -171,6 +171,12 @@
         <section class="block history-card">
           <header class="card-header">
             <h2 class="card-title">审查历史</h2>
+            <!-- 「最近报告」跳项目下的审查历史列表页（/projects/:id/report），
+                 和总览页「全部记录」是同一个落点。这里只放 10 条快照，
+                 再往前翻要换个能分页 / 全量展示的地方。
+                 用 .card-action（标题栏文字按钮），不用 .btn——后者是页面级按钮，
+                 带高度和边框，塞进 44px 的标题栏里会把这一行撑着 -->
+            <button type="button" class="card-action" @click="goReports">最近报告</button>
           </header>
 
           <div class="card-body">
@@ -410,7 +416,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { Icon as VanIcon } from 'vant'
 import { showLoadingToast, showToast } from '@/utils/toast'
 import 'vant/es/icon/style/index'
@@ -437,6 +443,7 @@ import { parseGitDate } from '@/utils/datetime'
    直接按 store.currentProject 取的话，深链接首次进入时列表还没同步，
    会短暂显示上一个项目的名字 */
 const route = useRoute()
+const router = useRouter()
 const projectStore = useProjectStore()
 const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
 /* 当前项目整条记录。除了名字，外部项目还要读 external_platform /
@@ -676,6 +683,16 @@ watch(
   },
   { immediate: true },
 )
+
+/* ---------- 跳转 ---------- */
+/* 「最近报告」去项目下的审查历史列表页（/projects/:id/report）。
+   用具名路由而不是拼地址：这一页的 id 得从当前项目带过去，
+   手拼字符串要自己维护前缀，路由路径一改还得回来找。
+   落点和总览页「全部记录」一致（OverviewView 的 goReviews）——
+   审查历史没有跨项目的全局页，它本来就按项目查快照 */
+function goReports(): void {
+  void router.push({ name: 'report', params: { id: projectId.value } })
+}
 
 /* ---------- 手动审查 ---------- */
 async function handleReview(): Promise<void> {
