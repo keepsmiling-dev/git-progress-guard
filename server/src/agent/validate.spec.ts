@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Evaluation } from './schema'
+// import type { Evaluation } from './schema'
 import { mergeDuplicateEvidence } from './validate'
 
 /* 合并规则写在 validate.ts 末尾（调用时机在三道闸门之后）：

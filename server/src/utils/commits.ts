@@ -69,7 +69,7 @@ export async function countCommitsPerDay(
   timezone: string | null,
   now: Date,
 ): Promise<DailyCommits> {
-  const counts = new Array<number>(days.length).fill(0)
+  const counts = Array.from({ length: days.length }, () => 0)
 
   const since = new Date(
     now.getTime() - (days.length + QUERY_MARGIN_DAYS) * 86_400_000,
