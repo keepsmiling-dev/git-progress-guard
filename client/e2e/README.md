@@ -10,6 +10,9 @@
 | `01-smoke.spec.ts` | 主要路由在四个视口下能加载、导航随断点切换、无未处理错误 |
 | `02-layout.spec.ts` | 横向溢出、关键按钮与卡片标题可见性、表格内部滚动 |
 | `03-navigation.spec.ts` | 移动端底部 Tab 切换与高亮、桌面侧边栏跳转 |
+| `04-interaction-basic.spec.ts` | 移动端导航交互（高亮、重复点击、浏览器返回）与删除项目弹窗（开合、宽度、取消 / X / 遮罩关闭） |
+| `05-form-interaction.spec.ts` | 添加项目表单：必填校验、非法路径检查、外部平台检测、提交 Loading / 防重复、完整 Happy Path（第 1→4 步到总览） |
+| `06-core-business.spec.ts` | 项目生命周期：停用 / 启用（PUT `enabled`、灰色「已停用」标签）、删除项目（名称确认、DELETE、跳回总览） |
 | `overview.mobile.spec.ts` | 早期总览页移动端冒烟（走真实测试后端） |
 
 ## 首次准备
@@ -57,6 +60,31 @@ E2E 因此不依赖后端真实数据，也不会再因空库 404 产生 console
 
 `playwright.config.ts` 里两个 `webServer` 都是 `reuseExistingServer: false`：
 端口被占用时直接失败，不会复用可能连着真实库的进程。
+
+## 端口占用 / ERR_CONNECTION_REFUSED
+
+Playwright 正常退出时会杀掉 webServer 进程树，但测试被 Ctrl+C、IDE 强制停止
+或异常中断后，Vite / 测试后端可能残留并继续占着 5273 / 3100。
+
+`npm run test:e2e` 和 `npm run test:e2e:ui` 会先自动执行
+`npm run e2e:free-ports`，清掉这两个端口上的残留进程，再启动测试。
+
+如果是直接调用 `npx playwright test`（或在 VS Code 里点运行）绕过了 npm 钩子，
+遇到 `port is already used` 或页面报 `ERR_CONNECTION_REFUSED` 时，手动执行：
+
+```bash
+npm run e2e:free-ports
+```
+
+仍然不行就手动结束占用端口的 node 进程：
+
+```bash
+# Windows
+netstat -ano | findstr :5273
+taskkill /PID <pid> /T /F
+```
+
+只清理 E2E 的 5273 / 3100；开发用的 5173 / 3000 不受影响。
 
 ## 产物
 

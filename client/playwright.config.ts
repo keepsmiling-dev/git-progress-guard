@@ -11,12 +11,19 @@ const backendEnabled = process.env.E2E_BACKEND !== '0'
 
 const frontendServer = {
   name: 'client',
-  command: `npm run dev -- --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
+  /* 直接跑 vite 的入口，不再走 `npm run dev`：
+     npm 在 Windows 上会多套一层 cmd / node，退出时进程树更难杀干净。
+     webServer 默认以配置文件所在目录（client/）为 cwd，路径照常可解析 */
+  command: `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
   url: `http://127.0.0.1:${WEB_PORT}`,
   reuseExistingServer: false,
   timeout: 120_000,
   /* 前端代码里的 API_ORIGIN 读这个变量（src/api/config.ts） */
   env: { VITE_API_ORIGIN: `http://127.0.0.1:${API_PORT}` },
+  /* POSIX 下先 SIGTERM 再兜底 SIGKILL；Windows 忽略这一项，
+     Playwright 在那里直接走 taskkill /T /F。
+     异常中断留下的进程由 scripts/free-e2e-ports.mjs 在下一轮开始前清掉 */
+  gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 5_000 },
 }
 
 const backendServer = {
@@ -31,6 +38,8 @@ const backendServer = {
   /* NODE_ENV=test 让 db.ts 使用 :memory:（见 server/src/db.ts），
      绝不连接 server/data.db；进程退出即丢弃，无需清理 */
   env: { NODE_ENV: 'test', PORT: String(API_PORT) },
+  /* 同前端：只对 POSIX 生效，Windows 上由 taskkill 负责 */
+  gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 5_000 },
 }
 
 export default defineConfig({
