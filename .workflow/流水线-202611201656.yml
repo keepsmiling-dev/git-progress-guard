@@ -19,7 +19,10 @@ stages:
       echo =================================
       echo Hello from Job 1
     gitClone: "true"
-    hostGroupID: test-host
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
     strategy:
       retry: "0"
 
