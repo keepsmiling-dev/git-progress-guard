@@ -10,6 +10,7 @@ stages:
   - step: shell@agent
     name: backend-security-audit
     displayName: 后端依赖安全审计（High/Critical 阻断）
+    # 🚨 删掉了 schedulerType: DISTRIBUTED 和 scriptType: BAT
     script: |-
       echo === 开始后端依赖安全审计 ===
       call npm run audit:security || exit /b 1
