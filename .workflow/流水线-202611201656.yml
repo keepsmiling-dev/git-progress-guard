@@ -13,13 +13,11 @@ stages:
     name: shell-smoke-test
     displayName: Shell Agent 最小测试
     script: |
-      echo =================================
-      echo GITEE GO SHELL AGENT TEST
-      echo =================================
       echo Hello GitProgressGuard
-      echo Shell Agent works
     gitClone: "true"
     hostGroupID: test-host
+    strategy:
+      retry: "0"
 
 triggers:
   trigger: auto
