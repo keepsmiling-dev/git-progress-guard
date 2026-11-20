@@ -18,6 +18,8 @@ stages:
     hostGroupID: test-host
     strategy:
       retry: "0"
+    caches:
+    - .npm-cache
 
 triggers:
   trigger: auto
