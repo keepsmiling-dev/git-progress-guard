@@ -48,8 +48,10 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
-  timeout: 30_000,
-  expect: { timeout: 10_000 },
+  /* CI 的 Windows 代理机比本地慢（冷启动 Vite、单 worker、2 次重试），
+     用例超时放宽到 60s；本地保持 30s，跑得快、问题暴露得也快 */
+  timeout: process.env.CI ? 60_000 : 30_000,
+  expect: { timeout: process.env.CI ? 15_000 : 10_000 },
 
   outputDir: 'test-results',
 

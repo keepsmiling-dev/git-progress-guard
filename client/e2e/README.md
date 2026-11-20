@@ -38,6 +38,17 @@ npm run test:e2e:report   # 打开上一次的 HTML 报告
 E2E_BACKEND=0 npm run test:e2e
 ```
 
+## CI（Gitee Go）
+
+`.workflow/流水线-202611041745.yml` 的 `mobile-e2e-tests` Job 单独跑这一套，不依赖后端：
+
+- `E2E_BACKEND=0`：只拉起 Vite，接口全部走 `setupApiMocks`
+- `CI=true`：单 worker、失败重试 2 次、用例超时放宽（见 `playwright.config.ts`）
+- 浏览器装在仓库内 `.playwright-browsers`（`PLAYWRIGHT_BROWSERS_PATH`），
+  该目录进 Gitee Go `caches`，版本没变时不再重新下载
+- 命令：`npm run test:e2e:ci`（即 `playwright test`）
+- 产物：`playwright-report/` 和 `test-results/` 作为 artifacts 上传
+
 ## API Mock
 
 `helpers/api-mock.ts` 的 `setupApiMocks(page)` 会拦截所有 `/api/**` 请求，返回稳定的假数据，

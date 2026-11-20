@@ -51,6 +51,11 @@ pnpm-debug.log*
 # Test coverage
 coverage/
 
+# Playwright 浏览器（CI 里用 PLAYWRIGHT_BROWSERS_PATH 指到这里，本地不装）
+/.playwright-browsers/
+# CI 的 npm 缓存目录（Gitee Go 按相对路径缓存）
+/.npm-cache/
+
 # Test
 .tmp-waltest/
 # 临时验证脚本，跑完即弃。不带前导 /，根目录和 client/ 下的都忽略
