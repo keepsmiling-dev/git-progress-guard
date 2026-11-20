@@ -1,7 +1,6 @@
-
 version: "1.0"
-name: ci-pipeline-test
-displayName: GitProgressGuard CI Test
+name: GitProgressGuard-CI-Test
+displayName: GitProgressGuard CI 多任务测试
 
 stages:
 - name: quality-gates
@@ -9,19 +8,34 @@ stages:
   strategy: naturally
   trigger: auto
   steps:
+
+  # Job 1
   - step: shell@agent
-    name: shell-smoke-test
-    displayName: Shell Agent 最小测试
+    name: shell-smoke-test-1
+    displayName: Shell Agent 测试 1
     script: |
-      echo Hello GitProgressGuard
+      echo =================================
+      echo SHELL AGENT TEST 1
+      echo =================================
+      echo Hello from Job 1
     gitClone: "true"
     hostGroupID: test-host
     strategy:
       retry: "0"
-    artifacts:
-    - name: test-artifact
-      path:
-      - ./test-output
+
+  # Job 2
+  - step: shell@agent
+    name: shell-smoke-test-2
+    displayName: Shell Agent 测试 2
+    script: |
+      echo =================================
+      echo SHELL AGENT TEST 2
+      echo =================================
+      echo Hello from Job 2
+    gitClone: "true"
+    hostGroupID: test-host
+    strategy:
+      retry: "0"
 
 triggers:
   trigger: auto
