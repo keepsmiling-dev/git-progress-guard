@@ -86,7 +86,7 @@ function countTaskUpdatesPerDay(
   timezone: string | null,
   sinceUtc: string,
 ): number[] {
-  const counts = new Array<number>(days.length).fill(0)
+  const counts = Array.from({ length: days.length }, () => 0)
 
   for (const row of selectTaskUpdatesSince.all(projectId, sinceUtc) as TaskUpdateRow[]) {
     const date = localDateFromUtcText(timezone, row.updated_at)
