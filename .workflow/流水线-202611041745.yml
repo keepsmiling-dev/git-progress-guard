@@ -43,10 +43,7 @@ stages:
     # 前后端共用同一个缓存目录（内容寻址，互不冲突），也不会落在 client/ 里干扰 eslint/oxlint。
     caches:
     - .npm-cache
-    hostGroupID:
-      ID: test-host
-      hostID:
-      - 29ed8e45-184a-4cc9-896f-43999387379a
+    hostGroupID:test-host
     strategy:
       retry: "0"
   # ----------------------------------------------------------------------------
@@ -67,10 +64,7 @@ stages:
       call npm run audit:security || (echo [FAIL] FRONTEND SECURITY AUDIT FAILED - see report above & exit /b 1)
       echo === SECURITY AUDIT PASSED ===
     gitClone: "true"
-    hostGroupID:
-      ID: test-host
-      hostID:
-      - 29ed8e45-184a-4cc9-896f-43999387379a
+    hostGroupID:test-host
     strategy:
       retry: "0"
   # ----------------------------------------------------------------------------
@@ -96,10 +90,7 @@ stages:
       - coverage
     caches:
     - .npm-cache
-    hostGroupID:
-      ID: test-host
-      hostID:
-      - 29ed8e45-184a-4cc9-896f-43999387379a
+    hostGroupID:test-host
     strategy:
       retry: "0"
   # ----------------------------------------------------------------------------
@@ -130,10 +121,7 @@ stages:
       - client/dist
     caches:
     - .npm-cache
-    hostGroupID:
-      ID: test-host
-      hostID:
-      - 29ed8e45-184a-4cc9-896f-43999387379a
+    hostGroupID:test-host
     strategy:
       retry: "0"
   # ----------------------------------------------------------------------------
@@ -179,10 +167,7 @@ stages:
     caches:
     - .npm-cache
     - .playwright-browsers
-    hostGroupID:
-      ID: test-host
-      hostID:
-      - 29ed8e45-184a-4cc9-896f-43999387379a
+    hostGroupID:test-host
     strategy:
       retry: "0"
 - name: summary
@@ -207,10 +192,7 @@ stages:
       echo  This stage only runs when every parallel job above succeeded.
       echo ================================================================
     gitClone: "true"
-    hostGroupID:
-      ID: test-host
-      hostID:
-      - 29ed8e45-184a-4cc9-896f-43999387379a
+    hostGroupID:test-host
     strategy:
       retry: "0"
 triggers:
