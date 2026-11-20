@@ -43,7 +43,7 @@ stages:
     # 前后端共用同一个缓存目录（内容寻址，互不冲突），也不会落在 client/ 里干扰 eslint/oxlint。
     caches:
     - .npm-cache
-    hostGroupID:test-host
+    hostGroupID: test-host
     strategy:
       retry: "0"
   # ----------------------------------------------------------------------------
@@ -90,7 +90,7 @@ stages:
       - coverage
     caches:
     - .npm-cache
-    hostGroupID:test-host
+    hostGroupID: test-host
     strategy:
       retry: "0"
   # ----------------------------------------------------------------------------
@@ -121,7 +121,7 @@ stages:
       - client/dist
     caches:
     - .npm-cache
-    hostGroupID:test-host
+    hostGroupID: test-host
     strategy:
       retry: "0"
   # ----------------------------------------------------------------------------
@@ -167,7 +167,7 @@ stages:
     caches:
     - .npm-cache
     - .playwright-browsers
-    hostGroupID:test-host
+    hostGroupID: test-host
     strategy:
       retry: "0"
 - name: summary
@@ -192,7 +192,7 @@ stages:
       echo  This stage only runs when every parallel job above succeeded.
       echo ================================================================
     gitClone: "true"
-    hostGroupID:test-host
+    hostGroupID: test-host
     strategy:
       retry: "0"
 triggers:
