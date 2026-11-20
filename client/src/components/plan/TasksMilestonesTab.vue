@@ -85,8 +85,6 @@
     <section class="card">
       <header class="card-header">
         <h2 class="card-title">任务</h2>
-        <!-- M1 未接后端，暂不绑定点击事件 -->
-        <button type="button" class="card-action">权重设置</button>
       </header>
 
       <!-- 同上：--cols 在 .task-table 上定义，表头和行共用，七列对得齐 -->

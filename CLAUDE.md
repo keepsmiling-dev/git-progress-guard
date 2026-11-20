@@ -82,7 +82,10 @@ GitProgressGuard/
 
 **M2 自动审查阶段已于 2026-10-21 封板**：定时任务、快照差异、规则提醒（含设置页
 提醒阈值动态配置）、审查历史、错误恢复全部完成。状态示例页已于 2026-11-02 补成
-可交互样板。M1 留下的欠账（项目停用 / 删除）仍未做，记在 `docs/任务清单.md` 的 M2 段。
+可交互样板。M1 留下的欠账「项目停用 / 删除」已于 2026-11-19 补齐：
+`PUT /api/projects/:id` 开放 `enabled`（改完立即重载调度器），
+`DELETE /api/projects/:id` 级联删除关联数据并摘掉定时任务；
+详情页有启停开关和需输入项目名确认的删除入口，总览页停用项目置灰并挂「已停用」标签。
 
 **M3 AI 评估进行中（截至 2026-10-22）**：Evidence Pack → LLM → Zod → 证据白名单的
 流水线已跑通，提示词按模块化常量拆分；手动 / 定时审查在快照落库后自动触发评估，
@@ -105,7 +108,7 @@ GitProgressGuard/
 
 ### M1 已完成项（截至 2026-10-16）
 
-- [x] 项目添加与列表、路径校验、重复提示（编辑 / 停用 / 删除是欠账，见 M2）
+- [x] 项目添加与列表、路径校验、重复提示（编辑 / 停用 / 删除 2026-11-19 补齐）
 - [x] 里程碑和任务 CRUD、权重、完成标准
 - [x] 总览页布局、接项目列表和完成率统计
 - [x] Git 采集：分支、HEAD、最近提交、未提交文件数（只读）
@@ -193,6 +196,10 @@ GitProgressGuard/
   「最新版」由 `GET .../review` 的 `latest_leaf_review_id` 顺着 `parent_review_id` 走到终点得出
 - projects 的定时审查字段：`auto_review_enabled`（默认 0）/ `cron_expression`（默认 `0 9 * * 1-5`）/ `last_scheduled_at`（UTC）；老库由 `db.ts` 里的 `ALTER TABLE` 自动补齐
 - projects 的提醒阈值字段：`milestone_reminder_days`（默认 7）/ `task_stale_days`（默认 5）/ `review_failed_reminder_enabled`（默认 1）；同样由 `db.ts` 补列
+- projects 的 AI 数据范围字段（2026-11-19）：`ai_api_mode`（`api_key` / `ollama`，默认 `api_key`）+
+  `share_plan` / `share_git_meta`（默认 1）/ `share_code_content` / `share_remote_status`（默认 0），
+  同样由 `db.ts` 补列。**目前只保存配置，`buildEvidencePack` 还没读取**
+  （界面已标注），FR-10 真正接入后再按开关裁剪 pack
 - `reminders`：提醒不再每次请求现算。`syncReminders` 在每次审查采集落库后执行，
   把当前风险同步成 `status = 'pending'` 的行；GET 只查表。
 - 提醒去重身份是 `(project_id, type, source_id)`，唯一索引只约束 `pending`。

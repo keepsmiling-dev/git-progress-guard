@@ -13,8 +13,9 @@
         <h1 class="page-title">Git 审查</h1>
 
         <div class="page-header-actions">
-          <!-- 「审查计划」指向审查计划配置页，M1 还没有那一页，先不绑事件 -->
-          <button type="button" class="btn btn--ghost">审查计划</button>
+          <!-- 「审查计划」打开配置弹窗，不跳路由。弹窗和设置页共用同一个
+               组件（ScheduleConfigModal），保存走 PUT /api/projects/:id -->
+          <button type="button" class="btn btn--ghost" @click="planOpen = true">审查计划</button>
           <!-- 手动触发一次采集。在途时禁掉：每次点击都会新增一条快照，
                连点两下就是两条重复记录 -->
           <button
@@ -45,7 +46,10 @@
           <span class="page-subtitle-reason">{{ failureReason }}</span>
         </template>
         <template v-else
-          >{{ repoName }} · {{ sourceLabel }} · 上次成功审查 {{ lastSuccessText }}</template
+          >{{ repoName }} · {{ sourceLabel }} · 上次成功审查 {{ lastSuccessText
+          }}<span v-if="scheduleText" class="page-subtitle-plan">
+            · {{ scheduleText }}</span
+          ></template
         >
       </p>
     </header>
@@ -167,8 +171,12 @@
         <section class="block history-card">
           <header class="card-header">
             <h2 class="card-title">审查历史</h2>
-            <!-- 完整的报告列表在 /report，这张卡片只放最近 10 条，暂不绑事件 -->
-            <button type="button" class="card-action">最近报告</button>
+            <!-- 「最近报告」跳项目下的审查历史列表页（/projects/:id/report），
+                 和总览页「全部记录」是同一个落点。这里只放 10 条快照，
+                 再往前翻要换个能分页 / 全量展示的地方。
+                 用 .card-action（标题栏文字按钮），不用 .btn——后者是页面级按钮，
+                 带高度和边框，塞进 44px 的标题栏里会把这一行撑着 -->
+            <button type="button" class="card-action" @click="goReports">最近报告</button>
           </header>
 
           <div class="card-body">
@@ -393,12 +401,22 @@
         </NoteTip>
       </aside>
     </div>
+
+    <!-- ---------- 审查计划弹窗 ---------- -->
+    <!-- 和设置页用的是同一个组件（components/schedule/ScheduleConfigModal）：
+         组件自己按 projectId 加载 / 保存，保存成功后关闭并回调，
+         这一页只负责把返回值写进副标题的计划文案 -->
+    <ScheduleConfigModal
+      v-model:show="planOpen"
+      :project-id="projectId"
+      @saved="handleScheduleSaved"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { Icon as VanIcon } from 'vant'
 import { showLoadingToast, showToast } from '@/utils/toast'
 import 'vant/es/icon/style/index'
@@ -406,13 +424,17 @@ import 'vant/es/icon/style/index'
    （Toast 是 teleport 到 body 上的，scoped 选择器够不着它） */
 import 'vant/es/toast/style/index'
 import { ApiError } from '@/api/error'
-import { getProjectPrTrends, type PrTrendsResult } from '@/api/projects'
+import { getProjectPrTrends, type Project, type PrTrendsResult } from '@/api/projects'
 import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
 import { getDiff, getSnapshots, runReview, type DiffResult, type Snapshot } from '@/api/snapshots'
 import MiniBarChart from '@/components/common/MiniBarChart.vue'
 import NoteTip from '@/components/common/NoteTip.vue'
+import ScheduleConfigModal from '@/components/schedule/ScheduleConfigModal.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 import { useProjectStore } from '@/stores/project'
+import { splitCommitLine } from '@/utils/commitLine'
+import { describeCron } from '@/utils/cron'
+import { parseGitDate } from '@/utils/datetime'
 
 /* ---------- 当前项目 ---------- */
 /* 项目 id 从地址的 /projects/:id 取。store 只做兜底（地址没有 id 时，
@@ -421,6 +443,7 @@ import { useProjectStore } from '@/stores/project'
    直接按 store.currentProject 取的话，深链接首次进入时列表还没同步，
    会短暂显示上一个项目的名字 */
 const route = useRoute()
+const router = useRouter()
 const projectStore = useProjectStore()
 const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
 /* 当前项目整条记录。除了名字，外部项目还要读 external_platform /
@@ -661,6 +684,16 @@ watch(
   { immediate: true },
 )
 
+/* ---------- 跳转 ---------- */
+/* 「最近报告」去项目下的审查历史列表页（/projects/:id/report）。
+   用具名路由而不是拼地址：这一页的 id 得从当前项目带过去，
+   手拼字符串要自己维护前缀，路由路径一改还得回来找。
+   落点和总览页「全部记录」一致（OverviewView 的 goReviews）——
+   审查历史没有跨项目的全局页，它本来就按项目查快照 */
+function goReports(): void {
+  void router.push({ name: 'report', params: { id: projectId.value } })
+}
+
 /* ---------- 手动审查 ---------- */
 async function handleReview(): Promise<void> {
   if (reviewing.value) return
@@ -724,6 +757,46 @@ async function handleReview(): Promise<void> {
       message: '定时审查正在后台进行，请稍候刷新查看',
       className: 'review-toast',
     })
+  }
+}
+
+/* ---------- 审查计划 ---------- */
+/* 右上角「审查计划」打开 ScheduleConfigModal——和设置页用的是同一个组件。
+   加载 / 校验 / 保存（PUT /api/projects/:id）都在那边，这里不再维护第二套
+   cron 逻辑，只负责把项目 id 传进去、保存后同步副标题那一句计划文案 */
+
+/* 项目行上的定时配置。项目列表里的两列是初值（watch 跟着列表同步），
+   保存后用组件回调的整行项目覆盖 */
+const savedSchedule = ref<{ enabled: boolean; expression: string | null } | null>(null)
+
+watch(
+  currentProject,
+  (project) => {
+    savedSchedule.value =
+      project === null
+        ? null
+        : { enabled: project.auto_review_enabled === 1, expression: project.cron_expression }
+  },
+  { immediate: true },
+)
+
+const planOpen = ref(false)
+
+/* 副标题里那句计划文案，紧跟在「上次成功审查」后面。
+   describeCron 和设置页摘要、弹窗自己的文案是同一份实现 */
+const scheduleText = computed(() => {
+  const schedule = savedSchedule.value
+  if (schedule === null) return ''
+  if (!schedule.enabled) return '定时审查已关闭'
+  return describeCron(schedule.expression)
+})
+
+/* 组件保存成功后回调。组件已经同步过 store；这里再写一次本地状态，
+   保证即使 store 里还没有这个项目（深链接、列表未加载）文案也立刻更新 */
+function handleScheduleSaved(updated: Project): void {
+  savedSchedule.value = {
+    enabled: updated.auto_review_enabled === 1,
+    expression: updated.cron_expression,
   }
 }
 
@@ -1143,81 +1216,32 @@ interface CommitRow {
   time: string | null
 }
 
-/* 数据源是最近一条快照的 recent_commits。这里拆成三个字段是因为界面上
-   hash、提交信息、作者 · 时间三行，字号和颜色都不同，存成整串再在前端
-   切开就等于在实现一遍 git log 的格式规则。
-
-   两种行格式都要认：
-   - 2026-11-04 起：Tab 分隔的四段「hash \t 作者 \t 时间 \t 标题」
-   - 之前：--oneline 的「hash + 空格 + 标题」，没有作者和时间
-   旧快照还留在库里，只认新格式的话历史提交会显示成乱码 */
-function splitCommitLine(line: string): CommitRow {
-  const fields = line.split('\t')
-  if (fields.length >= 4) {
-    const [hash = '', author = '', date = ''] = fields
-    return {
-      hash,
-      /* 标题是最后一段，自己带 Tab 时多出来的段也全归它 */
-      subject: fields.slice(3).join('\t'),
-      author: author === '' ? null : author,
-      time: formatCommitDate(date),
-    }
-  }
-
-  const separator = line.search(/[ \t]/)
-  if (separator === -1) {
-    return { hash: line, subject: '', author: null, time: null }
-  }
+/* 数据源是最近一条快照的 recent_commits。拆行规则在 utils/commitLine
+   （报告页「原始快照」弹窗也解析同一列，规则只留一份）；
+   这里再把原始时刻文本排成界面要的样式，分成三行是因为 hash、
+   提交信息、作者 · 时间的字号和颜色都不同 */
+function toCommitRow(line: string): CommitRow {
+  const parsed = splitCommitLine(line)
   return {
-    hash: line.slice(0, separator),
-    subject: line.slice(separator + 1),
-    author: null,
-    time: null,
+    hash: parsed.hash,
+    subject: parsed.subject,
+    author: parsed.author,
+    time: parsed.date === null ? null : formatCommitDate(parsed.date),
   }
 }
 
 /* '2026-11-03 11:50:13 +0800' → '11月3日 11:50'。
-   显式拆字段再 Date.UTC 组装，不交给 Date.parse 的宽松解析：这个格式
-   不是严格 ISO 8601，各浏览器引擎认不认没有保证。
-   偏移是「本地时间 − UTC」，所以要在 UTC 毫秒数上减掉。
+   偏移解析在 utils/datetime 的 parseGitDate（报告页「原始快照」弹窗
+   也解析同一列，规则只留一份）；这里只负责排版。
 
    显示按浏览器时区换算，和本文件其余时间一致（接项目时区的欠账见 parseUtc） */
 function formatCommitDate(text: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*([+-])(\d{2})(\d{2})$/.exec(
-    text.trim(),
-  )
-  if (!match) return null
-
-  const [
-    ,
-    year = '',
-    month = '',
-    day = '',
-    hour = '',
-    minute = '',
-    second = '',
-    sign = '+',
-    offsetHour = '',
-    offsetMinute = '',
-  ] = match
-  const offsetMinutes = (Number(offsetHour) * 60 + Number(offsetMinute)) * (sign === '-' ? -1 : 1)
-  const ms =
-    Date.UTC(
-      Number(year),
-      Number(month) - 1,
-      Number(day),
-      Number(hour),
-      Number(minute),
-      Number(second),
-    ) -
-    offsetMinutes * 60_000
-
-  const date = new Date(ms)
-  return Number.isNaN(date.getTime()) ? null : formatMoment(date)
+  const date = parseGitDate(text)
+  return date === null ? null : formatMoment(date)
 }
 
 const commitRows = computed<CommitRow[]>(() =>
-  (latest.value?.recent_commits ?? []).map(splitCommitLine),
+  (latest.value?.recent_commits ?? []).map(toCommitRow),
 )
 
 /* 窄屏下「最近提交」默认显示几条。连同这个数和它加一的关系写在这里：
@@ -1386,6 +1410,12 @@ watch(
       font-size: 12px;
       color: $color-danger;
       white-space: normal;
+    }
+
+    /* 「上次成功审查」后面那句计划文案。用主文字色把它从灰色口径里拎出来：
+       它说的是当前配置，不是「上次发生了什么」 */
+    &-plan {
+      color: $color-text-primary;
     }
   }
 }

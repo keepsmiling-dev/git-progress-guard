@@ -8,7 +8,7 @@ displayName: GitProgressGuard CI
 #   - 汇总阶段 trigger: auto，只有前一阶段全部任务成功才会运行。
 stages:
 - name: quality-gates
-  displayName: 质量门禁（4 个 Job 并行）
+  displayName: 质量门禁（5 个 Job 并行）
   strategy: naturally
   trigger: auto
   steps:
@@ -18,8 +18,6 @@ stages:
   - step: shell@agent
     name: quality-checks
     displayName: 质量检查 · 前后端 lint + format
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
     script: |-
       set "ROOT=%CD%"
       set "npm_config_cache=%ROOT%\.npm-cache"
@@ -57,8 +55,6 @@ stages:
   - step: shell@agent
     name: security-audit
     displayName: 安全审计 · 前后端依赖审计（High/Critical 阻断）
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
     script: |-
       echo ================================================================
       echo  [1/2] BACKEND  dependency audit
@@ -83,8 +79,6 @@ stages:
   - step: shell@agent
     name: backend-tests
     displayName: 后端测试 · type-check + test:coverage
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
     script: |-
       set "ROOT=%CD%"
       set "npm_config_cache=%ROOT%\.npm-cache"
@@ -116,8 +110,6 @@ stages:
   - step: shell@agent
     name: frontend-build
     displayName: 前端构建 · test:unit + build
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
     script: |-
       set "ROOT=%CD%"
       set "npm_config_cache=%ROOT%\.npm-cache"
@@ -144,6 +136,55 @@ stages:
       - 29ed8e45-184a-4cc9-896f-43999387379a
     strategy:
       retry: "0"
+  # ----------------------------------------------------------------------------
+  # Job 5：移动端 / 全视口 E2E（Playwright + Chromium）
+  #   所有用例都在 beforeEach 里 setupApiMocks，不连真实后端：
+  #   E2E_BACKEND=0 只拉起 Vite（5273），省掉后端 node_modules 和 :memory: 库。
+  #   CI=true 会启用 playwright.config.ts 里的 forbidOnly / 2 次重试 / 单 worker
+  #   和放宽后的超时，与本地 `npm run test:e2e` 走同一份配置。
+  #   测试脚本失败时整条 Job 立即失败（质量门禁要卡住）。
+  #   Playwright 的 HTML 报告 / 截图 / trace 在脚本退出前已经落盘，artifacts 指向它们；
+  #   万一平台对失败任务不采集产物，把测试步骤改成「记下退出码 + exit /b 0」，
+  #   由同阶段一个 dependsOn 的门禁 Job 读标记文件决定成败即可。
+  # ----------------------------------------------------------------------------
+  - step: shell@agent
+    name: mobile-e2e-tests
+    displayName: 移动端 E2E · Playwright + Chromium
+    script: |-
+      set "ROOT=%CD%"
+      set "npm_config_cache=%ROOT%\.npm-cache"
+      rem Browsers must live inside the workspace: Gitee Go caches only accept
+      rem paths relative to the repo root, and the default location is under
+      rem %USERPROFILE%\AppData\Local\ms-playwright
+      set "PLAYWRIGHT_BROWSERS_PATH=%ROOT%\.playwright-browsers"
+      set "CI=true"
+      set "E2E_BACKEND=0"
+      echo ================================================================
+      echo  MOBILE E2E  install + chromium + playwright test
+      echo ================================================================
+      cd client || (echo [FAIL] CANNOT ENTER client & exit /b 1)
+      call npm ci --prefer-offline --no-audit --no-fund || (echo [FAIL] FRONTEND DEPENDENCY INSTALL FAILED - see log above & exit /b 1)
+      rem No --with-deps on Windows; that flag installs Linux system libs
+      call npx playwright install chromium || (echo [FAIL] CHROMIUM INSTALL FAILED - see log above & exit /b 1)
+      call npm run test:e2e:ci || (echo [FAIL] MOBILE E2E TESTS FAILED - see report above & exit /b 1)
+      echo === MOBILE E2E PASSED ===
+    gitClone: "true"
+    artifacts:
+    - name: playwright-report
+      path:
+      - client/playwright-report
+    - name: playwright-test-results
+      path:
+      - client/test-results
+    caches:
+    - .npm-cache
+    - .playwright-browsers
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
 - name: summary
   displayName: 汇总门禁
   strategy: naturally
@@ -152,8 +193,7 @@ stages:
   - step: shell@agent
     name: ci-summary
     displayName: 汇总 · 全部质量门禁通过
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
+
     script: |-
       echo ================================================================
       echo  CI SUMMARY - ALL QUALITY GATES PASSED
@@ -162,6 +202,7 @@ stages:
       echo  [OK] security : backend + frontend dependency audit
       echo  [OK] backend  : type-check + unit tests (coverage artifact)
       echo  [OK] frontend : unit tests + production build (dist artifact)
+      echo  [OK] e2e      : mobile E2E specs on chromium (report artifact)
       echo ================================================================
       echo  This stage only runs when every parallel job above succeeded.
       echo ================================================================

@@ -10,8 +10,9 @@
           <!-- 用 useRouter 跳转，不换成 <RouterLink>：设计稿上这是个按钮，
                换成链接要重新处理 .btn 的样式和语义（链接不该长成按钮） -->
           <button type="button" class="btn btn--ghost" @click="goAddProject">添加项目</button>
-          <!-- M1 未接后端，暂不绑定点击事件 -->
-          <button type="button" class="btn btn--primary">手动审查</button>
+          <button type="button" class="btn btn--primary" :disabled="reviewing" @click="handleReview">
+            {{ reviewing ? '审查中...' : '手动审查' }}
+          </button>
         </div>
       </div>
 
@@ -33,8 +34,12 @@
         <section class="block project-card">
           <header class="card-header">
             <h2 class="card-title">项目</h2>
-            <!-- M1 未接后端，暂不绑定点击事件 -->
-            <button type="button" class="card-action">打开项目列表</button>
+            <!-- 这一页本身就是项目列表，「打开项目列表」没有落点，改成刷新：
+                 页面上的数据（最后审查时间、热力图、节点）会随时间变旧，
+                 给一个手动重取的入口比再点一次侧栏菜单更直接 -->
+            <button type="button" class="card-action" :disabled="refreshing" @click="refreshAll">
+              {{ refreshing ? '刷新中...' : '刷新数据' }}
+            </button>
           </header>
           <div class="card-body">
             <!-- 四种状态互斥，按「加载 → 失败 → 空 → 表格」排优先级 -->
@@ -54,12 +59,21 @@
                 <div>最后审查</div>
               </div>
 
-              <div v-for="project in projects" :key="project.id" class="project-table-row">
+              <!-- 停用的项目整行降一档灰度（.project-table-row--disabled），
+                   名字后面再挂一个「已停用」小标签：只靠灰度在暖色屏幕上
+                   分不出是停用还是「这一行本来就淡」 -->
+              <div
+                v-for="project in projects"
+                :key="project.id"
+                class="project-table-row"
+                :class="{ 'project-table-row--disabled': project.enabled !== 1 }"
+              >
                 <div>
                   <!-- 项目名可点，进详情页（/projects/:id） -->
                   <button type="button" class="project-name" @click="goDetail(project.id)">
                     {{ project.name }}
                   </button>
+                  <span v-if="project.enabled !== 1" class="project-off-tag">已停用</span>
                   <!-- 第二行「分支 · 短 sha」。两个值来自同一条快照：
                        从来没审查过时只有分支，不补破折号——分支本身已经把
                        这一格填上了，再挂一个破折号像是本来该有 HEAD 却没采到
@@ -126,18 +140,17 @@
         <section class="block review-card">
           <header class="card-header">
             <h2 class="card-title">审查记录</h2>
-            <button type="button" class="card-action">全部记录</button>
+            <button type="button" class="card-action" @click="goReviews">全部记录</button>
           </header>
           <div class="card-body">
             <!-- 四种状态互斥，按「加载 → 失败 → 空 → 表格」排优先级，同项目卡片。
-                 数据源是 GET /api/projects/:id/snapshots（最近 5 条，见 script 的
-                 loadReviews）——不是 reviews 表：M1 还没写入 reviews，
-                 这一列说的是每次采集本身成没成 -->
-            <div v-if="reviewsLoading" class="project-state">加载中...</div>
-            <div v-else-if="reviewsError" class="project-state project-state--error">
-              {{ reviewsError }}
-            </div>
-            <div v-else-if="snapshots.length === 0" class="project-state">还没有审查记录</div>
+                 数据源和项目表格是同一个请求：GET /api/projects/overview 里的
+                 recent_reviews，列的是全部项目里最新的三条报告（reviews 行）。
+                 这里不再是「当前项目的快照列表」——判结论要读 ai_status，
+                 而它只在报告上，快照上没有 -->
+            <div v-if="loading" class="project-state">加载中...</div>
+            <div v-else-if="error" class="project-state project-state--error">{{ error }}</div>
+            <div v-else-if="reviewRows.length === 0" class="project-state">还没有审查记录</div>
 
             <!-- 表头行和数据行套用同一套列宽（$review-table-columns），
                  六列才会上下对齐 -->
@@ -155,24 +168,33 @@
               <div v-for="review in reviewRows" :key="review.id" class="review-table-row">
                 <div>{{ review.time }}</div>
                 <div>{{ review.project }}</div>
-                <div>{{ review.mode }}</div>
+                <!-- 触发方式只留文字，不加框；颜色沿用行文字的次色 -->
+                <div class="review-mode">{{ review.mode }}</div>
                 <div>
                   <span class="collect" :class="`collect--${review.collect}`">
                     <span class="collect-dot"></span>
                     {{ review.collectText }}
                   </span>
                 </div>
-                <div class="review-verdict">{{ review.verdict }}</div>
-                <!-- 失败原因摘要。两端都不显示（见 style 里的 .review-error），
-                     元素先留着。位置仍然要卡在「进度判断」之后、「操作」之前，
-                     不放到行尾：放到行尾的话最后一位就成了它，上面那条
-                     `> :last-child` 的 16px 右内边距会从操作列转到它身上——
-                     而桌面正是靠那条把操作按钮和卡片右边缘分开的 -->
-                <div v-if="review.error" class="review-error">{{ review.error }}</div>
+                <!-- 进度判断：只换文字颜色，不加底色（映射见 script 的 AI_STATUS_LEVEL）。
+                     表里已经有一列「采集」带圆点和颜色，结论再铺一块色块会过重；
+                     没评估过（或老库里的行为空）给破折号，不硬编一个状态 -->
+                <div class="review-verdict">
+                  <span
+                    v-if="review.aiStatus !== null"
+                    class="verdict"
+                    :class="`verdict--${review.aiType}`"
+                  >
+                    {{ review.aiStatus }}
+                  </span>
+                  <template v-else>—</template>
+                </div>
+                <!-- 操作列：采集成功进报告页，采集失败弹失败原因。
+                     两种形态由 review.action 决定，按钮本身只挂一个统一的 handler -->
                 <div>
-                  <!-- M1 未接后端，暂不绑定点击事件：success 要看的报告页、
-                       failed 要看的失败原因，两处都还没有落脚的地方 -->
-                  <button type="button" class="table-action">{{ review.action }}</button>
+                  <button type="button" class="table-action" @click="handleReviewAction(review)">
+                    {{ review.action }}
+                  </button>
                 </div>
               </div>
             </div>
@@ -186,6 +208,11 @@
         <section class="block todo-card">
           <header class="card-header">
             <h2 class="card-title">需要处理 · {{ reminders.length }}</h2>
+            <!-- 「全部提醒」跳提醒页（/projects/:id/reminder）。
+                 这张卡只列 pending，行内不可点——筛选、批量处理、
+                 已处理记录都在提醒页。按钮用 .card-action，
+                 和「全部记录」「查看计划」是同一套标题栏文字按钮 -->
+            <button type="button" class="card-action" @click="goReminders">全部提醒</button>
           </header>
           <div class="card-body">
             <!-- 四种状态互斥，按「加载 → 失败 → 空 → 列表」排优先级，同其他卡片。
@@ -226,7 +253,7 @@
         <section class="block node-card">
           <header class="card-header">
             <h2 class="card-title">本周节点</h2>
-            <button type="button" class="card-action">查看计划</button>
+            <button type="button" class="card-action" @click="goPlan">查看计划</button>
           </header>
           <div class="card-body">
             <!-- 四种状态互斥，按「加载 → 失败 → 空 → 时间线」排优先级，同项目卡片 -->
@@ -277,7 +304,6 @@
     <section class="block block--heatmap">
       <header class="card-header">
         <h2 class="card-title">近 14 天活动</h2>
-        <button type="button" class="card-action">查看审查记录</button>
       </header>
       <div class="card-body">
         <!-- 四种状态互斥，按「加载 → 失败 → 空 → 网格」排优先级，同其他卡片。
@@ -342,11 +368,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { showLoadingToast, showToast } from '@/utils/toast'
+import 'vant/es/toast/style/index'
+import { ApiError } from '@/api/error'
 import { getHeatmap, type HeatmapProject } from '@/api/heatmap'
 import { getMilestones, type Milestone } from '@/api/milestones'
-import { getProjectsOverview, type OverviewItem } from '@/api/projects'
+import { getProjectsOverview, type OverviewItem, type RecentReview } from '@/api/projects'
 import { getReminders, type Reminder } from '@/api/reminders'
-import { getSnapshots, type Snapshot } from '@/api/snapshots'
+import { runReview } from '@/api/snapshots'
 import { getTasks, type Task } from '@/api/tasks'
 import NoteTip from '@/components/common/NoteTip.vue'
 import { useProjectStore } from '@/stores/project'
@@ -372,6 +401,12 @@ function goDetail(id: number): void {
    完成率就得在这里再抄一份规则——和 stats 接口那份迟早对不上 */
 const projects = ref<OverviewItem[]>([])
 
+/* 「审查记录」卡片的数据，和项目表格出自同一个 overview 请求（最近三条全局报告）。
+   原先这里拉的是当前项目的快照列表，卡片只反映当前项目；现在列全部项目里
+   最新的报告——总览本来就是跨项目的页面，别处（侧栏）也没有「切到某个项目
+   才看得到最新审查」的说法 */
+const recentReviews = ref<RecentReview[]>([])
+
 /* loading / error 同时被副标题和项目表格使用，有意共用同一份状态，
    保证两处显示一致。不要为其中一处单独维护第二套状态 */
 const loading = ref(true)
@@ -379,10 +414,17 @@ const error = ref('')
 
 /* loading 初值给 true、不给 false：请求在 onMounted 里发，而组件挂载后
    到数据回来之前会先渲染一次。初值给 false 的话，那一次渲染会先闪一下
-   「还没有项目」再跳到表格 */
-onMounted(async () => {
+   「还没有项目」再跳到表格。
+   抽成函数而不是留在 onMounted 里：标题栏的「刷新数据」也要走同一条路径 */
+async function loadOverview(): Promise<void> {
+  loading.value = true
   try {
-    projects.value = await getProjectsOverview()
+    const data = await getProjectsOverview()
+    projects.value = data.projects
+    recentReviews.value = data.recent_reviews
+    /* 成功后清掉上一次的错误：不刷新的话，重试成功之后界面上还挂着
+       上一轮的错误文字 */
+    error.value = ''
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
        fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案，
@@ -393,6 +435,10 @@ onMounted(async () => {
        写成两句会有一条路径漏掉，界面上就永远停在「加载中...」 */
     loading.value = false
   }
+}
+
+onMounted(() => {
+  void loadOverview()
 })
 
 /* 副标题末尾那句「首次审查，暂无趋势」显不显示。
@@ -498,27 +544,7 @@ function zoneDateTime(
   }
 }
 
-/* ---------- 审查记录卡片：接 GET /api/projects/:id/snapshots ---------- */
-/* 只取最近 5 条：这一张是总览上的缩略，完整历史在 Git 审查页（那边取 10 条） */
-const REVIEW_LIMIT = 3
-
-/* 触发方式。快照表里没有这一列，reviews 表的 trigger_type 这一阶段也还没写入，
-   所以这里恒为「定时」是 M1 的占位。
-   注意它和当下的事实是矛盾的：M1 的审查只有「手动审查」一个入口，
-   产生的记录其实都是手动触发的。等 reviews 表写入了再换成真实值
-   ——Git 审查页对同一件事是留空显示破折号（见那边的 ReviewRow.trigger），
-   两页取舍不同是知道的账 */
-const REVIEW_MODE = '定时'
-
-const snapshots = ref<Snapshot[]>([])
-
-/* 和项目卡片、本周节点卡片各用一套状态，不共用：
-   三个请求是三条独立的失败路径，快照取不到不该把另外两张卡片一起变成错误文字。
-   loading 初值给 true、不给 false，理由同上面那个 loading
-   ——组件挂载后会先渲染一次，初值给 false 会闪一下「还没有审查记录」 */
-const reviewsLoading = ref(true)
-const reviewsError = ref('')
-
+/* ---------- 审查记录卡片：取 overview 的 recent_reviews ---------- */
 /* 「时间」列：今天只给 HH:mm，不是今天就带上日期（「10月13日 09:02」）。
 
    日期和「今天」都按**项目时区**算（铁律 9），和本周节点同一个口径。
@@ -572,65 +598,90 @@ const collectText: Record<string, string> = {
 /* 「采集」列的颜色档。非 success 一律按 failed 上色，含后端将来新增的状态 */
 type CollectLevel = 'success' | 'failed'
 
+/* 触发方式：reviews.trigger_type 是英文枚举，界面映射中文（铁律 10）。
+   feedback 是用户提交纠错后的重评——它也是一份新报告，会出现在最近三条里，
+   藏掉它会让卡片停在被修正前的旧结论上 */
+const triggerText: Record<string, string> = {
+  manual: '手动',
+  scheduled: '定时',
+  feedback: '反馈',
+}
+
+/* AI 结论 → 文字颜色档。键用的是后端 ai_status 的中文原值
+   （schema.ts 的 EVALUATION_STATUS），因为这一个字段本来就已经是给人看的
+   中文，再转一次英文枚举只是多一处会对不上的映射。
+   查不到键（后端将来加了新状态）时按 default 灰色显示原值，不硬塞进某一档 */
+type VerdictLevel = 'primary' | 'success' | 'warning' | 'danger' | 'default'
+
+const AI_STATUS_LEVEL: Record<string, VerdictLevel> = {
+  推进中: 'success',
+  存在风险: 'warning',
+  停滞: 'danger',
+  已完成: 'primary',
+  证据不足: 'default',
+  评估不可用: 'default',
+}
+
 interface ReviewRow {
-  /* 快照主键，用来当 v-for 的 key：时间可能重复（同一秒内连点两次审查），
-     不能拿它当标识 */
+  /* reviews 主键，用来当 v-for 的 key。不用快照 id：反馈重评会在同一条
+     快照上再插一份报告，两张行会撞 key */
   id: number
   time: string
-  /* 项目名。M1 只跑单项目，六列都指向同一个项目，值取 projects 列表里
-     id=1 那条；项目列表还没回来、或者没有这一条时给破折号，不填空串——
-     那一列是个独立的格子，空着看不出是「没有数据」还是这一列本来就留空 */
   project: string
+  /* 触发方式的中文（手动 / 定时 / 反馈），原值不认识时原样显示 */
   mode: string
   collect: CollectLevel
   collectText: string
-  /* 进度判断来自 reviews 表的 AI 评估，M3 才写入，这一阶段恒为破折号。
-     不写「未生成」这类文案：现在连评估都还没跑过，说「未生成」
-     像是本来该有一份却没生成 */
-  verdict: string
-  /* 采集失败的原因（snapshots.error_message），只在移动端的精简列里
-     以第二行显示（见 style 里那一档）。成功行给 null——那一行没有
-     「失败原因」可说，给空串会在行里多出一个空 div，
-     把「失败行才有第二行」这件事从样式问题变成结构问题 */
+  /* AI 结论原值；没评估过是 null，模板里换成破折号 */
+  aiStatus: string | null
+  aiType: VerdictLevel
+  /* 采集失败的原因，点「原因」时用 Toast 弹出来 */
   error: string | null
-  action: string
+  action: '报告' | '原因'
+  /* 点「报告」跳转用的快照 id（报告页地址 /report/:id 里是快照主键） */
+  snapshotId: number
 }
 
 const reviewRows = computed<ReviewRow[]>(() =>
-  snapshots.value.map((snapshot) => {
-    const at = parseUtc(snapshot.created_at)
+  recentReviews.value.map((review) => {
+    const at = parseUtc(review.created_at)
+
+    /* 时间按**这一行自己项目**的时区换算，不是当前选中项目的：
+       这张表现在是跨项目的，用当前项目的时区会把别的项目的时间算错几个小时
+       （同项目表格「最后审查」列的处理）。项目列表没回来时退回默认值 */
+    const timezone =
+      projects.value.find((item) => item.id === review.project_id)?.timezone || DEFAULT_TIMEZONE
+
     return {
-      id: snapshot.id,
-      time: at === null ? '—' : formatReviewTime(at, projectTimezone.value),
-      project: project.value?.name ?? '—',
-      mode: REVIEW_MODE,
-      collect: snapshot.status === 'success' ? 'success' : 'failed',
-      collectText: collectText[snapshot.status] ?? snapshot.status,
-      verdict: '—',
-      /* 判据和上面 collect 那一行同一处：只有 success 算采集成功，
-         其余一律算失败（前端不替后端保证只有这两个值）。
-         这样「标红的那一行」和「有第二行失败原因的那一行」永远是同一批——
-         两处各写各的判断，将来多出一种状态就会错开 */
-      error: snapshot.status === 'success' ? null : snapshot.error_message,
-      action: snapshot.status === 'failed' ? '原因' : '报告',
+      id: review.review_id,
+      time: at === null ? '—' : formatReviewTime(at, timezone),
+      project: review.project_name,
+      mode: triggerText[review.trigger_type] ?? review.trigger_type,
+      /* 只有 success 算采集成功，其余一律按失败上色（前端不替后端保证值域） */
+      collect: review.snapshot_status === 'success' ? 'success' : 'failed',
+      collectText: collectText[review.snapshot_status] ?? review.snapshot_status,
+      aiStatus: review.ai_status,
+      aiType: AI_STATUS_LEVEL[review.ai_status ?? ''] ?? 'default',
+      error: review.error_message,
+      action: review.snapshot_status === 'failed' ? '原因' : '报告',
+      snapshotId: review.snapshot_id,
     }
   }),
 )
 
-/* 快照和项目列表并发取，不互相等：项目名要等 projects 回来才有值，
-   但项目列表失败时这一列显示破折号，比整张表跟着变成错误文字要好 */
-async function loadReviews(): Promise<void> {
-  reviewsLoading.value = true
-  try {
-    snapshots.value = await getSnapshots(projectId.value, REVIEW_LIMIT)
-  } catch (err) {
-    /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
-       fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
-    reviewsError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    /* 放在 finally：成功和失败都要收掉加载态 */
-    reviewsLoading.value = false
+/* 操作列：采集成功进报告页；采集失败没有报告可看，把原因弹出来。
+   原因来自后端 COALESCE 过的 error_message（采集失败优先，其次是评估失败），
+   它可能是 null（老库的行），那时给一句兜底文案，不让 Toast 空着 */
+function handleReviewAction(review: ReviewRow): void {
+  if (review.action === '原因') {
+    showToast({
+      message: review.error ?? '本次采集失败，未记录原因',
+      className: 'overview-toast',
+    })
+    return
   }
+
+  router.push({ name: 'report-detail', params: { id: review.snapshotId } })
 }
 
 /* ---------- 需要处理卡片：接 GET /api/projects/:id/reminders ---------- */
@@ -652,6 +703,8 @@ async function loadReminders(): Promise<void> {
     /* 总览只关心待处理；已处理列表不进这张卡片。
        提醒已经落表，这里按 status 直接取 pending 列表 */
     reminders.value = (await getReminders(projectId.value, { status: 'pending' })).reminders
+    /* 成功后清掉上一次的错误，理由同 loadOverview */
+    remindersError.value = ''
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
        fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
@@ -794,10 +847,23 @@ const hiddenCount = computed(() => Math.max(nodes.value.length - MAX_WEEK_NODES,
    >10 条滚动区限高内部滚动、下方是固定的出口行（见 style 里的 .timeline--capped） */
 const hasMore = computed(() => hiddenCount.value > 0)
 
-/* 出口行整行跳计划页。写成具名函数而不是内联 @click="router.push(...)"，
-   理由同 goAddProject */
+/* 「查看计划」和出口行都跳计划页。写成具名函数而不是内联
+   @click="router.push(...)"，理由同 goAddProject */
 function goPlan(): void {
   router.push({ name: 'plan', params: { id: projectId.value } })
+}
+
+/* 「全部记录」跳审查历史页。该页挂在项目前缀下（/projects/:id/report），
+   地址里的 id 取当前选中的项目——这张卡片列的本来就是它的快照 */
+function goReviews(): void {
+  router.push({ name: 'report', params: { id: projectId.value } })
+}
+
+/* 「全部提醒」跳提醒页。同样挂在项目前缀下（/projects/:id/reminder），
+   没有跨项目的全局提醒页——reminders 按 project_id 存，
+   这条卡片列的也只是当前项目的那几条 */
+function goReminders(): void {
+  router.push({ name: 'reminder', params: { id: projectId.value } })
 }
 
 /* 两个接口并发取，各自回来各自赋值——谁先到都不影响结果 */
@@ -858,14 +924,78 @@ onMounted(() => {
   void loadHeatmap()
 })
 
-/* 当前项目变了，三张跟着项目走的卡片一起重取。
-   immediate 同时顶替原来三处 onMounted。
-   项目表格本身（getProjectsOverview）不在这里：它列的是所有项目，
-   和「当前选中哪个」无关；热力图同理，见上面的 onMounted */
+/* ---------- 「刷新数据」：把这一页的请求一起重取 ---------- */
+/* 五张卡片各自维护自己的 loading / error，这里不另起一套：按钮只管防重入，
+   卡片里的加载态仍然由各自的 load 函数负责。
+   项目表格和其余四张都重取——页面上的数本来是一体的，只刷一半会出现
+   「表格里是新的、审查记录还是旧的」这种自相矛盾的画面 */
+const refreshing = ref(false)
+
+async function refreshAll(): Promise<void> {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    /* 各 load 函数自己吞掉异常（失败由对应卡片显示错误态），
+       Promise.all 不会因为一个失败就跳过其余请求。
+       审查记录和项目表格是同一个请求，所以这里没有单独的 loadReviews */
+    await Promise.all([loadOverview(), loadReminders(), loadWeekNodes(), loadHeatmap()])
+  } finally {
+    refreshing.value = false
+  }
+}
+
+/* ---------- 手动审查 ---------- */
+/* 和 GitView 的「立即审查」同一个套路：采一遍仓库、落一条快照、触发 AI 评估，
+   整条链路几秒。在途时按钮禁用 + 全屏遮断点击，避免连点产生多条快照 */
+const reviewing = ref(false)
+
+async function handleReview(): Promise<void> {
+  if (reviewing.value) return
+  reviewing.value = true
+
+  const toast = showLoadingToast({
+    message: '正在审查当前项目，预计耗时几秒…',
+    duration: 0,
+    forbidClick: true,
+    className: 'overview-toast',
+  })
+
+  /* 结果文案先在 try 里定，等 finally 关掉 Loading 之后再统一弹：
+     Vant 的 Toast 默认单实例，先弹再 close 会把刚弹出来的提示一起收掉 */
+  let result = ''
+  try {
+    /* 采集失败也是 201 加一条新快照，Promise 照样 resolve，只有 status 说了算
+       （见 api/snapshots.ts）。失败的那条也要出现在审查记录里，所以照常重取 */
+    const snapshot = await runReview(projectId.value)
+    result = snapshot.status === 'success' ? '审查完成' : '审查完成，但仓库采集失败'
+    /* 快照、提醒、完成率、热力图都会变，整页重取——复用「刷新数据」那条路 */
+    await refreshAll()
+  } catch (err) {
+    /* 409：定时任务正在跑同一个项目（后端拦下的）。按状态码判，不比对文案——
+       后端改一个字，比对就静默失效 */
+    if (err instanceof ApiError && err.status === 409) {
+      result = '定时审查正在后台进行，请稍候刷新查看'
+    } else {
+      result = err instanceof Error ? err.message : String(err)
+    }
+  } finally {
+    /* duration 是 0，任何一条路径漏掉 close，带 forbidClick 的遮罩
+       就会一直盖在页面上 */
+    toast.close()
+    reviewing.value = false
+  }
+
+  showToast({ message: result, className: 'overview-toast' })
+}
+
+/* 当前项目变了，跟着项目走的两张卡片一起重取。
+   immediate 同时顶替原来两处 onMounted。
+   项目表格（getProjectsOverview）不在这里：它列的是所有项目，
+   和「当前选中哪个」无关；审查记录卡片现在也是全局最近三条报告，
+   同样无关；热力图同理，见上面的 onMounted */
 watch(
   projectId,
   () => {
-    void loadReviews()
     void loadReminders()
     void loadWeekNodes()
   },
@@ -1013,6 +1143,13 @@ $node-card-min-height: 145px;
     background: $color-primary;
     border: none;
   }
+
+  /* 「手动审查」在途时禁用：整条链路上按钮的文字和外观都在，
+     只是淡下去——淡一档比换成灰底更看得出「还是那颗按钮，暂时点不了」 */
+  &:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
 }
 
 /* ---------- 两栏区 ---------- */
@@ -1126,7 +1263,8 @@ $node-card-min-height: 145px;
 
 /* 标题栏右侧按钮、表格「操作」列的按钮：只有文字和指针，没有按钮外观。
    不复用 .btn——那是页面级按钮，带高度、边框和圆角。
-   「需要处理」卡片接上提醒接口后没有行内按钮了（提醒只读，点不了） */
+   「需要处理」卡片只有标题栏的「全部提醒」用这一档，
+   行内的提醒条目仍然不可点（处理动作都在提醒页里做） */
 .card-action,
 .table-action {
   padding: 0;
@@ -1138,6 +1276,13 @@ $node-card-min-height: 145px;
   background: transparent;
   border: none;
   cursor: pointer;
+
+  /* 「刷新数据」请求期间禁用，防止连点叠出几个并发的全量请求。
+     颜色换次色，让「暂时点不了」看得出来 */
+  &:disabled {
+    color: $color-text-disabled;
+    cursor: default;
+  }
 }
 
 /* ---------- 卡片内容区 ---------- */
@@ -1290,6 +1435,32 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
   }
 }
 
+/* 「已停用」小标签，跟在项目名后面。用次色描边 + 浅底，
+   和「判断」列的文字区分开：那一列是状态描述，这一格是提醒
+   「这个项目已经不在监控里了」 */
+.project-off-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: $color-text-secondary;
+  background: $color-bg-th;
+  border: 1px solid $color-border;
+  border-radius: 3px;
+  vertical-align: 1px;
+}
+
+/* 停用项目的整行灰度。只压文字色，不动背景和边框——
+   整行铺一块灰底会在表格里显得像「选中的行」。
+   百分比也跟着淡下去：它和项目名描述的是同一个项目，一边灰一边黑会割裂 */
+.project-table-row--disabled {
+  .project-name,
+  .progress-text {
+    color: $color-text-secondary;
+  }
+}
+
 /* 项目列第二行：「分支 · 短 sha」，小字灰色。
    两段同一个大小、同一个颜色——它们讲的是同一件事（当前在哪条线的哪个点），
    不再像上一版那样只显示分支。
@@ -1377,20 +1548,34 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
   display: none;
 }
 
-/* 「进度判断」列。AI 评估要 M3 才写入（见 script 的 reviewRows），
-   这一列现在恒为破折号。比同一行的其他文字再淡一档
-   ——一眼能看出这是「还没有值」而不是一个真的判断。
-   用 $color-text-disabled，不另配色值（同 GitView 的 .history-empty） */
+/* 「进度判断」列。没结论（没评估过、老库里的行为空）时是一个破折号，
+   用 $color-text-disabled —— 一眼能看出这格是「还没有值」而不是一个真的判断 */
 .review-verdict {
   color: $color-text-disabled;
 }
 
-/* 失败原因摘要：两端都不显示，桌面本来就不显示（它不占那六列网格的位置），
-   移动端的精简列里也不再铺它——失败行和成功行外观保持一致，
-   行里只有三格，不加第二行。模板里的 v-if 和 ReviewRow.error 暂时留着 */
-.review-error {
-  display: none;
+/* 结论只换文字颜色，不加底色。颜色档与 script 的 AI_STATUS_LEVEL 一一对应，
+   色值全部来自 variables.scss：和「采集」列的圆点用同一套语义色 */
+.verdict--success {
+  color: $color-success;
 }
+
+.verdict--warning {
+  color: $color-warning;
+}
+
+.verdict--danger {
+  color: $color-danger;
+}
+
+.verdict--primary {
+  color: $color-primary;
+}
+
+.verdict--default {
+  color: $color-text-secondary;
+}
+
 
 /* 卡片的三种非数据状态：加载中 / 请求失败 / 空。
    项目、审查记录、本周节点三张卡片共用——三处的位置、字号、颜色都一样，
@@ -1991,5 +2176,30 @@ $heatmap-visible-rows: 3;
        16px 右内边距落在隐藏的操作格上，不补的话文字顶到卡片右边缘 */
     padding-right: 16px;
   }
+}
+</style>
+
+<!-- Toast 是 teleport 到 body 上的，scoped 选择器够不着它，所以这一段不写 scoped。
+     外观和 GitView 的 .review-toast、提醒页的 .reminder-toast 一致：
+     白底、细边框、主文字色 -->
+<style lang="scss">
+@use '@/styles/variables' as *;
+
+.van-toast.overview-toast {
+  --van-toast-background: #{$color-bg-page};
+  --van-toast-text-color: #{$color-text-primary};
+  --van-toast-loading-icon-color: #{$color-primary};
+
+  width: max-content;
+  max-width: min(300px, calc(100vw - 48px));
+  min-height: 0;
+  padding: 16px 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: $color-text-primary;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
 }
 </style>

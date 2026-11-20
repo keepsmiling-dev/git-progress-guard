@@ -94,6 +94,20 @@ export function getSnapshots(projectId: number, limit?: number): Promise<Snapsho
   return request<Snapshot[]>(`${BASE_URL}/${projectId}/snapshots${query}`)
 }
 
+/* 单条快照接口的行：在列表形状上多一个项目时区。
+   弹窗里的采集时间 / 提交时间要按项目时区展示（铁律 9），
+   快照自己只存 UTC，没法凭空换算。老库里的项目可能没有时区，为 null */
+export interface SnapshotDetail extends Snapshot {
+  project_timezone: string | null
+}
+
+/* 按快照 id 取单条记录（报告页「原始快照」弹窗用）。
+   地址不带项目：报告页只有快照 id，和 GET /api/snapshots/:id/review 同一个理由。
+   快照不存在回 404，request 会抛 ApiError */
+export function getSnapshot(snapshotId: number): Promise<SnapshotDetail> {
+  return request<SnapshotDetail>(`${API_ORIGIN}/api/snapshots/${snapshotId}`)
+}
+
 /* 手动触发一次审查：后端采一遍仓库、落一条新快照、把这条快照返回。
    每次都新增一条，不会覆盖旧快照——历史列表要留痕。
 

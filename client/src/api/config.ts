@@ -5,4 +5,6 @@
    另一处照常编译照常跑，只是永远连不上——排查时先怀疑后端挂了，
    方向就歪了 */
 
-export const API_ORIGIN = 'http://localhost:3000'
+/* E2E 时由 Playwright 注入 VITE_API_ORIGIN，指向独立端口上的测试后端；
+   不设时仍连本地开发后端 3000 */
+export const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || 'http://localhost:3000'

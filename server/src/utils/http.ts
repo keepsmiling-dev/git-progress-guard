@@ -60,17 +60,22 @@ export function parseId(value: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null
 }
 
-/* 项目的三个字段。只取用得上的几列，不 SELECT *：
+/* 项目里各路由用得上的几列。不 SELECT *：
    这里只回答「项目在不在」，review 那条路径顺带要个 repo_path 去采集，
-   报告接口要个 name 放进响应（副标题显示「项目 · 审查方式 · 生成时间」），
-   多取的列没人读，改表时还得跟着看 */
+   报告接口要 name（副标题显示「项目 · 审查方式 · 生成时间」）和 timezone
+   （界面上的时间按项目时区展示，铁律 9），多取的列没人读，改表时还得跟着看。
+
+   timezone 可能为 NULL（老库的行），调用方退回浏览器本地时区 */
 export interface ProjectRef {
   id: number
   name: string
   repo_path: string
+  timezone: string | null
 }
 
-export const selectProjectById = db.prepare('SELECT id, name, repo_path FROM projects WHERE id = ?')
+export const selectProjectById = db.prepare(
+  'SELECT id, name, repo_path, timezone FROM projects WHERE id = ?',
+)
 
 /* 项目不存在就回 404 并返回 null，调用方写成：
 

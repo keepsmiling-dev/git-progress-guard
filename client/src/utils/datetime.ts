@@ -26,6 +26,57 @@ export function parseUtc(value: string): Date | null {
   return Number.isNaN(ms) ? null : new Date(ms)
 }
 
+/* git 输出的提交时刻文本转成 Date。两种格式都认：
+   - '2026-11-03 11:50:13 +0800'（`git log --date=iso`）
+   - '2026-11-03T11:50:13+08:00'（for-each-ref 的 iso-strict，只差一个冒号）
+   显式拆字段再 Date.UTC 组装，不交给 Date.parse 的宽松解析：这个格式
+   不是严格 ISO 8601，能不能认取决于 JS 引擎的兼容分支。
+   偏移的含义是「本地时间 − UTC」，所以组装出的毫秒数要减掉偏移。
+   乱格式返回 null，由调用方降级显示 */
+export function parseGitDate(text: string): Date | null {
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*([+-])(\d{2}):?(\d{2})$/.exec(
+      text.trim(),
+    )
+  if (!match) return null
+
+  const [
+    ,
+    year = '',
+    month = '',
+    day = '',
+    hour = '',
+    minute = '',
+    second = '',
+    sign = '+',
+    offsetHour = '',
+    offsetMinute = '',
+  ] = match
+
+  const offsetMinutes = (Number(offsetHour) * 60 + Number(offsetMinute)) * (sign === '-' ? -1 : 1)
+  const ms =
+    Date.UTC(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hour),
+      Number(minute),
+      Number(second),
+    ) -
+    offsetMinutes * 60_000
+
+  const date = new Date(ms)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+/* 某个时刻在指定时区里的 'YYYY-MM-DD HH:mm'。
+   timeZone 传 undefined 时按浏览器本地时区显示（没有项目时区可用的兜底） */
+export function formatDateTimeIn(date: Date, timeZone: string | undefined): string {
+  const parts = zoneDateTime(date, timeZone)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)} ${pad(parts.hour)}:${pad(parts.minute)}`
+}
+
 /* 某个时刻在指定时区里的年月日时分。
    timeZone 允许 undefined：计划页的时间线在项目数据回来之前没有时区可传，
    这种时候按浏览器本地时区算——传 undefined 给 Intl 就是这个效果，

@@ -12,8 +12,6 @@
       <section class="block milestone-card">
         <header class="card-header">
           <h2 class="card-title">当前里程碑</h2>
-          <!-- M1 未接后端，暂不绑定点击事件 -->
-          <button type="button" class="card-action">完整计划</button>
         </header>
 
         <!-- 四种状态互斥，按「加载 → 失败 → 空 → 内容」排优先级。
@@ -64,8 +62,6 @@
       <section class="block task-card">
         <header class="card-header">
           <h2 class="card-title">当前里程碑的任务</h2>
-          <!-- M1 未接后端，暂不绑定点击事件 -->
-          <button type="button" class="card-action">全部任务</button>
         </header>
 
         <!-- 五种状态互斥，按「加载 → 失败 → 空 → 内容」排优先级（同上，
@@ -142,8 +138,8 @@
       <section class="block review-card">
         <header class="card-header">
           <h2 class="card-title">本次审查</h2>
-          <!-- M1 未接后端，暂不绑定点击事件 -->
-          <button type="button" class="card-action">证据详情</button>
+          <!-- 不跳页：整份证据和风险从右侧抽屉里看（数据和卡片上那两条同源） -->
+          <button type="button" class="card-action" @click="openEvidence">证据详情</button>
         </header>
 
         <!-- 上半部分（状态行 + 凝练正文）接最新一份报告的 AI 结论；
@@ -176,7 +172,7 @@
             <p class="review-summary">{{ conciseText }}</p>
 
             <!-- 证据列表。铁律 6：每条事实结论都要能指向任务、里程碑、提交或快照。
-                 只渲染前两条（设计稿的极简版式），全量点「证据详情」去报告页看。
+                 只渲染前两条（设计稿的极简版式），全量点「证据详情」在抽屉里看。
 
                  第一行是「指的是哪条记录」——按 source_id 查本地任务 / 里程碑拼，
                  不用模型写的 content：那是「这段证据说明了什么」，不是记录名。
@@ -190,7 +186,9 @@
                     {{ line.title }}
                   </span>
                 </div>
-                <p v-if="line.subtext !== null" class="evidence-subtext">{{ line.subtext }}</p>
+                <p v-if="line.cardSubtext !== null" class="evidence-subtext">
+                  {{ line.cardSubtext }}
+                </p>
               </div>
             </div>
 
@@ -207,8 +205,8 @@
       <section class="block git-card">
         <header class="card-header">
           <h2 class="card-title">Git 状态</h2>
-          <!-- M1 未接后端，暂不绑定点击事件 -->
-          <button type="button" class="card-action">查看仓库状态</button>
+          <!-- 跳 Git 审查页（/projects/:id/git），那边有提交趋势和工作区明细 -->
+          <button type="button" class="card-action" @click="goGit">查看仓库状态</button>
         </header>
 
         <div class="card-body">
@@ -229,16 +227,101 @@
         </div>
       </section>
     </aside>
+
+    <!-- ---------- 证据详情抽屉 ---------- -->
+    <!-- 「证据详情」按钮打开它，不跳页：卡片上只预览两条证据，全量在这里看。
+         数据就是本页已拿到的 review，不再发请求——报告落库后不再变化
+         （反馈重评是另起一份新报告，不是改这一行）。
+
+         从右侧滑出、占满高度：桌面下是抽屉，窄屏下宽度取 min(480px, 100vw)，
+         自然变成一整屏的面板，不用另写一套 -->
+    <van-popup
+      v-model:show="evidenceOpen"
+      position="right"
+      round
+      class="evidence-popup"
+      :style="{ width: 'min(480px, 100vw)', height: '100%' }"
+    >
+      <div class="evidence-panel">
+        <header class="evidence-panel-header">
+          <div>
+            <h2 class="evidence-panel-title">本次审查证据</h2>
+            <!-- 结论原样展示（后端给的中文），和卡片顶部那个大字是同一个值 -->
+            <p v-if="review !== null" class="evidence-panel-subtitle">
+              {{ review.ai_status ?? '暂无评估' }}
+            </p>
+          </div>
+          <button type="button" class="evidence-panel-close" @click="evidenceOpen = false">
+            关闭
+          </button>
+        </header>
+
+        <div class="evidence-panel-body">
+          <!-- 三态和卡片里那一路一致：抽屉可能在数据回来之前就被点开 -->
+          <div v-if="reviewLoading" class="card-state">加载中...</div>
+          <div v-else-if="reviewError" class="card-state card-state--error">{{ reviewError }}</div>
+          <div v-else-if="review === null" class="card-state">还没有审查记录。</div>
+
+          <template v-else>
+            <!-- 证据：一条一行，第一行指向哪条记录，下面依次是它说明了什么、
+                 以及后端拼的元信息（完成人 / 提交作者） -->
+            <section class="panel-section">
+              <h3 class="panel-section-title">
+                证据<span class="panel-count">{{ allEvidenceLines.length }}</span>
+              </h3>
+
+              <div v-if="allEvidenceLines.length === 0" class="panel-empty">
+                本次审查没有记录证据。
+              </div>
+              <ul v-else class="panel-list">
+                <li v-for="line in allEvidenceLines" :key="line.key" class="panel-item">
+                  <div class="panel-item-head">
+                    <span class="evidence-dot" :class="`evidence-dot--${line.tone}`"></span>
+                    <span class="panel-item-title" :class="{ 'evidence-main--mono': line.mono }">
+                      {{ line.title }}
+                    </span>
+                    <span class="panel-item-label">{{ line.label }}</span>
+                  </div>
+                  <p v-if="line.content !== null" class="panel-item-content">{{ line.content }}</p>
+                  <p v-if="line.meta !== null" class="panel-item-meta">{{ line.meta }}</p>
+                </li>
+              </ul>
+            </section>
+
+            <!-- 风险：风险名 + 触发依据。严重度不展示（同报告详情页，2026-10-26） -->
+            <section class="panel-section">
+              <h3 class="panel-section-title">
+                风险<span class="panel-count">{{ riskLines.length }}</span>
+              </h3>
+
+              <div v-if="riskLines.length === 0" class="panel-empty">本次审查未记录风险。</div>
+              <ul v-else class="panel-list">
+                <li v-for="risk in riskLines" :key="risk.key" class="panel-item">
+                  <div class="panel-item-head">
+                    <span class="panel-risk-dot"></span>
+                    <span class="panel-item-title">{{ risk.description }}</span>
+                  </div>
+                  <p v-if="risk.trigger !== ''" class="panel-item-content">{{ risk.trigger }}</p>
+                </li>
+              </ul>
+            </section>
+          </template>
+        </div>
+      </div>
+    </van-popup>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { Popup as VanPopup } from 'vant'
 import type { Milestone } from '@/api/milestones'
 import type { Task } from '@/api/tasks'
 import type { Snapshot } from '@/api/snapshots'
-import type { Review } from '@/api/reviews'
+import type { Review, ReviewRisk } from '@/api/reviews'
+/* 样式按需引入（同 MainLayout 的 tabbar）：popup 的入口会连带引入 overlay */
+import 'vant/es/popup/style/index'
 
 /* 数据与三态都由 DetailView 传进来。三个接口各自加载，
    各自显示自己的加载中 / 失败，一个挂了不会盖掉另外两块 */
@@ -268,6 +351,18 @@ const router = useRouter()
 /* 出口行「查看全部」跳计划页 */
 function goPlan(): void {
   router.push({ name: 'plan', params: { id: props.projectId } })
+}
+
+/* Git 状态卡片右上角「查看仓库状态」跳 Git 审查页 */
+function goGit(): void {
+  router.push({ name: 'git', params: { id: props.projectId } })
+}
+
+/* 证据详情抽屉。开关只是界面状态，不进 store，也不跳页 */
+const evidenceOpen = ref(false)
+
+function openEvidence(): void {
+  evidenceOpen.value = true
 }
 
 /* ---------- 时间显示 ---------- */
@@ -360,7 +455,7 @@ const conciseText = computed(
 
 /* ---------- 本次审查卡片：证据列表 ---------- */
 /* 设计稿只放两条证据，多了这张卡片就装不下、也不再是「一眼扫过」的东西。
-   全量留给报告页（标题栏那个「证据详情」按钮） */
+   全量留给标题栏那个「证据详情」抽屉（数据和这里同源） */
 const EVIDENCE_PREVIEW_COUNT = 2
 
 interface EvidenceLine {
@@ -371,8 +466,16 @@ interface EvidenceLine {
   title: string
   /* 提交 hash 用等宽字体 */
   mono: boolean
-  /* 第二行小字；null 表示这条记录没有可说的元信息，整行不渲染 */
-  subtext: string | null
+  /* 来源类别（计划记录 / Git 提交 / 计划快照 / 用户纠错），抽屉里当小标签 */
+  label: string
+  /* 模型写的「这条证据说明了什么」。与标题重复（查不到记录名时标题就是
+     原文）或为空时为 null，抽屉里整行不渲染 */
+  content: string | null
+  /* 卡片第二行小字。提交那条换成「提交内容，时间」；其余就是后端拼的
+     元信息。null 表示没有可说的，整行不渲染 */
+  cardSubtext: string | null
+  /* 后端拼的元信息原文（完成人 / 提交作者 + 时间），抽屉里单独一行 */
+  meta: string | null
 }
 
 /* 提交那条的副文本要拼成「提交内容，今天 08:34」。后端给的 subtext 形如
@@ -396,22 +499,39 @@ function truncateCommitText(text: string): string {
   return chars.length > COMMIT_TEXT_MAX ? `${chars.slice(0, COMMIT_TEXT_MAX).join('')}…` : text
 }
 
-/* 前两条证据 → 两行展示。规则：
+/* 来源类别，和 ReportTab / 报告详情页同一套前缀映射 */
+const EVIDENCE_LABEL: Record<string, string> = {
+  task: '计划记录',
+  milestone: '计划记录',
+  commit: 'Git 提交',
+  snapshot: '计划快照',
+  correction: '用户纠错',
+}
+
+function evidenceLabel(sourceId: string): string {
+  const sep = sourceId.indexOf(':')
+  const prefix = sep === -1 ? sourceId : sourceId.slice(0, sep)
+  return EVIDENCE_LABEL[prefix] ?? '其他记录'
+}
+
+/* 全量证据 → 行。卡片上只渲染前两条（evidenceLines 再切一刀），
+   抽屉里用全量。规则：
    - task:ID：标题查本地任务列表拼「任务 #24 已完成」；副文本直接用后端
      拼好的 subtext（完成人 / 完成时间），没有就不渲染第二行
-   - commit:hash：标题是短 hash；副文本是「提交内容，时间」，时间从 subtext
+   - commit:hash：标题是短 hash；卡片副文本是「提交内容，时间」，时间从 subtext
      里取，取不到就只显示内容
    - 里程碑 / 快照 / 纠错：标题退回模型原文 content，副文本照用 subtext
      这两类不是设计稿里的高频形态，不值得为它们再设计一套标题 */
-const evidenceLines = computed<EvidenceLine[]>(() => {
+const allEvidenceLines = computed<EvidenceLine[]>(() => {
   const items = props.review?.evidence ?? []
 
-  return items.slice(0, EVIDENCE_PREVIEW_COUNT).map((item, index) => {
+  return items.map((item, index) => {
     const sep = item.source_id.indexOf(':')
     const prefix = sep === -1 ? '' : item.source_id.slice(0, sep)
     const value = sep === -1 ? item.source_id : item.source_id.slice(sep + 1)
-    const subtext = typeof item.subtext === 'string' && item.subtext !== '' ? item.subtext : null
+    const meta = typeof item.subtext === 'string' && item.subtext !== '' ? item.subtext : null
     const key = `${item.source_id}:${index}`
+    const label = evidenceLabel(item.source_id)
 
     if (prefix === 'task') {
       const id = Number(value)
@@ -424,19 +544,25 @@ const evidenceLines = computed<EvidenceLine[]>(() => {
         /* 任务还没加载完、或加载失败时只显示编号，不猜状态 */
         title: task === undefined ? `任务 #${value}` : `任务 #${value} ${statusLabel(task.status)}`,
         mono: false,
-        subtext,
+        label,
+        content: item.content,
+        cardSubtext: meta,
+        meta,
       }
     }
 
     if (prefix === 'commit') {
-      const time = takeTime(subtext)
+      const time = takeTime(meta)
       const text = truncateCommitText(item.content)
       return {
         key,
         tone: 'neutral',
         title: value.slice(0, 7),
         mono: true,
-        subtext: time === null ? text : `${text}，${time}`,
+        label,
+        content: item.content,
+        cardSubtext: time === null ? text : `${text}，${time}`,
+        meta,
       }
     }
 
@@ -451,13 +577,49 @@ const evidenceLines = computed<EvidenceLine[]>(() => {
             ? `里程碑 #${value}`
             : `里程碑 #${value} ${statusLabel(milestone.status)}`,
         mono: false,
-        subtext,
+        label,
+        content: item.content,
+        cardSubtext: meta,
+        meta,
       }
     }
 
-    return { key, tone: 'neutral', title: item.content, mono: false, subtext }
+    /* 快照 / 纠错 / 认不出的前缀：标题就是模型原文，正文不再重复说一遍 */
+    return {
+      key,
+      tone: 'neutral',
+      title: item.content,
+      mono: false,
+      label,
+      content: null,
+      cardSubtext: meta,
+      meta,
+    }
   })
 })
+
+/* 卡片上只取前两条（见 EVIDENCE_PREVIEW_COUNT） */
+const evidenceLines = computed(() => allEvidenceLines.value.slice(0, EVIDENCE_PREVIEW_COUNT))
+
+/* ---------- 证据详情抽屉：风险 ---------- */
+/* 风险和证据同源（同一条 review），只在抽屉里展示。
+   严重度不展示（同报告详情页，2026-10-26 起） */
+interface RiskLine {
+  key: string
+  description: string
+  trigger: string
+}
+
+/* description 是这一行的主句，没有它整条风险没法读，直接跳过 */
+const riskLines = computed<RiskLine[]>(() =>
+  (props.review?.risks ?? [])
+    .filter((risk: ReviewRisk) => risk.description !== '')
+    .map((risk, index) => ({
+      key: `${index}`,
+      description: risk.description,
+      trigger: risk.trigger ?? '',
+    })),
+)
 
 /* ---------- 当前里程碑 ---------- */
 /* 里程碑列表里第一个还没完成的。列表按 id 升序（后端 ORDER BY id ASC），
@@ -1244,6 +1406,179 @@ $task-table-max-height: 320px;
 .git-value {
   flex: 0 0 auto;
   color: $color-text-primary;
+}
+
+/* ---------- 证据详情抽屉 ---------- */
+/* 宽度和高度由模板行内样式给（min(480px, 100vw) / 100%），这里只管排布：
+   抽屉自己不滚，标题栏钉住，滚动交给 .evidence-panel-body。
+   overflow: hidden 同时兜住圆角（popup 默认 overflow-y: auto） */
+.evidence-popup {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.evidence-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  /* flex 项默认最小高度是内容高度，不写 0 的话 body 的 overflow 不生效 */
+  min-height: 0;
+}
+
+.evidence-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid $color-border;
+}
+
+.evidence-panel-title {
+  /* h2 默认有 margin */
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: $color-text-primary;
+}
+
+/* 结论：和卡片顶部那个大字同源，抽屉里当副标题 */
+.evidence-panel-subtitle {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: $color-text-secondary;
+}
+
+.evidence-panel-close {
+  flex: 0 0 auto;
+  /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节）：上下留出可点区域，
+     文字本身右对齐，视觉上仍贴着右上角 */
+  padding: 11px 0 11px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  /* button 默认用系统 UI 字体，中文会跟页面其他文字不一致 */
+  font-family: inherit;
+  color: $color-primary;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.evidence-panel-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 20px 24px;
+  overflow-y: auto;
+}
+
+.panel-section {
+  margin-top: 20px;
+}
+
+.panel-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: $color-text-secondary;
+}
+
+/* 条数：浅灰底小药丸。和标题区分开，不当成标题的一部分 */
+.panel-count {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 18px;
+  color: $color-text-secondary;
+  background: $color-hover-bg;
+  border-radius: 9px;
+}
+
+.panel-empty {
+  padding: 12px 0;
+  font-size: 12px;
+  color: $color-text-secondary;
+}
+
+/* 列表。上边框和条目之间的分割线用伪元素画（同卡片里的 .evidence），
+   不用 border-top：每条都带 border 会让间距不等 */
+.panel-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid $color-border;
+}
+
+.panel-item {
+  position: relative;
+  padding: 12px 0;
+
+  & + &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 1px;
+    background: $color-border;
+  }
+}
+
+.panel-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: $color-text-primary;
+}
+
+/* 标题可以换行：抽屉里空间足够，不像卡片那样单行截断 */
+.panel-item-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 来源类别标签，贴在行尾 */
+.panel-item-label {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 18px;
+  color: $color-text-secondary;
+  background: $color-hover-bg;
+  border-radius: 4px;
+}
+
+/* 正文 / 元信息。左边距 12px = 圆点 6px + 间距 6px，和上一行文字左边缘对齐 */
+.panel-item-content {
+  margin: 4px 0 0 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: $color-text-regular;
+}
+
+.panel-item-meta {
+  margin: 2px 0 0 12px;
+  font-size: 12px;
+  color: $color-text-secondary;
+}
+
+/* 风险条目前面的圆点：红色，和证据的绿 / 灰点区分开 */
+.panel-risk-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: $color-danger;
 }
 
 /* ---------- 窄屏（≤ $breakpoint-lg）：放弃「两栏并排 + 卡片内滚动」 ---------- */

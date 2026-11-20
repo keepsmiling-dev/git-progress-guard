@@ -32,7 +32,9 @@
             :class="{ 'repo-item--active': project.id === currentProjectId }"
             @click="openProject(project.id)"
           >
-            <span class="repo-dot"></span>
+            <!-- 停用项目的状态点变灰：绿点代表「正在监控」，
+                 项目停了还亮着绿点会和详情页的「已停用」自相矛盾 -->
+            <span class="repo-dot" :class="{ 'repo-dot--disabled': project.enabled !== 1 }"></span>
             <span class="repo-name">{{ project.name }}</span>
           </div>
 
@@ -365,6 +367,12 @@ const today = new Date().toLocaleDateString('zh-CN')
   height: 8px;
   background: $color-repo-dot;
   border-radius: 2px;
+
+  /* 停用项目：绿点换灰点。用 text-disabled 这一档最浅的灰——
+     停用是「不工作了」，但项目还在列表里，不能淡到看不见 */
+  &--disabled {
+    background: $color-text-disabled;
+  }
 }
 
 /* 空态 / 加载失败。它不是可点项，不占 44px 触控行高 */

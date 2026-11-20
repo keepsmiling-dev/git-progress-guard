@@ -77,72 +77,22 @@
       <!-- ========== 左栏 ========== -->
       <div class="left-column">
         <!-- ---------- 定时审查 ---------- -->
+        <!-- 字段本身抽到了 components/schedule/ScheduleConfigFields.vue，
+             和 Git 审查页的配置弹窗是同一个组件。卡片外观、保存方式都不变：
+             这一页仍然是「保存更改」一次提交定时配置和提醒阈值 -->
         <section class="block scheduled-review-card">
           <header class="card-header">
             <h2 class="card-title">定时审查</h2>
           </header>
 
           <div class="card-body">
-            <!-- 频率和执行时间并排：两者是同一次定时设置的两个参数
-                 （什么节奏、几点跑），并排读起来是一句话。
-                 左右各占一半，不按内容宽窄分——两个控件的宽度不齐
-                 会让下一行的「项目时区」看起来是另一种字段 -->
-            <div class="field-row">
-              <div class="field">
-                <label class="field-label" for="settings-frequency">频率</label>
-                <select id="settings-frequency" v-model="frequency" class="field-control">
-                  <option
-                    v-for="option in frequencyChoices"
-                    :key="option.value"
-                    :value="option.value"
-                  >
-                    {{ option.label }}
-                  </option>
-                </select>
-              </div>
-
-              <div class="field">
-                <label class="field-label" for="settings-run-time">执行时间</label>
-                <!-- 用浏览器原生的时间选择器：它只产 00:00–23:59 的合法值
-                     （或空串），不可能输入 09:66，也就不需要正则校验和错误提示。
-                     外观靠下面的样式和旁边的下拉框对齐 -->
-                <input
-                  id="settings-run-time"
-                  v-model="runTime"
-                  class="field-control"
-                  type="time"
-                  :disabled="frequency === 'custom'"
-                />
-              </div>
-            </div>
-
-            <!-- 项目时区独占一行：它的取值是「城市 · UTC+08:00」这种长串，
-                 和旁边挤一半会截断。
-                 时区跟着项目走，这一页只展示、不提供修改 -->
-            <div class="field">
-              <label class="field-label" for="settings-timezone">项目时区</label>
-              <select id="settings-timezone" class="field-control" disabled>
-                <option>{{ timezoneText }}</option>
-              </select>
-            </div>
-
-            <!-- 开关类字段是横排：左边 label + 小字说明，右边开关。
-                 两段文字是一组的（后者在解释前者），所以包成一个 .field-text -->
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">启用定时审查</div>
-                <div class="field-hint">应用运行时按计划执行</div>
-              </div>
-              <van-switch v-model="scheduleEnabled" />
-            </div>
-
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">错过时补跑一次</div>
-                <div class="field-hint">应用关闭或电脑休眠后，在下次启动时执行</div>
-              </div>
-              <van-switch :model-value="catchUpEnabled" />
-            </div>
+            <ScheduleConfigFields
+              v-model:enabled="scheduleEnabled"
+              v-model:frequency="frequency"
+              v-model:time="runTime"
+              :custom="customCron"
+              :timezone="timezone"
+            />
           </div>
         </section>
 
@@ -202,61 +152,16 @@
       <!-- ========== 右栏 ========== -->
       <aside class="right-column">
         <!-- ---------- AI 数据范围 ---------- -->
+        <!-- 字段本身抽到了 components/data-scope/AiDataScopeFields.vue，
+             和报告页的配置弹窗是同一个组件。卡片外观、位置都不变：
+             这一页仍然是「保存更改」一次提交定时配置、提醒阈值和数据范围 -->
         <section class="block ai-data-range-card">
           <header class="card-header">
             <h2 class="card-title">AI 数据范围</h2>
           </header>
 
           <div class="card-body">
-            <!-- 独占一行，理由同项目时区：取值是长串 -->
-            <div class="field">
-              <label class="field-label" for="settings-api-mode">服务方式</label>
-              <select id="settings-api-mode" class="field-control">
-                <option
-                  v-for="option in apiModeOptions"
-                  :key="option"
-                  :selected="option === apiMode"
-                >
-                  {{ option }}
-                </option>
-              </select>
-            </div>
-
-            <!-- 四行开关是这一页最需要交代清楚的一处：它们决定哪些数据会离开本机
-                 （铁律 8）。所以每一行都配了小字说明，而不是只留一个开关标签——
-                 关着的两项写的是「默认不发送」「默认不连接远端」，
-                 说的是默认值，不是当前被谁改过 -->
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">任务与里程碑</div>
-                <div class="field-hint">用于对照计划与完成标准</div>
-              </div>
-              <van-switch :model-value="shareTasks" />
-            </div>
-
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">Git 元数据和文件名</div>
-                <div class="field-hint">提交 ID、时间、文件名与变更统计</div>
-              </div>
-              <van-switch :model-value="shareGitMeta" />
-            </div>
-
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">完整代码内容</div>
-                <div class="field-hint">默认不发送</div>
-              </div>
-              <van-switch :model-value="shareCode" />
-            </div>
-
-            <div class="field field--switch">
-              <div class="field-text">
-                <div class="field-label">远端仓库状态</div>
-                <div class="field-hint">默认不连接远端</div>
-              </div>
-              <van-switch :model-value="shareRemote" />
-            </div>
+            <AiDataScopeFields v-model="aiDataScope" />
           </div>
         </section>
 
@@ -443,13 +348,22 @@ import 'vant/es/switch/style/index'
 import 'vant/es/toast/style/index'
 import { getProjects, updateProject } from '@/api/projects'
 import {
+  DEFAULT_AI_DATA_SCOPE,
+  toAiDataScope,
+  toAiDataScopePatch,
+  type AiDataScope,
+} from '@/api/dataScope'
+import AiDataScopeFields from '@/components/data-scope/AiDataScopeFields.vue'
+import {
   deleteCredential,
   getCredentials,
   saveCredential,
   type PlatformCredential,
   type PlatformId,
 } from '@/api/settings'
+import ScheduleConfigFields from '@/components/schedule/ScheduleConfigFields.vue'
 import { useProjectStore } from '@/stores/project'
+import { buildCron, toFormState, type FrequencyKey } from '@/utils/cron'
 
 /* ---------- Tab ---------- */
 /* Tab 名用英文标识符存、中文放 label，界面只展示 label
@@ -509,35 +423,10 @@ function selectTab(name: TabName): void {
 const projectStore = useProjectStore()
 const projectId = computed(() => Number(route.params.id) || projectStore.currentProjectId)
 
-/* 和 projects.cron_expression 的列默认值一致。列允许 NULL，
-   调用方也允许传空，这里兜住 */
-const DEFAULT_CRON_EXPRESSION = '0 9 * * 1-5'
-
 /* ---------- 定时审查（GET / PUT /api/projects/:id） ---------- */
-
-/* 三个频率选项。中文 label、英文标识符、cron 的星期字段写在一处：
-   下拉选项、拼 cron、把库里的 cron 拆回表单，三处都从这张表读，
-   加一个频率只改这里，不会出现「拼的时候用 1，拆的时候不认 1」 */
-const FREQUENCIES = [
-  { value: 'weekdays', label: '每个工作日', dayOfWeek: '1-5' },
-  { value: 'daily', label: '每天', dayOfWeek: '*' },
-  { value: 'weekly', label: '每周（周一）', dayOfWeek: '1' },
-] as const
-
-type FrequencyValue = (typeof FREQUENCIES)[number]['value']
-
-/* custom：库里存的是这三种之外的自定义表达式，原样保留不覆盖 */
-type FrequencyKey = FrequencyValue | 'custom'
-
-interface FrequencyOption {
-  value: FrequencyKey
-  label: string
-}
-
-const frequencyOptions: FrequencyOption[] = FREQUENCIES.map(({ value, label }) => ({
-  value,
-  label,
-}))
+/* 字段组件和 Git 审查页的配置弹窗是同一个（ScheduleConfigFields），
+   cron 的拼 / 拆在 utils/cron 里，两处不各写一套。
+   这一页仍然是整页「保存更改」一次提交定时配置和提醒阈值 */
 
 const projectName = ref('')
 /* 界面开关是 boolean，库里是 0 / 1（SQLite 没有布尔类型），
@@ -550,12 +439,29 @@ const timezone = ref('')
    避免这一页把一个界面表达不了的 cron 悄悄改成某个预设频率 */
 const customCron = ref('')
 
+/* 频率 + 执行时间最终只对应一个 cron 表达式，保存的就是它。
+   时间留空时是空串，保存时据此拦下（原生时间框不会给出非法值） */
+const cronExpression = computed(() => buildCron(runTime.value, frequency.value, customCron.value))
+
+/* 把接口返回的表达式写进表单状态。拆的规则在 utils/cron 的 toFormState，
+   和弹窗读到同一份 cron 时得到同一组控件值 */
+function applyExpression(value: string | null): void {
+  const form = toFormState(value)
+  frequency.value = form.frequency
+  runTime.value = form.time
+  customCron.value = form.custom
+}
+
 /* 提醒阈值（GET / PUT /api/projects/:id）。
    数字框清空时 v-model.number 给回空串而不是数字，所以类型是 number | string，
    保存前统一走 parseDays 校验 */
 const milestoneReminderDays = ref<number | string>(7)
 const taskStaleDays = ref<number | string>(5)
 const reviewFailedReminder = ref(true)
+
+/* AI 数据范围（FR-10）。字段抽到了 components/data-scope/AiDataScopeFields，
+   这里只保留受控状态；读写映射在 api/dataScope.ts，和报告页弹窗共用 */
+const aiDataScope = ref<AiDataScope>({ ...DEFAULT_AI_DATA_SCOPE })
 
 /* loading 初值给 true：请求在 onMounted 里发，组件挂载后到数据回来之前
    会先渲染一次，初值给 false 的话那一次表单会闪一下默认值 */
@@ -566,26 +472,6 @@ const saving = ref(false)
 const saveMessage = ref('')
 const saveError = ref('')
 
-/* 频率下拉的候选项。自定义时临时追加一项，label 带上原始表达式，
-   否则用户只看「自定义」三个字，不知道库里到底存的是什么 */
-const frequencyChoices = computed<FrequencyOption[]>(() => {
-  if (!customCron.value) return frequencyOptions
-  return [...frequencyOptions, { value: 'custom', label: `自定义（${customCron.value}）` }]
-})
-
-/* 频率 + 执行时间最终只对应一个 cron 表达式，保存的就是它。
-   时间留空时是空串，保存时据此拦下（原生时间框不会给出非法值） */
-const cronExpression = computed(() => buildCron(runTime.value, frequency.value))
-
-/* 时区串带上 UTC 偏移一起显示：光有城市名，看的人还得自己换算
-   （铁律 9：时间存 UTC，界面按项目时区展示） */
-const timezoneText = computed(() => formatTimezone(timezone.value))
-
-/* 小时 / 分钟必须是两位数：09:00 而不是 9:0 */
-function pad2(value: number): string {
-  return String(value).padStart(2, '0')
-}
-
 /* 阈值天数：必须是 >= 1 的整数。空串（清空输入框）、0、负数、小数都算无效。
    后端（projects.ts 的 PUT）也按同一口径校验，两边各拦一次：
    前端给即时提示，后端防绕过界面直接调接口 */
@@ -595,116 +481,30 @@ function parseDays(value: number | string): number | null {
   return Number.isInteger(days) && days >= 1 ? days : null
 }
 
-/* 把「频率 + 时间」拼成标准的五段 cron：分 时 日 月 星期。
-   比如：
-     09:00 + 每个工作日 → "0 9 * * 1-5"
-     09:00 + 每天       → "0 9 * * *"
-     14:30 + 每周（周一）→ "30 14 * * 1"
-   不用让用户自己填表达式：这一页的输入是两个普通控件。
-   时间由原生时间框给出，非空时必定是合法的 HH:mm，这里只需挡空值 */
-function buildCron(time: string, kind: FrequencyKey): string {
-  if (kind === 'custom') return customCron.value
-  if (!time) return ''
-
-  const option = FREQUENCIES.find((item) => item.value === kind)
-  if (!option) return ''
-
-  const [hour = '0', minute = '0'] = time.split(':')
-  /* Number() 去掉前导零：库里存 "0 9 * * 1-5"，不是 "00 09 * * 1-5" */
-  return `${Number(minute)} ${Number(hour)} * * ${option.dayOfWeek}`
-}
-
-/* buildCron 的反向：把库里读到的表达式拆回频率和执行时间。
-   判据同样来自 FREQUENCIES：日 / 月必须是 *，星期字段必须正好等于
-   某个选项的 dayOfWeek。其余（每 5 分钟、具体日期等）返回 null，
-   由调用方按「自定义」原样保留 */
-function parseCron(expression: string): { frequency: FrequencyValue; time: string } | null {
-  const parts = expression.trim().split(/\s+/)
-  if (parts.length !== 5) return null
-
-  const [minute = '', hour = '', dayOfMonth = '', month = '', dayOfWeek = ''] = parts
-  if (dayOfMonth !== '*' || month !== '*') return null
-  if (!/^\d{1,2}$/.test(minute) || !/^\d{1,2}$/.test(hour)) return null
-
-  const minuteNumber = Number(minute)
-  const hourNumber = Number(hour)
-  if (minuteNumber > 59 || hourNumber > 23) return null
-
-  const option = FREQUENCIES.find((item) => item.dayOfWeek === dayOfWeek)
-  if (!option) return null
-
-  return {
-    frequency: option.value,
-    time: `${pad2(hourNumber)}:${pad2(minuteNumber)}`,
-  }
-}
-
-/* 把接口返回的表达式写进表单状态 */
-function applyExpression(value: string | null): void {
-  const expression = value?.trim() || DEFAULT_CRON_EXPRESSION
-  const parsed = parseCron(expression)
-
-  if (parsed) {
-    frequency.value = parsed.frequency
-    runTime.value = parsed.time
-    customCron.value = ''
-    return
-  }
-
-  frequency.value = 'custom'
-  customCron.value = expression
-}
-
-/* "Asia/Shanghai" → "Asia/Shanghai · UTC+08:00"。
-   偏移每次都按「现在」算：夏令时地区夏天的偏移和冬天不一样，
-   写死成一张时区表迟早会过期 */
-function formatTimezone(zone: string): string {
-  if (!zone) return '—'
-
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: zone,
-      timeZoneName: 'shortOffset',
-    }).formatToParts(new Date())
-    const offset = parts.find((part) => part.type === 'timeZoneName')?.value ?? ''
-
-    /* 浏览器给的是 GMT+8 / GMT+05:30 / GMT 这几种写法 */
-    if (offset === 'GMT') return `${zone} · UTC+00:00`
-    const match = offset.match(/^GMT([+-])(\d{1,2})(?::(\d{2}))?$/)
-    if (!match) return zone
-
-    const [, sign, hours = '00', minutes = '00'] = match
-    return `${zone} · UTC${sign}${hours.padStart(2, '0')}:${minutes}`
-  } catch {
-    /* 时区名非法时 Intl 直接抛 RangeError。下拉里原样显示，
-       不把整页拖垮——这一项本来也不允许在这一页修改 */
-    return zone
-  }
-}
-
 /* ---------- 加载 / 保存 ---------- */
 async function load(): Promise<void> {
   loading.value = true
   try {
     /* 没有 GET /api/projects/:id，取全量再筛（同 DetailView） */
     const all = await getProjects()
-    const project = all.find((item) => item.id === projectId.value) ?? null
+    const found = all.find((item) => item.id === projectId.value) ?? null
 
-    if (!project) {
+    if (!found) {
       loadError.value = `项目 ${projectId.value} 不存在`
       return
     }
 
-    projectName.value = project.name
-    timezone.value = project.timezone
+    projectName.value = found.name
+    timezone.value = found.timezone
     /* 0 / 1 → boolean。只认 1，其余（0、NULL）都当关 */
-    scheduleEnabled.value = project.auto_review_enabled === 1
-    applyExpression(project.cron_expression)
+    scheduleEnabled.value = found.auto_review_enabled === 1
+    applyExpression(found.cron_expression)
     /* 阈值列是 NOT NULL 且建表时有默认值，老库也已经 ALTER 补过，
        这里拿到的必定是数字；仍然用 ?? 兜一层，防止读到旧版本后端 */
-    milestoneReminderDays.value = project.milestone_reminder_days ?? 7
-    taskStaleDays.value = project.task_stale_days ?? 5
-    reviewFailedReminder.value = project.review_failed_reminder_enabled !== 0
+    milestoneReminderDays.value = found.milestone_reminder_days ?? 7
+    taskStaleDays.value = found.task_stale_days ?? 5
+    reviewFailedReminder.value = found.review_failed_reminder_enabled !== 0
+    aiDataScope.value = toAiDataScope(found)
     loadError.value = ''
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : String(err)
@@ -742,7 +542,7 @@ async function handleSave(): Promise<void> {
 
   saving.value = true
   try {
-    /* 只发改动的两栏。后端收到 timezone 以外的定时字段会重载调度器，
+    /* 只发改动的两栏。后端收到定时字段会重载调度器，
        下一次触发就用新的 cron */
     const updated = await updateProject(projectId.value, {
       auto_review_enabled: scheduleEnabled.value ? 1 : 0,
@@ -750,6 +550,9 @@ async function handleSave(): Promise<void> {
       milestone_reminder_days: milestoneDays,
       task_stale_days: staleDays,
       review_failed_reminder_enabled: reviewFailedReminder.value ? 1 : 0,
+      /* 数据范围和其余项目配置一次提交：两次请求会出现
+         「前一半存了、后一半失败」的半保存状态 */
+      ...toAiDataScopePatch(aiDataScope.value),
     })
 
     /* 用响应回写表单：后端会做 trim 之类的处理，以后端为准，
@@ -759,6 +562,7 @@ async function handleSave(): Promise<void> {
     milestoneReminderDays.value = updated.milestone_reminder_days ?? 7
     taskStaleDays.value = updated.task_stale_days ?? 5
     reviewFailedReminder.value = updated.review_failed_reminder_enabled !== 0
+    aiDataScope.value = toAiDataScope(updated)
     saveMessage.value = '已保存'
   } catch (err) {
     saveError.value = err instanceof Error ? err.message : String(err)
@@ -963,20 +767,6 @@ void loadCredentials()
 /* ---------- 仍是假数据的卡片 ---------- */
 /* 下面这些 M2 还没有对应的表或接口，先按设计稿写死。
    分成两类：xxxOptions 是下拉的候选项，不带后缀的那个是界面上显示的值 */
-
-/* 「错过时补跑一次」没有列：后端现在按 last_scheduled_at 固定粗判，
-   这一项目前只影响界面，不进 PUT 的请求体 */
-const catchUpEnabled = true
-
-/* AI 数据范围。第二项是 CLAUDE.md 技术栈里预留的本地模型（M3 的适配器） */
-const apiModeOptions = ['用户自备 API Key', '本地模型（Ollama）']
-const apiMode = '用户自备 API Key'
-
-/* 四项的初值按设计稿：任务和元数据默认发，代码内容和远端默认不发 */
-const shareTasks = true
-const shareGitMeta = true
-const shareCode = false
-const shareRemote = false
 
 /* 历史记录 */
 const retentionOptions = ['30 天', '90 天', '永久']
@@ -1240,6 +1030,21 @@ const retention = '90 天'
   }
 }
 
+/* 定时审查的字段在子组件里（components/schedule/ScheduleConfigFields）。
+   父级那条「.card-body > *」会给组件根节点再套一层 16px 上下内边距，
+   而组件自己已经按同一套几何给过了——这里把外层收掉，
+   卡片外观和抽出去之前完全一致 */
+.scheduled-review-card .card-body > * {
+  padding: 0;
+}
+
+/* AI 数据范围的字段同样在子组件里（components/data-scope/AiDataScopeFields）。
+   理由同上：外层 .card-body > * 那层 16px 由组件自己的 spacing 给过，
+   这里收掉，卡片外观和抽出去之前完全一致 */
+.ai-data-range-card .card-body > * {
+  padding: 0;
+}
+
 /* ---------- 字段 ---------- */
 /* 竖排：label、小字说明、控件。说明在 label 下面而不是控件下面——
    它是这句话的补充，先读「启用定时审查」再读解释，顺序才顺 */
@@ -1339,21 +1144,6 @@ const retention = '90 天'
   flex: 0 0 auto;
   font-size: 13px;
   color: $color-text-secondary;
-}
-
-/* 原生时间选择器。高度 / 边框 / 圆角都来自 .field-control，
-   和旁边的频率下拉框是同一套；这里只收拾它自带的那颗小时钟图标，
-   免得图标紧贴数值、显得两行控件的内边距不一样 */
-input[type='time'].field-control {
-  &:not(:disabled) {
-    cursor: pointer;
-  }
-
-  &::-webkit-calendar-picker-indicator {
-    margin-left: 4px;
-    opacity: 0.6;
-    cursor: pointer;
-  }
 }
 
 /* 下拉框的箭头。用 appearance: none 关掉系统那套之后，

@@ -67,6 +67,9 @@ interface ReviewRow {
   id: number
   project_id: number
   snapshot_id: number
+  /* 那次审查真正发给模型的计划快照（Agent设计规范 2.2）。
+     NOT NULL，每条报告都有；形状随提示词版本演过几轮（见下） */
+  plan_snapshot: string
   /* manual / scheduled / feedback */
   trigger_type: string
   /* 反馈重评时指向被反馈的那份报告，其余为 NULL */
@@ -98,6 +101,7 @@ interface ReviewRow {
    不在这里手抄一份——契约改字段时（Agent设计规范 3.2）这边跟着变 */
 interface ReviewResponse extends Omit<
   ReviewRow,
+  | 'plan_snapshot'
   | 'evidence'
   | 'risks'
   | 'summary_advice'
@@ -106,6 +110,10 @@ interface ReviewResponse extends Omit<
   | 'confidence'
   | 'data_scope'
 > {
+  /* 原样回给报告页的「原始快照」弹窗。不按当前 EvidencePack 的类型收窄：
+     completion_rate 在 2026-10-30 前是数字，stats / recently_completed
+     是后来才加的，按新形状声明等于对老行撒谎。前端逐字段判存在 */
+  plan_snapshot: unknown
   evidence: StoredEvidenceItem[] | null
   risks: Evaluation['risks'] | null
   /* v3.0 起 summary_advice 是字符串列，不是 JSON */
@@ -126,6 +134,10 @@ interface ReviewResponse extends Omit<
      项目名要跟着报告一起回来：前端手上只有一个写死的项目 id，
      自己再查一遍列表不但多一跳，还会把「报告属于哪个项目」变成前端说了算 */
   project_name: string
+  /* 报告所属项目的时区（IANA）。报告页的时间按它展示（铁律 9），
+     老库里的项目可能为 NULL，前端退回浏览器本地时区。
+     和 project_name 一起回来，理由相同：前端不该为这一列再拉一次项目列表 */
+  project_timezone: string | null
 }
 
 /* 与 utils/response.ts 同理：不吞 JSON.parse 的异常。这些列只由
@@ -151,13 +163,20 @@ function parseActionItems(
   )
 }
 
-function toReviewResponse(row: ReviewRow, leaf: ReviewLeaf, projectName: string): ReviewResponse {
-  /* next_actions 只用于回退，不对外返回：拆出来是为了让 ...rest 里没有它 */
-  const { next_actions: _legacyActions, ...rest } = row
+function toReviewResponse(
+  row: ReviewRow,
+  leaf: ReviewLeaf,
+  project: { name: string; timezone: string | null },
+): ReviewResponse {
+  /* next_actions 只用于回退、plan_snapshot 要换成解析后的结构：
+     两者都先拆出来，让 ...rest 里没有它们 */
+  const { next_actions: _legacyActions, plan_snapshot: rawPlanSnapshot, ...rest } = row
 
   return {
     ...rest,
-    project_name: projectName,
+    project_name: project.name,
+    project_timezone: project.timezone,
+    plan_snapshot: parseJsonColumn<unknown>(rawPlanSnapshot),
     evidence: parseJsonColumn<StoredEvidenceItem[]>(row.evidence),
     risks: parseJsonColumn<Evaluation['risks']>(row.risks),
     summary_advice: row.summary_advice,
@@ -186,6 +205,7 @@ const selectSnapshotInProject = db.prepare(
 const REVIEW_COLUMNS = `
   SELECT r.id, r.project_id, r.snapshot_id, r.trigger_type,
          r.parent_review_id, p.snapshot_id AS parent_snapshot_id,
+         r.plan_snapshot,
          r.ai_status, r.title, r.summary, r.concise_evidence,
          r.evidence, r.risks,
          r.summary_advice, r.action_items, r.next_actions,
@@ -256,7 +276,7 @@ function sendReview(
   req: Request,
   res: Response,
   snapshotId: number,
-  project: { id: number; name: string },
+  project: { id: number; name: string; timezone: string | null },
 ): void {
   /* 只认 reviewId（请求侧 camelCase，CLAUDE.md 第八节）。
      非法值回 400：静默退回「最新一条」会让链接看着能点、打开的是另一份
@@ -290,7 +310,7 @@ function sendReview(
 
        有评估时顺带把「这条链的最新版」算好一起发出去：前端的
        「历史版本 / 最新版本」两套 UI 都只认 latest_leaf_review_id 一个字段 */
-    res.json(row ? toReviewResponse(row, findLatestLeaf(row, project.id), project.name) : null)
+    res.json(row ? toReviewResponse(row, findLatestLeaf(row, project.id), project) : null)
   } catch (err) {
     console.error('GET snapshot review failed:', {
       snapshotId,
@@ -411,7 +431,7 @@ router.get('/:projectId/reviews', (req, res) => {
    指定版本不存在 404、没评估过 200 + null），区别只在于不需要调用方
    先知道项目。快照不存在回 404，不退回任何项目的数据。 */
 const selectSnapshotProject = db.prepare(`
-  SELECT s.project_id, p.name AS project_name
+  SELECT s.project_id, p.name AS project_name, p.timezone AS project_timezone
   FROM snapshots s
   JOIN projects p ON p.id = s.project_id
   WHERE s.id = ?
@@ -420,6 +440,8 @@ const selectSnapshotProject = db.prepare(`
 interface SnapshotProjectRow {
   project_id: number
   project_name: string
+  /* 老库里的项目可能为 NULL，前端退回浏览器本地时区 */
+  project_timezone: string | null
 }
 
 /* 挂在 /api/snapshots 下（见 index.ts）：/api/snapshots/:snapshotId/review */
@@ -440,6 +462,7 @@ snapshotReportsRouter.get('/:snapshotId/review', (req, res) => {
   sendReview(req, res, snapshotId, {
     id: snapshot.project_id,
     name: snapshot.project_name,
+    timezone: snapshot.project_timezone,
   })
 })
 

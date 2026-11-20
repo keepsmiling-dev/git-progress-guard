@@ -58,6 +58,17 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  /* 某个项目改过之后，把列表里的那一行换成接口返回的新值。
+     不重拉整个列表：调用方手里已经有 PUT 的完整响应。
+     Git 审查页保存定时配置后靠它同步——只改页面本地状态的话，
+     离开再回来会读到 store 里的旧行，重新打开抽屉会显示旧计划，
+     保存还会把新配置覆盖回去 */
+  function updateProjectInList(updated: Project): void {
+    const index = projects.value.findIndex((item) => item.id === updated.id)
+    if (index === -1) return
+    projects.value[index] = updated
+  }
+
   /* 拉项目列表。失败不抛：侧栏是每个页面都在的常驻布局，
    一个请求失败只该让仓库那一段显示失败，不能影响菜单和内容区 */
   async function fetchProjects(): Promise<void> {
@@ -92,5 +103,6 @@ export const useProjectStore = defineStore('project', () => {
     currentProject,
     fetchProjects,
     setCurrentProject,
+    updateProjectInList,
   }
 })

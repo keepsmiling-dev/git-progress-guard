@@ -15,13 +15,33 @@
     <header class="page-header">
       <!-- 第一行：左标题、右按钮，两端对齐（同 OverviewView / PlanView / GitView） -->
       <div class="page-header-row">
-        <h1 class="page-title">{{ project === null ? '—' : project.name }}</h1>
+        <!-- 标题 + 停用标签。标签跟在标题后面而不是放进副标题：
+             副标题那行是「仓库 · 分支 · 最近审查」，扫过去是一串技术信息，
+             一个状态词混在里面看不见。灰底白字的 Tag 一眼就能认出
+             「这个项目已经不监控了」 -->
+        <div class="page-title-group">
+          <h1 class="page-title">{{ project === null ? '—' : project.name }}</h1>
+          <van-tag v-if="project !== null && !isEnabled" type="default" class="project-off-tag">
+            已停用
+          </van-tag>
+        </div>
 
         <div class="page-header-actions">
-          <!-- 两个按钮还没接：「编辑计划」的内容是这一页的第二个 Tab，
-               「查看审查报告」落在审查报告页。M1 暂不绑定点击事件 -->
-          <button type="button" class="btn btn--ghost">编辑计划</button>
-          <button type="button" class="btn btn--primary">查看审查报告</button>
+          <!-- 前两个按钮跳出本页，去各自独立的页面：
+               「编辑计划」→ /projects/:id/plan，「查看审查报告」→ /projects/:id/report
+               （审查历史列表）。项目 id 从地址里带过去，目标页面自己会再拉一遍数据。
+               「删除项目」是这一页里唯一的破坏性操作，用红色区分；
+               点开之后还要输入项目名才放行（见下面的 BaseDialog） -->
+          <button type="button" class="btn btn--ghost" @click="goPlan">编辑计划</button>
+          <button type="button" class="btn btn--primary" @click="goReport">查看审查报告</button>
+          <button
+            type="button"
+            class="btn btn--danger"
+            :disabled="project === null"
+            @click="openDeleteDialog"
+          >
+            删除项目
+          </button>
         </div>
       </div>
 
@@ -39,6 +59,29 @@
           {{ lastReviewText }}</template
         >
       </p>
+
+      <!-- 第三行：项目启停开关。停用只暂停「定时审查」，计划、历史报告和
+           手动审查都不受影响，所以文案不说「停用审查」——那会让人以为
+           手动点「立即审查」也会被拦下。
+           开关是受控的（:model-value 绑 project.enabled），请求失败时状态
+           不会自己跳变，不需要额外的回滚逻辑 -->
+      <div v-if="project !== null" class="lifecycle">
+        <div class="lifecycle-text">
+          <span class="lifecycle-title">项目监控</span>
+          <span class="lifecycle-hint">
+            {{
+              isEnabled
+                ? '监控中：计划、审查与提醒正常记录'
+                : '已停用：定时审查不再执行，计划与历史数据保留'
+            }}
+          </span>
+        </div>
+        <van-switch
+          :model-value="isEnabled"
+          :loading="enabledUpdating"
+          @update:model-value="handleToggleEnabled"
+        />
+      </div>
     </header>
 
     <!-- ---------- 统计方块 ---------- -->
@@ -121,12 +164,61 @@
     <!-- ReportTab 自己拉报告列表和选中报告的完整内容；任务 / 里程碑沿用
          这一层已经拉过的数据，用来把证据里的 source_id 落成真实记录名 -->
     <ReportTab v-else :project-id="projectId" :tasks="tasks" :milestones="milestones" />
+
+    <!-- 删除确认。不用 ConfirmDialog：那个只有「取消 / 删除」两颗按钮，
+         误触一下就删掉了。这里要求用户把项目名原样敲一遍，
+         确认按钮在名字对上之前一直禁用。
+         外壳（遮罩、标题、底栏、手机端底部弹出）来自 BaseDialog，
+         和其他页面的弹窗保持同一套 -->
+    <BaseDialog v-model="deleteDialogVisible" title="删除项目">
+      <p class="delete-message">
+        删除后，该项目的任务、里程碑、快照、审查报告、提醒和纠错记录都会一起删除，且无法恢复。
+      </p>
+
+      <label class="delete-field">
+        <span class="delete-hint">
+          请输入项目名称 <strong>{{ project?.name ?? '' }}</strong> 以确认：
+        </span>
+        <input
+          v-model="deleteInput"
+          class="delete-input"
+          type="text"
+          autocomplete="off"
+          :placeholder="project?.name ?? ''"
+          @keyup.enter="handleDeleteProject"
+        />
+      </label>
+
+      <template #footer>
+        <button
+          type="button"
+          class="btn btn--ghost"
+          :disabled="deleting"
+          @click="deleteDialogVisible = false"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          class="btn btn--danger"
+          :disabled="!canConfirmDelete || deleting"
+          @click="handleDeleteProject"
+        >
+          {{ deleting ? '删除中...' : '确认删除' }}
+        </button>
+      </template>
+    </BaseDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+/* 项目启停用 Vant 的开关（和设置页同一套组件，靠尺寸变量适配桌面 / 移动端） */
+import { Switch as VanSwitch, Tag as VanTag } from 'vant'
+import 'vant/es/switch/style/index'
+import 'vant/es/tag/style/index'
+import 'vant/es/toast/style/index'
 /* 统计方块的形状也跟着组件走：四个方块拼出来的东西直接喂给 StatsCard，
    字段名只在那一个地方定义 */
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
@@ -134,7 +226,9 @@ import OverviewTab from '@/components/DetailTabs/OverviewTab.vue'
 import PlanTab from '@/components/DetailTabs/PlanTab.vue'
 import GitTab from '@/components/DetailTabs/GitTab.vue'
 import ReportTab from '@/components/DetailTabs/ReportTab.vue'
-import { getProjects, type Project } from '@/api/projects'
+import { deleteProject, getProjects, updateProject, type Project } from '@/api/projects'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import { showToast } from '@/utils/toast'
 import { getProjectStats, type ProjectStats } from '@/api/stats'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { getTasks, type Task } from '@/api/tasks'
@@ -149,8 +243,22 @@ import { useProjectStore } from '@/stores/project'
    数据不会跟着换。眼下没有从这一页跳到另一个项目的入口，
    但那是路由的事，不该由这个组件替它兜着 */
 const route = useRoute()
+const router = useRouter()
 
 const projectId = computed(() => Number(route.params.id))
+
+/* ---------- 标题区两个按钮的出口 ---------- */
+/* 都跳到 /projects/:id 下的独立页面（路由名见 router/index.ts）。
+   按 name + params 拼地址，不手写模板字符串：路径一改，这里跟着走 */
+function goPlan(): void {
+  router.push({ name: 'plan', params: { id: projectId.value } })
+}
+
+/* 「查看审查报告」落到审查历史列表（name: 'report'），不是单份报告：
+   这里只知道自己有报告，不知道要看哪一份，列表页会按 id 倒序列出来 */
+function goReport(): void {
+  router.push({ name: 'report', params: { id: projectId.value } })
+}
 
 /* ---------- 五块数据 ---------- */
 /* 每块三样：数据、在途标志、失败原因。
@@ -305,6 +413,92 @@ async function loadLatestReview(): Promise<void> {
    写回 store 的作用是让计划 / Git / 审查等页面知道「当前在哪个项目」，
    它们自己不带项目 id（见 stores/project.ts 顶部） */
 const projectStore = useProjectStore()
+
+/* ---------- 项目启停 ---------- */
+/* 停用只影响定时审查：调度器注册的是 `enabled = 1 AND auto_review_enabled = 1`
+   的项目（jobs/scheduler.ts），后端 PUT 改完会立刻重载调度器。
+   计划、历史报告和手动审查都保留，所以界面上不说「停用审查」。 */
+const enabledUpdating = ref(false)
+
+/* enabled 是 SQLite 的 INTEGER，只有 1 算启用（同 OverviewView 的判断列） */
+const isEnabled = computed(() => project.value?.enabled === 1)
+
+async function handleToggleEnabled(value: boolean | string | number): Promise<void> {
+  const current = project.value
+  if (current === null || enabledUpdating.value) return
+
+  const next = value ? 1 : 0
+  /* 值没变就不发请求：van-switch 每次点击都会发一次 update:model-value，
+     和当前值相同时跳过，省掉一次无意义的 PUT 和调度器重载 */
+  if (next === current.enabled) return
+
+  enabledUpdating.value = true
+  try {
+    const updated = await updateProject(current.id, { enabled: next })
+    /* 本页的 project 和 store 里的列表都要换：侧栏读的是 store，
+       只改本页的话，离开再回来会看到旧状态 */
+    project.value = updated
+    projectStore.updateProjectInList(updated)
+    showToast({
+      message: next === 1 ? '已启用项目，定时审查恢复执行' : '已停用项目，定时审查已暂停',
+      className: 'detail-toast',
+    })
+  } catch (err) {
+    /* 开关是受控的（:model-value 绑 project.enabled），失败时状态没变，
+       界面自然停在原位，不需要手动回滚 */
+    showToast({
+      message: err instanceof Error ? err.message : String(err),
+      className: 'detail-toast',
+    })
+  } finally {
+    enabledUpdating.value = false
+  }
+}
+
+/* ---------- 删除项目 ---------- */
+/* 破坏性操作，要求把项目名原样敲一遍才放行。放在这一页而不是设置页：
+   删除是「这个项目不要了」的决定，用户在这个项目的首页做决定最直接 */
+const deleteDialogVisible = ref(false)
+const deleteInput = ref('')
+const deleting = ref(false)
+
+/* trim 之后全等比较：空格和大小写都算不同。这是防误触，不是身份校验，
+   苛刻一点没有副作用 */
+const canConfirmDelete = computed(() => {
+  const current = project.value
+  return current !== null && deleteInput.value.trim() === current.name
+})
+
+function openDeleteDialog(): void {
+  /* 每次打开都清空上次输入，避免半截名字留着让人以为已经确认过 */
+  deleteInput.value = ''
+  deleteDialogVisible.value = true
+}
+
+async function handleDeleteProject(): Promise<void> {
+  const current = project.value
+  if (current === null || deleting.value || !canConfirmDelete.value) return
+
+  deleting.value = true
+  try {
+    await deleteProject(current.id)
+    deleteDialogVisible.value = false
+
+    /* 先刷新 store 再跳：侧栏读的是 store 里的列表，
+       不刷新的话被删的项目还挂在左边，点进去才会报不存在 */
+    await projectStore.fetchProjects()
+    showToast({ message: '项目已删除', className: 'detail-toast' })
+    router.push({ name: 'overview' })
+  } catch (err) {
+    /* 409：该项目有一轮定时审查正在跑，后端不删，等它结束再试 */
+    showToast({
+      message: err instanceof Error ? err.message : String(err),
+      className: 'detail-toast',
+    })
+  } finally {
+    deleting.value = false
+  }
+}
 
 watch(
   projectId,
@@ -601,7 +795,12 @@ const snapshotNotice = computed(() => {
     align-items: center;
     justify-content: space-between;
 
-    > :first-child {
+    /* 标题和右侧按钮组两端对齐。标题那一组拿走剩余宽度，
+       标题过长时折行而不是把按钮挤出去 */
+    .page-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       flex: 1;
       min-width: 0;
     }
@@ -621,6 +820,18 @@ const snapshotNotice = computed(() => {
   .page-title {
     color: $color-text-primary;
     overflow-wrap: anywhere;
+  }
+
+  /* 标题右侧的「已停用」。Vant 的 type="default" 给的是灰底白字，
+     在白底页面上足够显眼，又不像红色那样读到「出错了」。
+     字号和标题差一档：它是一句补语，不该和项目名抢主次 */
+  .project-off-tag {
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+    border-radius: 4px;
   }
 
   /* 副标题没有全局样式，得自己写（OverviewView 也是这么做的） */
@@ -662,6 +873,108 @@ const snapshotNotice = computed(() => {
     color: $color-bg-page;
     background: $color-primary;
     border: 1px solid $color-primary;
+  }
+
+  // 红底白字，只给「删除项目」这类不可逆操作
+  &--danger {
+    color: $color-bg-page;
+    background: $color-danger;
+    border: 1px solid $color-danger;
+  }
+
+  /* 请求在途时禁用：删除中、启用切换中都要看得出「暂时点不了」 */
+  &:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+}
+
+/* ---------- 项目启停 ---------- */
+/* 标题区第三行：左说明、右开关，两端对齐（同设置页 .field--switch 的几何） */
+.lifecycle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 16px;
+  background: $color-bg-th;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+}
+
+.lifecycle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* 说明文字在窄屏上折行，不把开关挤出去 */
+  min-width: 0;
+}
+
+.lifecycle-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: $color-text-primary;
+}
+
+.lifecycle-hint {
+  font-size: 12px;
+  line-height: 16px;
+  color: $color-text-secondary;
+}
+
+/* 开关几何和设置页一致：18px 的尺寸、打开时用本项目的蓝。
+   颜色只改 CSS 变量，组件内部那支默认蓝不会漏出来 */
+.lifecycle :deep(.van-switch) {
+  --van-switch-size: 18px;
+  --van-switch-on-background: #{$color-primary};
+  flex: 0 0 auto;
+}
+
+/* ---------- 删除确认弹窗 ---------- */
+.delete-message {
+  /* p 默认有上下 margin */
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: $color-text-primary;
+}
+
+.delete-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.delete-hint {
+  font-size: 13px;
+  line-height: 1.5;
+  color: $color-text-secondary;
+  overflow-wrap: break-word;
+
+  /* 项目名单独加粗：用户要照着抄的就是这几个字 */
+  strong {
+    font-weight: 600;
+    color: $color-text-primary;
+  }
+}
+
+.delete-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+  /* input 不继承页面字体，中文会变成另一套 */
+  font-family: inherit;
+  color: $color-text-primary;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+
+  /* 聚焦时用主色描边，和设置页的输入框同一套表现 */
+  &:focus {
+    border-color: $color-primary;
+    outline: none;
   }
 }
 
@@ -815,5 +1128,48 @@ const snapshotNotice = computed(() => {
     padding-bottom: 0;
     min-height: 44px;
   }
+
+  /* 标题 + 三颗按钮在 375px 上放不进一行：按钮组独占第二行右对齐，
+     标题拿回整行宽度，不会被挤成一两个字 */
+  .page-header-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .page-header-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    width: 100%;
+  }
+
+  /* 三颗按钮的触控高度都不足 44px（.btn 是 32px，鼠标尺寸） */
+  .btn {
+    min-height: 44px;
+  }
+}
+</style>
+
+<!-- Toast 是 teleport 到 body 上的，scoped 选择器够不着它，所以这一段不写 scoped。
+     外观和 OverviewView / GitView / 提醒页的 Toast 一致：
+     白底、细边框、主文字色 -->
+<style lang="scss">
+@use '@/styles/variables' as *;
+
+.van-toast.detail-toast {
+  --van-toast-background: #{$color-bg-page};
+  --van-toast-text-color: #{$color-text-primary};
+  --van-toast-loading-icon-color: #{$color-primary};
+
+  width: max-content;
+  max-width: min(300px, calc(100vw - 48px));
+  min-height: 0;
+  padding: 16px 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: $color-text-primary;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
 }
 </style>

@@ -5,10 +5,15 @@ import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Router } from 'vue-router'
+import { ApiError } from '@/api/error'
 import { getHeatmap } from '@/api/heatmap'
 import type { Heatmap } from '@/api/heatmap'
+import { getMilestones } from '@/api/milestones'
 import { getProjects, getProjectsOverview } from '@/api/projects'
-import type { OverviewItem } from '@/api/projects'
+import type { OverviewItem, RecentReview } from '@/api/projects'
+import { getReminders } from '@/api/reminders'
+import { getSnapshots, runReview } from '@/api/snapshots'
+import { getTasks } from '@/api/tasks'
 import OverviewView from '@/views/OverviewView.vue'
 
 /* 挡掉真实请求：OverviewView 在 onMounted 里调 getProjectsOverview，
@@ -23,8 +28,55 @@ vi.mock('@/api/projects', () => ({
 /* 热力图同理：onMounted 里会调一次 getHeatmap */
 vi.mock('@/api/heatmap', () => ({ getHeatmap: vi.fn<typeof getHeatmap>() }))
 
+/* 快照（含手动审查）、提醒、里程碑、任务：挂载和「刷新数据」都会取。
+   留真实请求的话，刷新完成的时刻取决于本机后端在不在跑——手动审查那几条用例
+   断言不到弹提示，还会把没跑完的请求漏到下一条用例里。统一给空结果，
+   要具体数据的用例自己覆盖返回值 */
+vi.mock('@/api/snapshots', () => ({
+  getSnapshots: vi.fn<typeof getSnapshots>().mockResolvedValue([]),
+  runReview: vi.fn<typeof runReview>(),
+}))
+
+vi.mock('@/api/reminders', () => ({
+  getReminders: vi.fn<typeof getReminders>().mockResolvedValue({
+    reminders: [],
+    counts: { pending: 0, resolved: 0, all: 0 },
+  }),
+}))
+
+vi.mock('@/api/milestones', () => ({
+  getMilestones: vi.fn<typeof getMilestones>().mockResolvedValue([]),
+}))
+
+vi.mock('@/api/tasks', () => ({
+  getTasks: vi.fn<typeof getTasks>().mockResolvedValue([]),
+}))
+
+/* Vant 的两个 Toast 换掉。vi.hoisted：vi.mock 的工厂会被提到文件顶部执行，
+   那时普通的 const 还没初始化，直接引用会撞上暂时性死区。
+   timeline 记调用顺序——「先关 Loading 再弹提示」顺序反了会把提示一起收掉 */
+const toastMocks = vi.hoisted(() => {
+  const timeline: string[] = []
+  return {
+    timeline,
+    showLoadingToast: vi.fn<() => { close: () => void }>(() => ({
+      close: vi.fn<() => void>(() => timeline.push('close')),
+    })),
+    showToast: vi.fn<() => void>(() => {
+      timeline.push('toast')
+    }),
+  }
+})
+
+/* 页面从 @/utils/toast 取这两个函数（不是直接取 vant），mock 本地模块即可 */
+vi.mock('@/utils/toast', () => ({
+  showLoadingToast: toastMocks.showLoadingToast,
+  showToast: toastMocks.showToast,
+}))
+
 const mockGetProjects = vi.mocked(getProjectsOverview)
 const mockGetHeatmap = vi.mocked(getHeatmap)
+const mockRunReview = vi.mocked(runReview)
 
 /* 路由匹配到就要渲染，给个什么都不画的空组件占位。
    用 render 而不是 template 字符串：测试里跑的是不含模板编译器的
@@ -41,6 +93,10 @@ function createTestRouter(): Router {
     routes: [
       { path: '/overview', name: 'overview', component: blank },
       { path: '/add-project', name: 'add-project', component: blank },
+      { path: '/projects/:id/plan', name: 'plan', component: blank },
+      { path: '/projects/:id/report', name: 'report', component: blank },
+      /* 审查记录卡片的「报告」按钮跳这里，地址里是快照 id */
+      { path: '/report/:id', name: 'report-detail', component: blank },
     ],
   })
 }
@@ -64,14 +120,33 @@ async function mountOverview(): Promise<{ wrapper: VueWrapper; router: Router }>
   return { wrapper, router }
 }
 
-/* 数据已经回来的常见形态。需要检查路由的用例直接用 mountOverview */
+/* 数据已经回来的常见形态。需要检查路由的用例直接用 mountOverview。
+   recentReviews 缺省空数组：审查记录卡片默认是「还没有审查记录」，
+   要测那一列的用例自己传 */
 async function mountLoaded(
   projects: OverviewItem[],
+  recentReviews: RecentReview[] = [],
 ): Promise<{ wrapper: VueWrapper; router: Router }> {
-  mockGetProjects.mockResolvedValue(projects)
+  mockGetProjects.mockResolvedValue({ projects, recent_reviews: recentReviews })
   const { wrapper, router } = await mountOverview()
   await flushPromises()
   return { wrapper, router }
+}
+
+/* 审查记录卡片的一行，默认是一份采集成功、结论「推进中」的手动报告 */
+function makeReview(overrides: Partial<RecentReview> = {}): RecentReview {
+  return {
+    review_id: 7,
+    project_id: 1,
+    project_name: 'Atlas 工作台',
+    snapshot_id: 21,
+    trigger_type: 'manual',
+    ai_status: '推进中',
+    snapshot_status: 'success',
+    error_message: null,
+    created_at: '2026-10-16 08:13:50',
+    ...overrides,
+  }
 }
 
 /* 40 位完整 sha：库里存的就是这个长度（见 api/projects.ts 的 latest_head），
@@ -146,10 +221,13 @@ function childAt(children: HTMLCollection, index: number): Element {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
+  toastMocks.timeline.length = 0
   mockGetProjects.mockReset()
   /* 先 reset 再给默认值：用例里覆盖过之后不会漏到下一条 */
   mockGetHeatmap.mockReset()
   mockGetHeatmap.mockResolvedValue(makeHeatmap())
+  mockRunReview.mockReset()
 })
 
 describe('标题区按钮', () => {
@@ -165,6 +243,234 @@ describe('标题区按钮', () => {
     await flushPromises()
 
     expect(router.currentRoute.value.path).toBe('/add-project')
+  })
+})
+
+describe('手动审查', () => {
+  it('调 runReview、重取总览，并提示「审查完成」', async () => {
+    mockRunReview.mockResolvedValue({ status: 'success' } as never)
+    const { wrapper } = await mountLoaded([makeProject()])
+    expect(mockGetProjects).toHaveBeenCalledTimes(1)
+
+    await wrapper.get('.page-header-actions .btn--primary').trigger('click')
+    await flushPromises()
+
+    expect(mockRunReview).toHaveBeenCalledWith(1)
+    /* 快照、提醒、完成率都会变，整页重取——不只刷新项目表格 */
+    expect(mockGetProjects).toHaveBeenCalledTimes(2)
+    expect(toastMocks.showToast).toHaveBeenCalledWith(
+      expect.objectContaining({ message: '审查完成' }),
+    )
+  })
+
+  it('采集失败也会重取（失败的那条要出现在审查记录里），提示里区分出来', async () => {
+    /* 后端对采集失败照样回 201，只有 status 说了算（见 api/snapshots.ts） */
+    mockRunReview.mockResolvedValue({ status: 'failed' } as never)
+    const { wrapper } = await mountLoaded([makeProject()])
+
+    await wrapper.get('.page-header-actions .btn--primary').trigger('click')
+    await flushPromises()
+
+    expect(mockGetProjects).toHaveBeenCalledTimes(2)
+    expect(toastMocks.showToast).toHaveBeenCalledWith(
+      expect.objectContaining({ message: '审查完成，但仓库采集失败' }),
+    )
+  })
+
+  it('409 时提示定时审查在跑，且不重取数据', async () => {
+    mockRunReview.mockRejectedValue(new ApiError('定时审查正在进行中', undefined, 409))
+    const { wrapper } = await mountLoaded([makeProject()])
+    const before = mockGetProjects.mock.calls.length
+
+    await wrapper.get('.page-header-actions .btn--primary').trigger('click')
+    await flushPromises()
+
+    expect(toastMocks.showToast).toHaveBeenCalledWith(
+      expect.objectContaining({ message: '定时审查正在后台进行，请稍候刷新查看' }),
+    )
+    expect(mockGetProjects.mock.calls.length).toBe(before)
+  })
+
+  it('在途时禁用按钮并显示「审查中...」，并且先关 Loading 再弹提示', async () => {
+    /* 永不 settle：请求停在半路，按钮留在在途态 */
+    mockRunReview.mockReturnValue(new Promise(() => {}))
+    const { wrapper } = await mountLoaded([makeProject()])
+
+    const button = wrapper.get('.page-header-actions .btn--primary')
+    await button.trigger('click')
+
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(button.text()).toBe('审查中...')
+    /* 连点不会叠出第二条快照 */
+    await button.trigger('click')
+    expect(mockRunReview).toHaveBeenCalledTimes(1)
+  })
+
+  it('先关 Loading 再弹提示', async () => {
+    mockRunReview.mockResolvedValue({ status: 'success' } as never)
+    const { wrapper } = await mountLoaded([makeProject()])
+
+    await wrapper.get('.page-header-actions .btn--primary').trigger('click')
+    await flushPromises()
+
+    /* 顺序反了的话，Vant 的单实例 Toast 会把刚弹出来的提示一起收掉 */
+    expect(toastMocks.timeline).toEqual(['close', 'toast'])
+  })
+})
+
+describe('卡片标题栏按钮', () => {
+  it('「全部记录」跳当前项目的审查历史页', async () => {
+    const { wrapper, router } = await mountLoaded([makeProject()])
+
+    const button = wrapper.get('.review-card .card-action')
+    expect(button.text()).toBe('全部记录')
+
+    await button.trigger('click')
+    await flushPromises()
+
+    /* store 的默认当前项目是 1（见 stores/project.ts），地址里的 id 跟它走 */
+    expect(router.currentRoute.value.path).toBe('/projects/1/report')
+  })
+
+  it('「查看计划」跳当前项目的计划页', async () => {
+    const { wrapper, router } = await mountLoaded([makeProject()])
+
+    const button = wrapper.get('.node-card .card-action')
+    expect(button.text()).toBe('查看计划')
+
+    await button.trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/projects/1/plan')
+  })
+
+  it('热力图表头不再挂「查看审查记录」', async () => {
+    const { wrapper } = await mountLoaded([makeProject()])
+
+    expect(wrapper.find('.block--heatmap .card-action').exists()).toBe(false)
+  })
+
+  it('「刷新数据」重取总览', async () => {
+    const { wrapper } = await mountLoaded([makeProject()])
+    expect(mockGetProjects).toHaveBeenCalledTimes(1)
+
+    const button = wrapper.get('.project-card .card-action')
+    expect(button.text()).toBe('刷新数据')
+
+    await button.trigger('click')
+    await flushPromises()
+
+    expect(mockGetProjects).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('审查记录卡片', () => {
+  it('渲染全局最近报告：项目名、方式中文、结论 Tag', async () => {
+    const { wrapper } = await mountLoaded(
+      [makeProject()],
+      [
+        makeReview({
+          review_id: 3,
+          snapshot_id: 30,
+          project_name: 'Moonlight API',
+          trigger_type: 'scheduled',
+          ai_status: '存在风险',
+        }),
+        makeReview({ review_id: 2, snapshot_id: 20, trigger_type: 'feedback', ai_status: '已完成' }),
+        makeReview({ review_id: 1, snapshot_id: 10, ai_status: '停滞' }),
+      ],
+    )
+
+    const rows = wrapper.findAll('.review-table-row')
+    expect(rows.length).toBe(3)
+
+    /* 方式列：三个后端枚举都映射成中文，纯文字不加框 */
+    expect(rows.map((row) => row.get('.review-mode').text())).toEqual(['定时', '反馈', '手动'])
+    expect(wrapper.find('.mode-tag').exists()).toBe(false)
+
+    /* 结论列：中文原值直接显示，只有文字颜色随状态变（没有底色） */
+    expect(rows.map((row) => row.get('.verdict').text())).toEqual([
+      '存在风险',
+      '已完成',
+      '停滞',
+    ])
+    expect(rows[0]?.get('.verdict').classes()).toContain('verdict--warning')
+    expect(rows[1]?.get('.verdict').classes()).toContain('verdict--primary')
+    expect(rows[2]?.get('.verdict').classes()).toContain('verdict--danger')
+
+    /* 项目名来自接口，不再取当前选中项目 */
+    expect(rows[0]?.text()).toContain('Moonlight API')
+  })
+
+  it('五档结论各用一套颜色，证据不足 / 评估不可用是灰色', async () => {
+    const { wrapper } = await mountLoaded(
+      [makeProject()],
+      [
+        makeReview({ review_id: 5, ai_status: '推进中' }),
+        makeReview({ review_id: 4, ai_status: '存在风险' }),
+        makeReview({ review_id: 3, ai_status: '停滞' }),
+        makeReview({ review_id: 2, ai_status: '已完成' }),
+        makeReview({ review_id: 1, ai_status: '证据不足' }),
+      ],
+    )
+
+    const verdicts = wrapper.findAll('.verdict')
+    expect(
+      verdicts.map((verdict) => verdict.classes().find((name) => name.startsWith('verdict--'))),
+    ).toEqual([
+      'verdict--success',
+      'verdict--warning',
+      'verdict--danger',
+      'verdict--primary',
+      'verdict--default',
+    ])
+  })
+
+  it('没有 AI 结论时显示破折号，不渲染 Tag', async () => {
+    const { wrapper } = await mountLoaded([makeProject()], [makeReview({ ai_status: null })])
+
+    expect(wrapper.find('.verdict').exists()).toBe(false)
+    expect(wrapper.get('.review-verdict').text()).toBe('—')
+  })
+
+  it('点「报告」跳这条快照的报告页', async () => {
+    const { wrapper, router } = await mountLoaded(
+      [makeProject()],
+      [makeReview({ snapshot_id: 21 })],
+    )
+
+    const button = wrapper.get('.review-table-row .table-action')
+    expect(button.text()).toBe('报告')
+
+    await button.trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/report/21')
+  })
+
+  it('采集失败时操作列是「原因」，点击弹出后端给的原因', async () => {
+    const { wrapper, router } = await mountLoaded(
+      [makeProject()],
+      [
+        makeReview({
+          snapshot_status: 'failed',
+          ai_status: null,
+          error_message: '仓库路径不存在',
+        }),
+      ],
+    )
+
+    const button = wrapper.get('.review-table-row .table-action')
+    expect(button.text()).toBe('原因')
+
+    await button.trigger('click')
+    await flushPromises()
+
+    expect(toastMocks.showToast).toHaveBeenCalledWith(
+      expect.objectContaining({ message: '仓库路径不存在' }),
+    )
+    /* 失败行没有报告可看，留在总览页 */
+    expect(router.currentRoute.value.path).toBe('/overview')
   })
 })
 
@@ -357,6 +663,22 @@ describe('项目卡片：字段映射', () => {
     const { wrapper } = await mountLoaded([makeProject({ enabled: 2 })])
 
     expect(wrapper.find('.status').text()).toBe('停用')
+  })
+
+  it('停用的项目挂「已停用」标签并整行降灰，启用的不挂', async () => {
+    /* 只靠「判断」列那两个灰字不够：扫一眼表格时分不出是停用还是
+       这一列本来就用次色，所以名字后面还要有一个标签 */
+    const { wrapper } = await mountLoaded([
+      makeProject({ id: 1, enabled: 1 }),
+      makeProject({ id: 2, name: '停用的仓库', enabled: 0 }),
+    ])
+    const rows = wrapper.findAll('.project-table-row')
+
+    expect(rows[0]?.classes()).not.toContain('project-table-row--disabled')
+    expect(rows[0]?.find('.project-off-tag').exists()).toBe(false)
+
+    expect(rows[1]?.classes()).toContain('project-table-row--disabled')
+    expect(rows[1]?.find('.project-off-tag').text()).toBe('已停用')
   })
 
   it('每行固定五格：后三列有没有值都只占一格', async () => {
@@ -678,7 +1000,7 @@ describe('heatmap 结构', () => {
 
 describe('heatmap 状态', () => {
   it('请求未回来时显示「加载中...」，不渲染网格', async () => {
-    mockGetProjects.mockResolvedValue([makeProject()])
+    mockGetProjects.mockResolvedValue({ projects: [makeProject()], recent_reviews: [] })
     mockGetHeatmap.mockReturnValue(new Promise(() => {}))
     const { wrapper } = await mountOverview()
 
@@ -687,7 +1009,7 @@ describe('heatmap 状态', () => {
   })
 
   it('失败时显示后端返回的中文错误', async () => {
-    mockGetProjects.mockResolvedValue([makeProject()])
+    mockGetProjects.mockResolvedValue({ projects: [makeProject()], recent_reviews: [] })
     mockGetHeatmap.mockRejectedValue(new Error('项目不存在'))
     const { wrapper } = await mountOverview()
     await flushPromises()

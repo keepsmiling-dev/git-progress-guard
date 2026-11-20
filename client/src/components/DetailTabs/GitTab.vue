@@ -105,7 +105,8 @@
     <section class="block">
       <header class="card-header">
         <h2 class="card-title">近期活动</h2>
-        <button type="button" class="card-action">查看更多 →</button>
+        <!-- 跳全局「Git 审查」页（/projects/:id/git），那边有完整的工作区和分支明细 -->
+        <button type="button" class="card-action" @click="goGit">查看更多 →</button>
       </header>
 
       <div class="card-body">
@@ -141,6 +142,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 /* 模板里写 <van-icon>，Vue 会把短横线形式解析到这个 PascalCase 导入 */
 import { Icon as VanIcon } from 'vant'
 import { getGitDashboard, type GitDashboard } from '@/api/gitDashboard'
@@ -152,6 +154,14 @@ const CommitTrendChart = defineAsyncComponent(() => import('@/components/CommitT
 
 /* 项目 id 由详情页从路由里取，和别的 Tab 一样由父组件传下来 */
 const props = defineProps<{ projectId: number }>()
+
+const router = useRouter()
+
+/* 「近期活动」卡片右上角「查看更多」跳 Git 审查页。按 name + params 拼地址，
+   和概览 Tab 的「查看仓库状态」是同一个出口（路由名见 router/index.ts） */
+function goGit(): void {
+  router.push({ name: 'git', params: { id: props.projectId } })
+}
 
 /* ---------- Git 状态聚合数据（分支 / 仓库状态 / 近期活动） ----------
    三块卡片共用一次请求：后端一次采完同一个仓库，分开请求会出现

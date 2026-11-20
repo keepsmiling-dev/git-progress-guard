@@ -58,6 +58,73 @@ export interface ReviewActionItem {
   detail?: string | null
 }
 
+/* ---------- 计划快照（reviews.plan_snapshot） ---------- */
+
+/* 那次审查真正发给模型的计划快照，报告页「原始快照」弹窗原样展示。
+   形状随提示词版本演过几轮，所以字段全部按可选处理：
+   - completion_rate 在 2026-10-30 前是数字，之后是 { current, previous }
+   - stats / recently_completed / recently_completed_milestones 是后来加的
+   - tasks 只是漏斗筛出的核心任务，不是全量（全量计数看 stats）
+   逐字段判存在再渲染，不按当前 EvidencePack 的形状假定老行也有 */
+
+export interface PlanSnapshotStats {
+  total_tasks?: number
+  completed_tasks?: number
+  overdue_tasks?: number
+  in_progress_tasks?: number
+  not_started_tasks?: number
+}
+
+export interface PlanSnapshotCompletionRate {
+  current?: number
+  previous?: number | null
+}
+
+export interface PlanSnapshotTask {
+  /* task:12 */
+  source_id?: string
+  title?: string
+  /* not_started / in_progress / blocked / done / cancelled */
+  status?: string
+  weight?: number
+  due_date?: string | null
+  days_left?: number | null
+  assignee?: string | null
+  updated_at?: string
+}
+
+export interface PlanSnapshotMilestone {
+  /* milestone:3 */
+  source_id?: string
+  title?: string
+  /* not_started / in_progress / done */
+  status?: string
+  due_date?: string | null
+  days_left?: number | null
+  /* 该里程碑下全部有效任务的计数 */
+  total_tasks?: number
+  completed_tasks?: number
+  not_started_tasks?: number
+  in_progress_tasks?: number
+}
+
+/* recently_completed / recently_completed_milestones 的每一项 */
+export interface PlanSnapshotCompletedItem {
+  source_id?: string
+  title?: string
+  completed_at?: string
+}
+
+export interface PlanSnapshot {
+  stats?: PlanSnapshotStats | null
+  /* 老行是数字，新行是 { current, previous } */
+  completion_rate?: number | PlanSnapshotCompletionRate | null
+  recently_completed?: PlanSnapshotCompletedItem[] | null
+  recently_completed_milestones?: PlanSnapshotCompletedItem[] | null
+  milestones?: PlanSnapshotMilestone[] | null
+  tasks?: PlanSnapshotTask[] | null
+}
+
 export interface ReviewConfidence {
   /* 高 / 中 / 低 */
   level: string
@@ -68,6 +135,9 @@ export interface Review {
   id: number
   project_id: number
   project_name: string
+  /* 项目时区（IANA）。报告页的时间按它展示（铁律 9）；
+     老库里的项目可能为 null，前端退回浏览器本地时区 */
+  project_timezone: string | null
   snapshot_id: number
   /* manual / scheduled / feedback。feedback 是用户提交反馈后重评出来的新报告 */
   trigger_type: string
@@ -86,6 +156,9 @@ export interface Review {
   /* 上面那份报告挂的快照 id。报告页的地址是 /report/:snapshotId?review=...，
      光有 review id 拼不出 URL（父子可能不在同一条快照上） */
   latest_leaf_snapshot_id: number
+  /* 那次审查真正发给模型的计划快照，供报告页「原始快照」弹窗展示。
+     NOT NULL 列，但老行的形状可能是旧版本，字段按可选读 */
+  plan_snapshot: PlanSnapshot | null
   /* 推进中 / 存在风险 / 停滞 / 已完成 / 证据不足 / 评估不可用 */
   ai_status: string | null
   /* 报告页的大字标题，模型给的一句话结论；老库里的行没有这个值 */
