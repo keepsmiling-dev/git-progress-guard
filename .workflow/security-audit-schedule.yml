@@ -41,7 +41,7 @@ stages:
 triggers:
   trigger: auto
   schedule:
-  - cron: '0 0 ? * 2'
+  - cron: '0 0 * * 2'
 notify: []
 ref_variable:
 - LANG
