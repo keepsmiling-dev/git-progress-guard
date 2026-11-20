@@ -1,0 +1,96 @@
+version: "1.0"
+name: ci-pipeline
+displayName: GitProgressGuard CI
+# 结构说明（Gitee Go 语义）：
+#   - 阶段（stages）之间天生串行，没有 needs / dependsOn 这种跨阶段并行语法。
+#   - 同一阶段内，未声明 dependsOn 的任务默认并行执行；声明 dependsOn 才串行。
+#   - 因此“并行 Job”只能放在同一个阶段里，最后一个阶段做汇总门禁。
+#   - 汇总阶段 trigger: auto，只有前一阶段全部任务成功才会运行。
+stages:
+- name: quality-gates
+  displayName: 质量门禁（5 个 Job 并行）
+  strategy: naturally
+  trigger: auto
+  steps:
+  # ----------------------------------------------------------------------------
+  # Job 1：质量检查（后端 + 前端 lint / format）
+  # ----------------------------------------------------------------------------
+  - step: shell@agent
+    name: quality-checks
+    displayName: 质量检查 · 前后端 lint + format
+    script: |-
+      rem Reuse npm's cache on this persistent Windows Agent
+      set "npm_config_cache=%LOCALAPPDATA%\npm-cache"
+      echo ================================================================
+      echo  [1/2] BACKEND  install + lint + format check
+      echo ================================================================
+      call npm ci --prefer-offline --no-audit --no-fund || (echo [FAIL] BACKEND DEPENDENCY INSTALL FAILED - see log above & exit /b 1)
+      call npm run lint:check || (echo [FAIL] BACKEND LINT FAILED - see log above & exit /b 1)
+      call npm run format:check || (echo [FAIL] BACKEND FORMAT CHECK FAILED - see log above & exit /b 1)
+      echo ================================================================
+      echo  [2/2] FRONTEND install + lint + format check
+      echo ================================================================
+      cd client || exit /b 1
+      set "npm_config_cache=%LOCALAPPDATA%\npm-cache"
+      call npm ci --prefer-offline --no-audit --no-fund || (echo [FAIL] FRONTEND DEPENDENCY INSTALL FAILED - see log above & exit /b 1)
+      call npm run lint:check || (echo [FAIL] FRONTEND LINT FAILED - see log above & exit /b 1)
+      call npm run format:check || (echo [FAIL] FRONTEND FORMAT CHECK FAILED - see log above & exit /b 1)
+      echo === QUALITY CHECKS PASSED ===
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+  # ----------------------------------------------------------------------------
+  # Job 2：安全审计（后端 + 前端依赖审计，不装依赖，npm audit 直接读 lockfile）
+  # ----------------------------------------------------------------------------
+  - step: shell@agent
+    name: security-audit
+    displayName: 安全审计 · 前后端依赖审计（High/Critical 阻断）
+    script: |-
+      echo ================================================================
+      echo  [1/2] BACKEND  dependency audit
+      echo ================================================================
+      call npm run audit:security || (echo [FAIL] BACKEND SECURITY AUDIT FAILED - see report above & exit /b 1)
+      echo ================================================================
+      echo  [2/2] FRONTEND dependency audit
+      echo ================================================================
+      cd client || exit /b 1
+      call npm run audit:security || (echo [FAIL] FRONTEND SECURITY AUDIT FAILED - see report above & exit /b 1)
+      echo === SECURITY AUDIT PASSED ===
+    gitClone: "true"
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
+  # ----------------------------------------------------------------------------
+  # Job 3：后端类型检查 + 单元测试（带覆盖率，上传 artifact）
+  # ----------------------------------------------------------------------------
+  - step: shell@agent
+    name: backend-tests
+    displayName: 后端测试 · type-check + test:coverage
+    script: |-
+      rem Reuse npm's cache on this persistent Windows Agent
+      set "npm_config_cache=%LOCALAPPDATA%\npm-cache"
+      echo ================================================================
+      echo  BACKEND  install + type-check + test coverage
+      echo ================================================================
+      call npm ci --prefer-offline --no-audit --no-fund || (echo [FAIL] BACKEND DEPENDENCY INSTALL FAILED - see log above & exit /b 1)
+      call npm run type-check || (echo [FAIL] BACKEND TYPE CHECK FAILED - see tsc output above & exit /b 1)
+      call npm run test:coverage || (echo [FAIL] BACKEND TESTS FAILED - see report above & exit /b 1)
+      echo === BACKEND TESTS PASSED ===
+    gitClone: "true"
+    artifacts:
+    - name: coverage-report
+      path:
+      - coverage
+    hostGroupID:
+      ID: test-host
+      hostID:
+      - 29ed8e45-184a-4cc9-896f-43999387379a
+    strategy:
+      retry: "0"
