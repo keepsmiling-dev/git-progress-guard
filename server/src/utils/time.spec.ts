@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  dateIn,
-  daysUntil,
-  localNowIn,
-  parseUtcText,
-  toLocalIn,
-  todayIn,
-  utcNowText,
-} from './time'
+import { dateIn, daysUntil, localNowIn, parseUtcText, toLocalIn, todayIn, utcNowText } from './time'
 
 /* 时间口径是铁律 9：库里存 UTC、界面和 Evidence Pack 按项目时区。
    这里不测「机器本地时区」——测试机在哪都该得到同一组结果。
@@ -63,9 +55,7 @@ describe('todayIn / dateIn', () => {
 describe('localNowIn', () => {
   it('午夜用 00:00 而不是 24:00，否则 local_now 会多出一天', () => {
     /* 上海 2026-11-04 00:00（UTC 前一天 16:00） */
-    expect(localNowIn('Asia/Shanghai', new Date('2026-11-03T16:00:00Z'))).toBe(
-      '2026-11-04 00:00',
-    )
+    expect(localNowIn('Asia/Shanghai', new Date('2026-11-03T16:00:00Z'))).toBe('2026-11-04 00:00')
   })
 })
 
