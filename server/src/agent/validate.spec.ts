@@ -7,7 +7,7 @@ import { mergeDuplicateEvidence } from './validate'
    这两条是「推断不能被伪装成事实」和「一条证据不能被拆成两条」的分界，
    改错任何一边报告页的语义都会变。 */
 
-type Evidence = Evaluation['evidence']
+// type Evidence = Evaluation['evidence']
 
 describe('mergeDuplicateEvidence', () => {
   it('同 source_id + 同 type 合并为一条，同 source_id 的 fact / inference 保持两条', () => {
