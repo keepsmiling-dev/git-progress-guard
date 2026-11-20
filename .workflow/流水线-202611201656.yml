@@ -1,6 +1,6 @@
 version: "1.0"
-name: GitProgressGuard-CI-Test
-displayName: GitProgressGuard CI 多任务测试
+name: GitProgressGuard-CI-Cache-Test
+displayName: GitProgressGuard 缓存测试
 
 stages:
 - name: quality-gates
@@ -8,37 +8,20 @@ stages:
   strategy: naturally
   trigger: auto
   steps:
-
-  # Job 1
   - step: shell@agent
-    name: shell-smoke-test-1
-    displayName: Shell Agent 测试 1
+    name: shell-cache-test
+    displayName: Shell Agent 缓存测试
     script: |
       echo =================================
-      echo SHELL AGENT TEST 1
+      echo SHELL AGENT CACHE TEST
       echo =================================
-      echo Hello from Job 1
-    gitClone: "true"
-    hostGroupID:
-      ID: test-host
-      hostID:
-      - 29ed8e45-184a-4cc9-896f-43999387379a
-    strategy:
-      retry: "0"
-
-  # Job 2
-  - step: shell@agent
-    name: shell-smoke-test-2
-    displayName: Shell Agent 测试 2
-    script: |
-      echo =================================
-      echo SHELL AGENT TEST 2
-      echo =================================
-      echo Hello from Job 2
+      echo Hello GitProgressGuard
     gitClone: "true"
     hostGroupID: test-host
     strategy:
       retry: "0"
+    caches:
+    - "~/.npm"
 
 triggers:
   trigger: auto
