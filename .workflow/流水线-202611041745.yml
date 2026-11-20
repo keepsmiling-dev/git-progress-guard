@@ -18,8 +18,6 @@ stages:
   - step: shell@agent
     name: quality-checks
     displayName: 质量检查 · 前后端 lint + format
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
     script: |-
       set "ROOT=%CD%"
       set "npm_config_cache=%ROOT%\.npm-cache"
@@ -57,8 +55,6 @@ stages:
   - step: shell@agent
     name: security-audit
     displayName: 安全审计 · 前后端依赖审计（High/Critical 阻断）
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
     script: |-
       echo ================================================================
       echo  [1/2] BACKEND  dependency audit
@@ -83,8 +79,6 @@ stages:
   - step: shell@agent
     name: backend-tests
     displayName: 后端测试 · type-check + test:coverage
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
     script: |-
       set "ROOT=%CD%"
       set "npm_config_cache=%ROOT%\.npm-cache"
@@ -116,8 +110,6 @@ stages:
   - step: shell@agent
     name: frontend-build
     displayName: 前端构建 · test:unit + build
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
     script: |-
       set "ROOT=%CD%"
       set "npm_config_cache=%ROOT%\.npm-cache"
@@ -158,8 +150,6 @@ stages:
   - step: shell@agent
     name: mobile-e2e-tests
     displayName: 移动端 E2E · Playwright + Chromium
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
     script: |-
       set "ROOT=%CD%"
       set "npm_config_cache=%ROOT%\.npm-cache"
@@ -203,8 +193,7 @@ stages:
   - step: shell@agent
     name: ci-summary
     displayName: 汇总 · 全部质量门禁通过
-    schedulerType: DISTRIBUTED
-    scriptType: BAT
+
     script: |-
       echo ================================================================
       echo  CI SUMMARY - ALL QUALITY GATES PASSED
