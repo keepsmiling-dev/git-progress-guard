@@ -64,7 +64,7 @@ stages:
       call npm run audit:security || (echo [FAIL] FRONTEND SECURITY AUDIT FAILED - see report above & exit /b 1)
       echo === SECURITY AUDIT PASSED ===
     gitClone: "true"
-    hostGroupID:test-host
+    hostGroupID: test-host
     strategy:
       retry: "0"
   # ----------------------------------------------------------------------------
