@@ -18,8 +18,10 @@ stages:
     hostGroupID: test-host
     strategy:
       retry: "0"
-    caches:
-    - .npm-cache
+    artifacts:
+    - name: test-artifact
+      path:
+      - ./test-output
 
 triggers:
   trigger: auto
