@@ -209,11 +209,7 @@ describe('selectTasksCompletedBetween', () => {
       { id: 16, title: 'Prompt 设计', completed_at: '2026-11-03 10:00:00' },
     ]
 
-    const result = selectTasksCompletedBetween(
-      1,
-      '2026-11-03 02:00:00',
-      '2026-11-04 02:00:00',
-    )
+    const result = selectTasksCompletedBetween(1, '2026-11-03 02:00:00', '2026-11-04 02:00:00')
 
     expect(result).toEqual(mockState.completedTasks)
     expect(mockState.calls).toEqual([

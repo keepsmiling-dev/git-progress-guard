@@ -8,9 +8,7 @@ import { parseCommitLine, parseGitDate } from './commitLine'
 
 describe('parseCommitLine', () => {
   it('解析 Tab 分隔的四段：hash、作者、提交时刻、标题', () => {
-    const parsed = parseCommitLine(
-      'a1b2c3d\tAlice\t2026-11-03 11:50:13 +0800\tfeat: 支持外部仓库',
-    )
+    const parsed = parseCommitLine('a1b2c3d\tAlice\t2026-11-03 11:50:13 +0800\tfeat: 支持外部仓库')
 
     expect(parsed).toEqual({
       hash: 'a1b2c3d',
@@ -83,9 +81,7 @@ describe('parseCommitLine', () => {
   })
 
   it('标题里带 Tab 时整段保留，不把第 5 段当成新字段', () => {
-    const parsed = parseCommitLine(
-      'abc1234\tAlice\t2026-11-03 11:50:13 +0800\tfeat:\t分页\t与筛选',
-    )
+    const parsed = parseCommitLine('abc1234\tAlice\t2026-11-03 11:50:13 +0800\tfeat:\t分页\t与筛选')
 
     expect(parsed.hash).toBe('abc1234')
     expect(parsed.subject).toBe('feat:\t分页\t与筛选')
