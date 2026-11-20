@@ -393,8 +393,8 @@ router.get('/:id/pr-trends', async (req, res) => {
 
     const days = buildTrendDays(project.timezone, now)
     const indexByDay = new Map(days.map((day, index) => [day, index]))
-    const counts = new Array<number>(days.length).fill(0)
-
+    const counts = Array.from({ length: days.length }, () => 0)
+    
     for (const item of items) {
       const createdAt = new Date(item.created_at)
       if (Number.isNaN(createdAt.getTime())) continue
