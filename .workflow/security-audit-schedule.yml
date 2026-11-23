@@ -10,7 +10,7 @@ stages:
   - step: shell@agent
     name: backend-security-audit
     displayName: 后端依赖安全审计（High/Critical 阻断）
-    # 🚨 删掉了 schedulerType: DISTRIBUTED 和 scriptType: BAT
+    schedulerType: DISTRIBUTED
     script: |-
       echo === 开始后端依赖安全审计 ===
       call npm run audit:security || exit /b 1
@@ -25,7 +25,7 @@ stages:
   - step: shell@agent
     name: frontend-security-audit
     displayName: 前端依赖安全审计（High/Critical 阻断）
-    # 🚨 删掉了 schedulerType: DISTRIBUTED 和 scriptType: BAT
+    schedulerType: DISTRIBUTED
     script: |-
       echo === 开始前端依赖安全审计 ===
       cd client
@@ -41,7 +41,7 @@ stages:
 triggers:
   trigger: auto
   schedule:
-  - cron: '0 0 * * 1'
+  - cron: '0 0 9 ? * 2 '
 notify: []
 ref_variable:
 - LANG
