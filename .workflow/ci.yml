@@ -41,8 +41,6 @@ stages:
     # lock 变了也只补下载新增/变更的包。Windows 代理机默认缓存在 %LocalAppData%\npm-cache，
     # 这里用 npm_config_cache 固定到仓库根目录下的 .npm-cache，Gitee Go 才能按相对路径稳定缓存。
     # 前后端共用同一个缓存目录（内容寻址，互不冲突），也不会落在 client/ 里干扰 eslint/oxlint。
-    caches:
-    - .npm-cache
     hostGroupID:
       ID: test-host
       hostID:
