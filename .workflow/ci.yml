@@ -94,8 +94,6 @@ stages:
     - name: coverage-report
       path:
       - coverage
-    caches:
-    - .npm-cache
     hostGroupID:
       ID: test-host
       hostID:
@@ -128,8 +126,6 @@ stages:
     - name: frontend-dist
       path:
       - client/dist
-    caches:
-    - .npm-cache
     hostGroupID:
       ID: test-host
       hostID:
@@ -176,8 +172,6 @@ stages:
     - name: playwright-test-results
       path:
       - client/test-results
-    caches:
-    - .npm-cache
     - .playwright-browsers
     hostGroupID:
       ID: test-host
@@ -193,7 +187,6 @@ stages:
   - step: shell@agent
     name: ci-summary
     displayName: 汇总 · 全部质量门禁通过
-
     script: |-
       echo ================================================================
       echo  CI SUMMARY - ALL QUALITY GATES PASSED
