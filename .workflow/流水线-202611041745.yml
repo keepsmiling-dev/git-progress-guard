@@ -1,23 +1,16 @@
 version: "1.0"
 name: ci-pipeline
 displayName: GitProgressGuard CI
-# 结构说明（Gitee Go 语义）：
-#   - 阶段（stages）之间天生串行，没有 needs / dependsOn 这种跨阶段并行语法。
-#   - 同一阶段内，未声明 dependsOn 的任务默认并行执行；声明 dependsOn 才串行。
-#   - 因此“并行 Job”只能放在同一个阶段里，最后一个阶段做汇总门禁。
-#   - 汇总阶段 trigger: auto，只有前一阶段全部任务成功才会运行。
 stages:
-- name: quality-gates
+- name: 质量门禁（5 个 Job 并行）
   displayName: 质量门禁（5 个 Job 并行）
   strategy: naturally
   trigger: auto
   steps:
-  # ----------------------------------------------------------------------------
-  # Job 1：质量检查（后端 + 前端 lint / format）
-  # ----------------------------------------------------------------------------
   - step: shell@agent
     name: quality-checks
     displayName: 质量检查 · 前后端 lint + format
+    schedulerType: DISTRIBUTED
     script: |-
       rem Reuse npm's cache on this persistent Windows Agent
       set "npm_config_cache=%LOCALAPPDATA%\npm-cache"
@@ -43,12 +36,10 @@ stages:
       - 29ed8e45-184a-4cc9-896f-43999387379a
     strategy:
       retry: "0"
-  # ----------------------------------------------------------------------------
-  # Job 2：安全审计（后端 + 前端依赖审计，不装依赖，npm audit 直接读 lockfile）
-  # ----------------------------------------------------------------------------
   - step: shell@agent
     name: security-audit
     displayName: 安全审计 · 前后端依赖审计（High/Critical 阻断）
+    schedulerType: DISTRIBUTED
     script: |-
       echo ================================================================
       echo  [1/2] BACKEND  dependency audit
@@ -67,12 +58,10 @@ stages:
       - 29ed8e45-184a-4cc9-896f-43999387379a
     strategy:
       retry: "0"
-  # ----------------------------------------------------------------------------
-  # Job 3：后端类型检查 + 单元测试（带覆盖率，上传 artifact）
-  # ----------------------------------------------------------------------------
   - step: shell@agent
     name: backend-tests
     displayName: 后端测试 · type-check + test:coverage
+    schedulerType: DISTRIBUTED
     script: |-
       rem Reuse npm's cache on this persistent Windows Agent
       set "npm_config_cache=%LOCALAPPDATA%\npm-cache"
@@ -84,13 +73,12 @@ stages:
       call npm run test:coverage || (echo [FAIL] BACKEND TESTS FAILED - see report above & exit /b 1)
       echo === BACKEND TESTS PASSED ===
     gitClone: "true"
-    artifacts:
-    - name: coverage-report
-      path:
-      - coverage
     hostGroupID:
       ID: test-host
       hostID:
       - 29ed8e45-184a-4cc9-896f-43999387379a
     strategy:
       retry: "0"
+triggers:
+  trigger: manual
+notify: []
