@@ -2,6 +2,12 @@ import { fileURLToPath } from 'node:url'
 import { mergeConfig, defineConfig, configDefaults } from 'vitest/config'
 import viteConfig from './vite.config.ts'
 
+// 禁用 Node 实验性 Web Storage，交还控制权给 jsdom
+const flag = '--no-experimental-webstorage'
+if (!process.env.NODE_OPTIONS?.includes(flag)) {
+  process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} ${flag}`.trim()
+}
+
 export default mergeConfig(
   viteConfig,
   defineConfig({

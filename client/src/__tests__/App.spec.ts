@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-
+import { flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
@@ -16,6 +17,8 @@ const EMPTY_RESPONSES: Array<[RegExp, unknown]> = [
   [/\/api\/projects\/overview/, { projects: [], recent_reviews: [] }],
   [/\/api\/heatmap/, { days: [], projects: [] }],
   [/\/api\/reminders/, { reminders: [], counts: { pending: 0, resolved: 0, all: 0 } }],
+  [/\/api\/milestones/, { milestones: [] }],          // 里程碑
+  [/\/api\/tasks/, { tasks: [] }],                    // 任务
 ]
 
 function jsonResponse(data: unknown): Response {
@@ -46,7 +49,19 @@ describe('App', () => {
     router.push('/')
     await router.isReady()
 
-    const wrapper = mount(App, { global: { plugins: [router, createPinia()] } })
+    const wrapper = mount(App, { 
+      global: { 
+        plugins: [router, createPinia()], 
+        config: {
+          errorHandler(err) {
+            throw err
+          },
+        },
+      } 
+    })
+
+    await flushPromises()   // 等 fetch 的 promise resolve
+    await nextTick()       
 
     // '/' 重定向到 /overview，断言页面标题而不是侧边栏菜单文字
     expect(wrapper.find('h1').text()).toBe('项目总览')

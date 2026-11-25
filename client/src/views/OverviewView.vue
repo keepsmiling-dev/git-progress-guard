@@ -702,13 +702,15 @@ async function loadReminders(): Promise<void> {
   try {
     /* 总览只关心待处理；已处理列表不进这张卡片。
        提醒已经落表，这里按 status 直接取 pending 列表 */
-    reminders.value = (await getReminders(projectId.value, { status: 'pending' })).reminders
-    /* 成功后清掉上一次的错误，理由同 loadOverview */
+    const res = await getReminders(projectId.value, { status: 'pending' })
+    reminders.value = res?.reminders ?? []    /* 成功后清掉上一次的错误，理由同 loadOverview */
     remindersError.value = ''
   } catch (err) {
     /* 两条失败路径都落在这里：后端返回 { error } 时 api 层抛 Error（中文原文），
        fetch 本身失败（后端没起）抛 TypeError。统一取 message 当界面文案 */
     remindersError.value = err instanceof Error ? err.message : String(err)
+    /* 请求失败时，清空列表数据，防止渲染脏数据导致组件崩溃 */
+    reminders.value = [] 
   } finally {
     /* 放在 finally：成功和失败都要收掉加载态 */
     remindersLoading.value = false
