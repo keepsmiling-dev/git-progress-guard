@@ -105,7 +105,7 @@ stages:
   # ----------------------------------------------------------------------------
   - step: shell@agent
     name: frontend-build
-    displayName: 前端构建 · test:unit + build
+    displayName: 前端构建 · test:ci + build
     script: |-
       set "ROOT=%CD%"
       set "npm_config_cache=%ROOT%\.npm-cache"
@@ -116,7 +116,9 @@ stages:
       echo        with vite build; no separate type-check step is needed.
       echo ================================================================
       call npm ci --prefer-offline --no-audit --no-fund || (echo [FAIL] FRONTEND DEPENDENCY INSTALL FAILED - see log above & exit /b 1)
-      call npm run test:unit -- --run || (echo [FAIL] FRONTEND UNIT TESTS FAILED - see report above & exit /b 1)
+      rem test:ci = vitest run --reporter=verbose + vitest.config.ts 里的单进程配置；
+      rem verbose 能看出中途卡在哪个用例上
+      call npm run test:ci || (echo [FAIL] FRONTEND UNIT TESTS FAILED - see report above & exit /b 1)
       call npm run build || (echo [FAIL] FRONTEND BUILD OR TYPE CHECK FAILED - see type-check/build-only output above & exit /b 1)
       echo === FRONTEND BUILD PASSED ===
     gitClone: "true"
