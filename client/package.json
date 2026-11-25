@@ -8,6 +8,7 @@
     "build": "run-p type-check \"build-only {@}\" --",
     "preview": "vite preview",
     "test:unit": "vitest",
+    "test:ci": "vitest run --reporter=verbose",
     "e2e:free-ports": "node scripts/free-e2e-ports.mjs",
     "pretest:e2e": "node scripts/free-e2e-ports.mjs",
     "test:e2e": "playwright test",
