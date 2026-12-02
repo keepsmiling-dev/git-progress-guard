@@ -1,0 +1,272 @@
+# GitHub Actions CI —— 由 .workflow/ci.yml（Gitee Go）迁移而来。
+# Gitee 流水线保持原样继续可用，两条流水线暂时并存。
+#
+# ============================================================================
+# 需要在 GitHub 仓库 Settings → Secrets and variables → Actions 手动配置的 Secrets：
+#   —— 无。Gitee 侧只引用了 LANG / LC_ALL 和本地 npm 缓存目录，没有密钥。
+#   单元测试使用 NODE_ENV=test 的 :memory: 数据库，E2E 使用 E2E_BACKEND=0 +
+#   API mock，均不读取 .env。
+#   若后续把 AI 评估真正接入 CI，再补：LLM_API_KEY、ENCRYPTION_KEY。
+# ============================================================================
+#
+# Node 版本：仓库没有 .nvmrc；client/package.json 的 engines 为
+#   "^22.18.0 || >=24.12.0"，因此暂取 22.x（>= 22.18.0）。
+#   TODO(待确认)：是否统一到 24.x；确认后同步修改下面的 NODE_VERSION 与 engines。
+#
+# 触发条件按迁移要求：push 所有分支 + PR 目标 main。
+#   注意：Gitee 侧 push 只监听 main，这里按本次任务要求放宽到所有分支。
+
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 同一分支 / PR 的新提交取消旧运行，避免重复占用 runner
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22.x'
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1：质量检查（后端 + 前端 lint / format）
+  # Gitee: quality-checks
+  # ---------------------------------------------------------------------------
+  lint:
+    name: 质量检查 · 前后端 lint + format
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 缓存 npm 依赖
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'client/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
+      # lint 只需要 oxlint / prettier / eslint，不需要 better-sqlite3 的原生构建。
+      # --ignore-scripts 避免在这个 Job 里触发 native 编译；顺带省时间。
+      - name: 后端 安装依赖
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
+
+      - name: 后端 lint（oxlint server/src）
+        run: npm run lint:check
+
+      - name: 后端 format check（prettier）
+        run: npm run format:check
+
+      - name: 前端 安装依赖
+        working-directory: client
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
+
+      - name: 前端 lint（oxlint + eslint）
+        working-directory: client
+        run: npm run lint:check
+
+      - name: 前端 format check（prettier）
+        working-directory: client
+        run: npm run format:check
+
+  # ---------------------------------------------------------------------------
+  # Job 2：安全审计（前后端依赖审计，High/Critical 阻断）
+  # Gitee: security-audit
+  # 不安装依赖：audit 脚本直接读 lockfile，走官方 registry。
+  # ---------------------------------------------------------------------------
+  security-audit:
+    name: 安全审计 · 前后端依赖审计（High/Critical 阻断）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 后端依赖安全审计
+        run: npm run audit:security
+
+      - name: 前端依赖安全审计
+        working-directory: client
+        run: npm run audit:security
+
+  # ---------------------------------------------------------------------------
+  # Job 3：后端类型检查 + 单元测试（带覆盖率，上传 artifact）
+  # Gitee: backend-tests
+  # ---------------------------------------------------------------------------
+  unit-test-server:
+    name: 后端测试 · type-check + test:coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 缓存 npm 依赖
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'client/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
+      # better-sqlite3 优先用预编译二进制；Linux 上没有匹配产物时回退到源码编译。
+      # ubuntu-latest 通常自带 python3 / build-essential，这里保底安装一次。
+      - name: 安装依赖（better-sqlite3 失败时补编译工具链后重试）
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund || {
+            echo "::warning::npm ci 失败，安装 python3 / build-essential 后重试（better-sqlite3 可能缺少预编译产物）"
+            sudo apt-get update
+            sudo apt-get install -y python3 build-essential
+            npm ci --prefer-offline --no-audit --no-fund
+          }
+
+      - name: 后端类型检查（tsc -p .）
+        run: npm run type-check
+
+      - name: 后端单元测试 + 覆盖率
+        run: npm run test:coverage
+
+      - name: 上传覆盖率报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage
+          if-no-files-found: warn
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Job 4：前端单元测试 + 生产构建
+  # Gitee: frontend-build
+  # npm run build 本身是 run-p type-check build-only，不再单独跑 vue-tsc。
+  # ---------------------------------------------------------------------------
+  build:
+    name: 前端构建 · 单测(test:ci) + 生产构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 缓存 npm 依赖
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'client/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
+      - name: 前端 安装依赖
+        working-directory: client
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      # test:ci = vitest run --reporter=verbose；client/vitest.config.ts 已限制单 worker
+      - name: 前端单元测试
+        working-directory: client
+        run: npm run test:ci
+
+      - name: 前端生产构建（含 vue-tsc 类型检查）
+        working-directory: client
+        run: npm run build
+
+      - name: 上传前端构建产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: client/dist
+          if-no-files-found: warn
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Job 5：移动端 / 全视口 E2E（Playwright + Chromium）
+  # Gitee: mobile-e2e-tests
+  # E2E_BACKEND=0 只拉起 Vite（5273），用例内部自带 API mock，不连真实后端。
+  # CI=true 启用 playwright.config.ts 的 forbidOnly / 2 次重试 / 单 worker。
+  # ---------------------------------------------------------------------------
+  e2e:
+    name: 移动端 E2E · Playwright + Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      E2E_BACKEND: '0'
+      CI: 'true'
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 缓存 npm 依赖
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'client/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
+      # Chromium 缓存在 Linux 默认位置 ~/.cache/ms-playwright
+      - name: 缓存 Playwright 浏览器
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('client/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+
+      - name: 前端 安装依赖
+        working-directory: client
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      # Windows 侧不能加 --with-deps（那是 Linux 系统库）；Linux 必须加。
+      - name: 安装 Chromium 及系统依赖
+        working-directory: client
+        run: npx playwright install --with-deps chromium
+
+      - name: 运行 E2E（Playwright）
+        working-directory: client
+        run: npm run test:e2e:ci
+
+      - name: 上传 Playwright 报告与失败留证
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            client/playwright-report
+            client/test-results
+          if-no-files-found: warn
+          retention-days: 7
