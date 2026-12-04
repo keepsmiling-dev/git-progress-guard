@@ -31,6 +31,8 @@ dist-ssr/
 .env
 .env.local
 .env.*.local
+# act 本地 secrets（模板 .secrets.example 保留在版本库）
+.secrets
 
 # Logs
 logs/
