@@ -1,7 +1,7 @@
 # Agent 设计规范
 
 > 适用于 M3 AI 评估阶段，落地在 `server/src/agent/`。
-> 依据：`docs/需求文档.md` FR-06、4.3 节；`CLAUDE.md` 第六节铁律。
+> 依据：`docs/01-业务与规划/需求文档.md` FR-06、4.3 节；`CLAUDE.md` 第六节铁律。
 > 本文只定义**契约**：喂什么、要什么、怎么验。模型选型、Key 管理、脱敏实现
 > （`server/src/security/`）不在本文范围内，脱敏只作为输入的前置条件出现。
 
@@ -109,7 +109,7 @@ export type DataScope =
   | 'plan'          // 计划与任务：里程碑、任务的标题、状态、权重、日期、完成标准
   | 'git_meta'      // 分支、HEAD、变更数量、提交标题（不含正文）
   | 'code_content'  // 仓库代码内容（铁律 8：当前一律不发）
-  | 'remote_status' // 远端仓库状态（M2.5：当前 pack 里还没有这个字段）
+  | 'remote_status' // 远端仓库状态（M2.5 已取消；当前 pack 里没有这个字段）
 
 /** 本次评估的绝对时间窗口，模型说「本周期」「最近」只能指这一段。
     反馈重评继承父报告的窗口，不重新取 NOW() */
@@ -341,7 +341,7 @@ export interface CorrectionEvidence {
 外部托管平台项目（`projects.external_platform` 非空）没有本地仓库，
 一次审查不跑 git，改为请求平台 API 拉最近 10 个 PR：
 
-- 落库：`snapshots.external_data`（形状见 `docs/数据模型.md`），
+- 落库：`snapshots.external_data`（形状见 `docs/02-架构与设计/数据模型.md`），
   快照的 `branch` 用项目观察分支，`head` / 提交 / 工作区字段全部为 `NULL`；
 - 进包：`external_evidence`，每条 PR 的 `source_id` 是 `pr:<platform>:<number>`；
 - 采集失败：快照 `status = 'failed'`、`error_message` 记原因，包里的
@@ -373,7 +373,7 @@ export interface CorrectionEvidence {
 2026-10-30 之前用的是「`updated_at` 落在区间内 + 当前状态为 done」的近似：
 早就完成的任务只要在区间内改了标题，就会被重复算成完成；完成又撤回也分辨不出来。
 口径改掉之后这类误判没有了，但老库里已经 done 的任务没有 `completed_at`，
-不会出现在任何周期的完成清单里——这是不回填的代价，不是漏数（见 `docs/数据模型.md`）。
+不会出现在任何周期的完成清单里——这是不回填的代价，不是漏数（见 `docs/02-架构与设计/数据模型.md`）。
 
 Prompt 仍然禁止据此宣布业务验收：「完成」只指用户把状态改成了 done。
 
@@ -409,7 +409,7 @@ pack 组装器仍然直接查库，不调用这两个 HTTP 接口——服务端
 | `confidence` | object | `level` 高/中/低；`missing_info` 0–5 条 | `reviews.confidence` |
 
 枚举值是固定字面量，模型必须原样输出，服务端不做中英映射——`reviews.ai_status`
-在 `docs/数据模型.md` 里存的就是这五个中文值加上「评估不可用」。
+在 `docs/02-架构与设计/数据模型.md` 里存的就是这五个中文值加上「评估不可用」。
 
 `evidence[].subtext` 不在模型契约里：校验通过后由 `server/src/agent/subtext.ts`
 按 `source_id` 查库 / 查 pack 拼装，和 evidence 一起落进 `reviews.evidence`。
