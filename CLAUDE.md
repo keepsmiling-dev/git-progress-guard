@@ -154,6 +154,7 @@ GitProgressGuard/
 | reminders | 提醒 / 工单，待处理和已处理同一张表，支持搜索、筛选、批量操作 |
 | platform_credentials | 全局（账号级）平台授权凭据，`platform` 唯一 |
 | project_integrations | 外部接入配置（2026-11-16 起暂不使用，待清理） |
+| user_profile | 当前用户资料（单用户，固定 `id = 1`，只有姓名） |
 
 ### 关键约束
 
@@ -221,6 +222,11 @@ GitProgressGuard/
   只作唯一标识，不是本地路径。绑定由 `POST /api/projects` 和建项目同一条 INSERT
   写入，不拆成「先建项目再建集成」两次请求——那种做法失败时会留下绑不上仓库的
   半成品项目，重试还会撞 `repo_path` 唯一约束
+- `user_profile` 固定一行 `id = 1`（单用户本地工具）：`PUT /api/user/profile`
+  只改姓名，`WHERE id = 1` 写死在 SQL 里，请求体里的 id 不进语句；
+  姓名 Zod 校验 trim 后 1–20 字符，`updated_at` 用 `datetime('now')` 写 UTC。
+  `db.ts` 首次启动用 `INSERT OR IGNORE` 种默认行「林远」，重复启动不覆盖已改姓名。
+  「个人工作空间」是界面固定文案，不属于用户资料，不存这张表
 - `platform_credentials.access_token_encrypted` 只存密文（`utils/crypto.ts`），
   接口只回「已配置 / 未配置」，任何拼 Evidence Pack 的代码都不许读它
 - 所有时间存 UTC；但发给 AI 的 Evidence Pack 里所有时间必须是项目时区的本地时间

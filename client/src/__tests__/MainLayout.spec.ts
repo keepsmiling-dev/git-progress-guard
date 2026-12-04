@@ -13,6 +13,17 @@ vi.mock('@/api/projects', () => ({
   getProjects: vi.fn<() => Promise<Project[]>>().mockResolvedValue([]),
 }))
 
+/* 侧栏挂载时 user store 也会拉一次当前用户资料，同样挡掉，
+   避免用例真去连 localhost:3000 */
+vi.mock('@/api/user', () => ({
+  getUserProfile: vi.fn().mockResolvedValue({
+    id: 1,
+    name: '林远',
+    updated_at: '2026-01-01 00:00:00',
+  }),
+  updateUserProfile: vi.fn(),
+}))
+
 // 用桩路由而非真实路由表：真实路由的根记录就是 MainLayout，直接挂载
 // MainLayout 时它内部的 RouterView 处于 depth 0，会再渲染一次 MainLayout，
 // 菜单项翻倍。这里只关心侧栏，给桩即可隔离。

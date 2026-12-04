@@ -15,6 +15,7 @@ import { routes } from '../router'
 const EMPTY_RESPONSES: Array<[RegExp, unknown]> = [
   /* 这条必须排在通用 /api/projects 前面 */
   [/\/api\/projects\/overview/, { projects: [], recent_reviews: [] }],
+  [/\/api\/user\/profile/, { id: 1, name: '林远', updated_at: '2026-01-01 00:00:00' }],
   [/\/api\/heatmap/, { days: [], projects: [] }],
   [/\/api\/reminders/, { reminders: [], counts: { pending: 0, resolved: 0, all: 0 } }],
   [/\/api\/milestones/, { milestones: [] }],          // 里程碑

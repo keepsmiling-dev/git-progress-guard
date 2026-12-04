@@ -404,6 +404,22 @@ function applySchema(db: Database.Database): void {
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  /* 当前用户资料（单用户本地工具，固定只有一行 id = 1）。
+     侧栏底部的姓名来自这里，PUT /api/user/profile 只允许改这一行。
+     「个人工作空间」是界面固定文案，不属于用户资料，不存这张表。
+
+     updated_at 显式写 datetime('now')：SQLite 的 DEFAULT 只在 INSERT 时生效
+     （同其他表），UPDATE 时要自己写；存的是 UTC（铁律 9）。 */
+  CREATE TABLE IF NOT EXISTS user_profile (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  /* 首次初始化写入默认姓名。INSERT OR IGNORE 保证重复启动不会把
+     用户改过的名字覆盖回默认值（老库也会在启动时补上这张表和这一行） */
+  INSERT OR IGNORE INTO user_profile (id, name) VALUES (1, '林远');
 `)
 }
 

@@ -79,8 +79,26 @@ describe('全新初始化', () => {
         'reminders',
         'project_integrations',
         'platform_credentials',
+        'user_profile',
       ]),
     )
+  })
+
+  it('user_profile 只有一行默认数据，重复初始化不覆盖已改姓名', () => {
+    const fresh = freshDb()
+
+    expect(fresh.prepare('SELECT id, name FROM user_profile').all()).toEqual([
+      { id: 1, name: '林远' },
+    ])
+
+    /* 模拟用户改过姓名后再次启动：INSERT OR IGNORE 不能把他改回去 */
+    fresh.prepare("UPDATE user_profile SET name = '张三' WHERE id = 1").run()
+    initDb(fresh)
+
+    const row = fresh.prepare('SELECT name FROM user_profile WHERE id = 1').get() as {
+      name: string
+    }
+    expect(row.name).toBe('张三')
   })
 
   it('建出提醒与集成配置的索引', () => {

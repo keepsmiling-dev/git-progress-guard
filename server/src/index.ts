@@ -15,6 +15,7 @@ import commitLogRouter from './routes/commitLog'
 import remindersRouter, { reminderActionsRouter } from './routes/reminders'
 import correctionsRouter from './routes/corrections'
 import settingsRouter from './routes/settings'
+import userRouter from './routes/user'
 import { initScheduler } from './jobs/scheduler'
 import './db'
 import cors from 'cors'
@@ -51,6 +52,8 @@ app.use('/api/reminders', reminderActionsRouter)
 app.use('/api/projects', correctionsRouter)
 /* 全局设置不挂在项目路径下：平台授权是账号级的，和当前项目无关 */
 app.use('/api/settings', settingsRouter)
+/* 当前用户资料同样不挂在项目路径下：单用户，固定一行 */
+app.use('/api/user', userRouter)
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true })

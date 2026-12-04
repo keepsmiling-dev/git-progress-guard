@@ -48,12 +48,14 @@
 
       <div class="divider"></div>
 
-      <!-- 侧栏底部用户信息，固定贴底 -->
-      <footer class="user-bar">
-        <span class="user-name">林远</span>
+      <!-- 侧栏底部用户信息，固定贴底。点击打开编辑弹窗 -->
+      <button type="button" class="user-bar" title="编辑姓名" @click="showEditPopup = true">
+        <span class="user-name">{{ userName }}</span>
         <span class="user-sep">·</span>
+        <!-- 工作空间名是固定的，不属于用户资料，不可编辑 -->
         <span class="user-workspace">个人工作空间</span>
-      </footer>
+        <van-icon name="edit" class="user-edit-icon" />
+      </button>
     </aside>
 
     <!-- 右侧内容区 -->
@@ -90,11 +92,14 @@
         {{ tab.label }}
       </van-tabbar-item>
     </van-tabbar>
+
+    <!-- 编辑姓名。弹窗自己读写 user store，保存后侧栏文字即时刷新 -->
+    <ProfileEditModal v-model:show="showEditPopup" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { Icon as VanIcon, Tabbar as VanTabbar, TabbarItem as VanTabbarItem } from 'vant'
@@ -103,6 +108,8 @@ import 'vant/es/tabbar/style/index'
 import 'vant/es/tabbar-item/style/index'
 
 import { useProjectStore } from '@/stores/project'
+import { useUserStore } from '@/stores/user'
+import ProfileEditModal from '@/components/user/ProfileEditModal.vue'
 
 /* 菜单项：路由名 + 图标。显示的文字不写在这里，统一从路由的 meta.title 取
    （router/index.ts）——侧栏和面包屑说的是同一件事，两边各存一份中文，
@@ -159,8 +166,17 @@ const {
   currentProjectId,
 } = storeToRefs(projectStore)
 
+/* ---------- 当前用户（姓名） ---------- */
+/* 姓名的真相在 user_profile 表，启动时拉一次回填；
+   localStorage 只是后端不可用时的首屏兜底（见 stores/user.ts）。
+   「个人工作空间」是静态文案，不进 store */
+const userStore = useUserStore()
+const { name: userName } = storeToRefs(userStore)
+const showEditPopup = ref(false)
+
 onMounted(() => {
   void projectStore.fetchProjects()
+  void userStore.fetchProfile()
 })
 
 /* 点仓库 = 选中它，并进详情页。先写 store 再跳：
@@ -383,14 +399,33 @@ const today = new Date().toLocaleDateString('zh-CN')
   color: $color-text-secondary;
 }
 
-/* 侧栏底部用户信息 */
+/* 侧栏底部用户信息。用 <button> 而不是 div：可点击、可键盘聚焦，
+   读屏也会把它念成一个按钮 */
 .user-bar {
   display: flex;
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
-  padding: 12px $content-padding;
+  /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节） */
+  width: 100%;
+  min-height: 44px;
+  padding: 0 $content-padding;
+  font-family: inherit;
   font-size: 12px;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+
+  &:hover {
+    background: $color-hover-bg;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $color-primary;
+    /* 负偏移：侧栏贴边，向外画会被裁掉 */
+    outline-offset: -2px;
+  }
 
   // 类名是 .user-* 而非 .user-bar-*，拼不出 &-name，只能后代嵌套。
   // 这三个都是 .user-bar 的直接子元素，视觉效果不变
@@ -406,6 +441,13 @@ const today = new Date().toLocaleDateString('zh-CN')
   .user-workspace {
     color: $color-text-secondary;
   }
+}
+
+/* 编辑图标推到最右，提示这一行可以点 */
+.user-edit-icon {
+  margin-left: auto;
+  font-size: 14px;
+  color: $color-text-disabled;
 }
 
 /* ---------- 右侧内容区 ---------- */
