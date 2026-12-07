@@ -18,9 +18,7 @@ interface UserProfileRow {
   updated_at: string
 }
 
-const selectProfile = db.prepare(
-  'SELECT id, name, updated_at FROM user_profile WHERE id = 1',
-)
+const selectProfile = db.prepare('SELECT id, name, updated_at FROM user_profile WHERE id = 1')
 
 const updateProfile = db.prepare(
   "UPDATE user_profile SET name = ?, updated_at = datetime('now') WHERE id = 1",
@@ -68,10 +66,7 @@ router.put('/profile', (req, res) => {
     }
     res.json(row)
   } catch (err) {
-    console.error(
-      'PUT /api/user/profile failed:',
-      err instanceof Error ? err.message : String(err),
-    )
+    console.error('PUT /api/user/profile failed:', err instanceof Error ? err.message : String(err))
     res.status(500).json({ error: '保存用户资料失败' })
   }
 })

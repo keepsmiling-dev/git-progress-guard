@@ -112,10 +112,12 @@ async function mountOverview(): Promise<{ wrapper: VueWrapper; router: Router }>
      断言「跳转后」时区分不出是真跳了还是压根没动 */
   await router.push('/overview')
 
+  /* 页面从 project store 取当前项目；每次挂载一份新的 pinia，
+     避免用例之间共享 currentProjectId。先建变量再挂载：
+     Pinia 4.1 对 inline createPinia() 的激活顺序更敏感 */
+  const pinia = createPinia()
   const wrapper = mount(OverviewView, {
-    /* 页面从 project store 取当前项目；每次挂载一份新的 pinia，
-       避免用例之间共享 currentProjectId */
-    global: { plugins: [router, createPinia()] },
+    global: { plugins: [router, pinia] },
   })
   return { wrapper, router }
 }

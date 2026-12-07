@@ -60,7 +60,8 @@ describe('临时验证：添加项目流程', () => {
     router.push('/add-project')
     await router.isReady()
 
-    const wrapper = mount(App, { global: { plugins: [router, createPinia()] } })
+    const pinia = createPinia()
+    const wrapper = mount(App, { global: { plugins: [router, pinia] } })
     await flushPromises()
 
     await wrapper.find('#project-name').setValue('测试项目')
@@ -119,7 +120,8 @@ describe('临时验证：第 2 步建立计划', () => {
     router.push('/add-project')
     await router.isReady()
 
-    const wrapper = mount(App, { global: { plugins: [router, createPinia()] } })
+    const pinia = createPinia()
+    const wrapper = mount(App, { global: { plugins: [router, pinia] } })
     await flushPromises()
 
     await wrapper.find('#project-name').setValue('测试项目')

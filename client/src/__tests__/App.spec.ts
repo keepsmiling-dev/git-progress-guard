@@ -50,9 +50,10 @@ describe('App', () => {
     router.push('/')
     await router.isReady()
 
-    const wrapper = mount(App, { 
-      global: { 
-        plugins: [router, createPinia()], 
+    const pinia = createPinia()
+    const wrapper = mount(App, {
+      global: {
+        plugins: [router, pinia],
         config: {
           errorHandler(err) {
             throw err

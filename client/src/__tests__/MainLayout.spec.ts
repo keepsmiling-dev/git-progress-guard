@@ -6,6 +6,7 @@ import { createRouter, createMemoryHistory } from 'vue-router'
 import MainLayout from '../layouts/MainLayout.vue'
 import { useProjectStore } from '@/stores/project'
 import type { Project } from '@/api/projects'
+import type { UserProfile } from '@/api/user'
 
 /* 侧栏挂载时会拉项目列表，不挡掉就是真去打 localhost:3000。
    这里只关心菜单图标，仓库列表给空即可 */
@@ -16,12 +17,12 @@ vi.mock('@/api/projects', () => ({
 /* 侧栏挂载时 user store 也会拉一次当前用户资料，同样挡掉，
    避免用例真去连 localhost:3000 */
 vi.mock('@/api/user', () => ({
-  getUserProfile: vi.fn().mockResolvedValue({
+  getUserProfile: vi.fn<() => Promise<UserProfile>>().mockResolvedValue({
     id: 1,
     name: '林远',
     updated_at: '2026-01-01 00:00:00',
   }),
-  updateUserProfile: vi.fn(),
+  updateUserProfile: vi.fn<() => Promise<UserProfile>>(),
 }))
 
 // 用桩路由而非真实路由表：真实路由的根记录就是 MainLayout，直接挂载
@@ -56,7 +57,8 @@ describe('MainLayout sidebar', () => {
     router.push('/overview')
     await router.isReady()
 
-    const wrapper = mount(MainLayout, { global: { plugins: [router, createPinia()] } })
+    const pinia = createPinia()
+    const wrapper = mount(MainLayout, { global: { plugins: [router, pinia] } })
 
     const items = wrapper.findAll('.menu .menu-item')
     expect(items).toHaveLength(9)

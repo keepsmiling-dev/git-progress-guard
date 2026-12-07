@@ -8,11 +8,7 @@ import { z } from 'zod'
 
    trim 放在校验之前：只输入空格等于没填，必须回 400，不能把空串存进库 */
 export const updateUserProfileSchema = z.object({
-  name: z
-    .string('姓名必须是文本')
-    .trim()
-    .min(1, '请输入姓名')
-    .max(20, '姓名最多 20 个字符'),
+  name: z.string('姓名必须是文本').trim().min(1, '请输入姓名').max(20, '姓名最多 20 个字符'),
 })
 
 export type UpdateUserProfileInput = z.infer<typeof updateUserProfileSchema>

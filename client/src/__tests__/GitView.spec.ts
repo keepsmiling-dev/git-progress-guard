@@ -71,8 +71,9 @@ async function mountGit(data: { snapshots?: Snapshot[]; reviews?: ReviewListItem
   await router.isReady()
 
   /* pinia 仍要装：页面用 store 查项目名 */
+  const pinia = createPinia()
   const wrapper = mount(GitView, {
-    global: { plugins: [router, createPinia()] },
+    global: { plugins: [router, pinia] },
   })
   await flushPromises()
   return wrapper
