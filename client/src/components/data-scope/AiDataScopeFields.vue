@@ -18,10 +18,16 @@
         :value="modelValue.api_mode"
         @change="handleApiModeChange"
       >
-        <option v-for="option in AI_API_MODES" :key="option.value" :value="option.value">
+        <option
+          v-for="option in AI_API_MODES"
+          :key="option.value"
+          :value="option.value"
+          :disabled="option.disabled"
+        >
           {{ option.label }}
         </option>
       </select>
+      <p class="field-hint">本地模型适配器暂未实现，当前固定使用 API Key。</p>
     </div>
 
     <!-- 四行开关决定哪些数据会离开本机（铁律 8），所以每一行都配小字说明，
@@ -51,30 +57,25 @@
     <div class="field field--switch">
       <div class="field-text">
         <div class="field-label">完整代码内容</div>
-        <div class="field-hint">默认不发送</div>
+        <div class="field-hint">本期不采集、不发送，开关暂不可用</div>
       </div>
-      <van-switch
-        :model-value="modelValue.share_code_content"
-        @update:model-value="update('share_code_content', $event)"
-      />
+      <van-switch :model-value="false" disabled />
     </div>
 
     <div class="field field--switch">
       <div class="field-text">
         <div class="field-label">远端仓库状态</div>
-        <div class="field-hint">默认不连接远端</div>
+        <div class="field-hint">本期未采集；外部平台 PR 元数据随 Git 开关发送</div>
       </div>
-      <van-switch
-        :model-value="modelValue.share_remote_status"
-        @update:model-value="update('share_remote_status', $event)"
-      />
+      <van-switch :model-value="false" disabled />
     </div>
 
-    <!-- 这句是配置保存但尚未生效的如实说明：开关会落库，
-         但 Agent 目前仍按固定范围组装 Evidence Pack（见 api/dataScope.ts）。
-         不说这句，用户会以为关掉之后就立刻不发了（铁律 8 的预期不能落空） -->
+    <!-- 如实说明当前生效范围：计划与 Git 元数据会按开关裁剪；
+         代码内容、远端状态、Ollama 暂未接入，已禁用，避免用户以为
+         打开后会发生什么（铁律 8 的预期不能落空） -->
     <p class="data-scope-note">
-      配置会保存到当前项目。AI 评估暂未按这些开关裁剪发送内容，接入后才会真正生效。
+      计划与 Git 元数据会按开关裁剪，关掉后对应内容不再发给 AI。
+      代码内容、远端状态和本地模型暂未接入，已禁用。
     </p>
   </div>
 </template>

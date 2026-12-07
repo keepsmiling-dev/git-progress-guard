@@ -1206,8 +1206,8 @@ const evidenceEmptyText = computed(() => {
 /* ---------- 本次使用的数据 ---------- */
 /* 四行固定，绿点 / 灰点由后端推出的 data_scope 决定（server/src/agent/pack.ts
    的 deriveDataScope，顺序与之保持一致）。read = false 的一行是「未发送」：
-   代码内容不外发（铁律 8）、远端状态还没接（M2.5），界面上必须能看出
-   这两条没被读过 */
+   代码内容不外发（铁律 8）、远端领先/落后本期未采集，界面上必须能看出
+   这两条没被读过。外部平台 PR 元数据归在 git_meta 下 */
 interface SourceRow {
   label: string
   read: boolean
@@ -1215,9 +1215,9 @@ interface SourceRow {
 
 const SOURCE_ROWS: Array<{ label: string; scope: string }> = [
   { label: '计划与任务', scope: 'plan' },
-  { label: 'Git 审查数据', scope: 'git_meta' },
-  { label: '完整代码内容', scope: 'code_content' },
-  { label: '远端状态', scope: 'remote_status' },
+  { label: 'Git / PR 数据', scope: 'git_meta' },
+  { label: '完整代码内容（本期不发送）', scope: 'code_content' },
+  { label: '远端状态（未采集）', scope: 'remote_status' },
 ]
 
 /* 加载中 / 加载失败 / 还没评估过时 data_scope 拿不到，全部显示「未发送」：

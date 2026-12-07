@@ -187,6 +187,17 @@ export async function evaluateProject(
     triggerType: options.triggerType,
     parentReviewId: options.parentReviewId ?? null,
   })
+
+  /* FR-10：计划与 Git 两个数据源都没授权时，包里没有任何可评估的事实。
+     不发请求、不烧 token，直接落一条「评估不可用」，原因写清楚，
+     让报告页能解释「为什么没有 AI 结论」。 */
+  if (pack.plan_snapshot === null && pack.git_evidence === null) {
+    const reason =
+      '本次未授权分享计划与 Git 数据（share_plan = 0，share_git_meta = 0），已跳过 AI 评估'
+    console.warn(`[Agent] 项目 ${projectId} ${reason}`)
+    return { ok: false, reason, raw: '', reviewId: recordFailure(pack, options, reason) }
+  }
+
   const systemPrompt = buildSystemPrompt()
 
   /* 先记原文再落 reviews：本次无论成功还是失败都会写一条 reviews，

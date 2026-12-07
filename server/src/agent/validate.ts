@@ -69,31 +69,35 @@ function checkSummary(value: Evaluation): ValidationResult | null {
 export function buildWhitelist(pack: EvidencePack): Set<string> {
   const ids = new Set<string>()
 
-  for (const milestone of pack.plan_snapshot.milestones) ids.add(milestone.source_id)
-  for (const task of pack.plan_snapshot.tasks) ids.add(task.source_id)
-  /* 本周期完成的任务已经从 plan_snapshot.tasks 里移出，只在 recent_completed
-     里出现；不加这一行，模型引用刚完成的任务会被白名单判成编造 */
-  for (const task of pack.plan_snapshot.recently_completed) ids.add(task.source_id)
-  /* 里程碑同理：已完成的不进 plan_snapshot.milestones，
-     只在 recently_completed_milestones 里出现 */
-  for (const milestone of pack.plan_snapshot.recently_completed_milestones) {
-    ids.add(milestone.source_id)
+  if (pack.plan_snapshot !== null) {
+    for (const milestone of pack.plan_snapshot.milestones) ids.add(milestone.source_id)
+    for (const task of pack.plan_snapshot.tasks) ids.add(task.source_id)
+    /* 本周期完成的任务已经从 plan_snapshot.tasks 里移出，只在 recent_completed
+       里出现；不加这一行，模型引用刚完成的任务会被白名单判成编造 */
+    for (const task of pack.plan_snapshot.recently_completed) ids.add(task.source_id)
+    /* 里程碑同理：已完成的不进 plan_snapshot.milestones，
+       只在 recently_completed_milestones 里出现 */
+    for (const milestone of pack.plan_snapshot.recently_completed_milestones) {
+      ids.add(milestone.source_id)
+    }
   }
 
-  for (const snapshot of [
-    pack.git_evidence.latest_snapshot,
-    pack.git_evidence.last_success_snapshot,
-  ]) {
-    if (!snapshot) continue
-    ids.add(snapshot.source_id)
-    for (const commit of snapshot.commits) ids.add(commit.source_id)
-  }
+  if (pack.git_evidence !== null) {
+    for (const snapshot of [
+      pack.git_evidence.latest_snapshot,
+      pack.git_evidence.last_success_snapshot,
+    ]) {
+      if (!snapshot) continue
+      ids.add(snapshot.source_id)
+      for (const commit of snapshot.commits) ids.add(commit.source_id)
+    }
 
-  const diff = pack.git_evidence.diff
-  if (diff) {
-    if (diff.from.source_id) ids.add(diff.from.source_id)
-    if (diff.to) ids.add(diff.to.source_id)
-    for (const commit of diff.commits_added) ids.add(commit.source_id)
+    const diff = pack.git_evidence.diff
+    if (diff) {
+      if (diff.from.source_id) ids.add(diff.from.source_id)
+      if (diff.to) ids.add(diff.to.source_id)
+      for (const commit of diff.commits_added) ids.add(commit.source_id)
+    }
   }
 
   /* 外部 PR 的证据引用。external_evidence 只在外部项目且拉到过数据时非空 */
@@ -128,28 +132,51 @@ function mentionsCollectionFailure(missingInfo: string[]): boolean {
 /* 闸门 3：结论与 pack 的自洽性（4.4 规则 1–4）。
    规则 5（证据不足 vs 至少一条 fact）是 Zod 的 superRefine，不在这里 */
 function checkAgainstPack(value: Evaluation, pack: EvidencePack): ValidationResult {
-  /* 只看 current：previous 是历史对比，「已完成」判的是现在有没有做完 */
-  const completionRate = pack.plan_snapshot.completion_rate.current
-  const latest = pack.git_evidence.latest_snapshot
-  const diff = pack.git_evidence.diff
+  /* 只看 current：previous 是历史对比，「已完成」判的是现在有没有做完。
+     计划/Git 未分享时区块是 null，不能把 null 读成 0 或「没有数据」。 */
+  const completionRate = pack.plan_snapshot?.completion_rate.current ?? null
+  const latest = pack.git_evidence?.latest_snapshot ?? null
+  const diff = pack.git_evidence?.diff ?? null
 
-  if (value.status === '已完成' && completionRate !== 100) {
-    return {
-      ok: false,
-      reason:
-        `status 为「已完成」，但 plan_snapshot.completion_rate.current 是 ${completionRate}，不是 100。` +
-        '完成只能由用户确认，不能凭「看起来做完了」宣布完成。' +
-        '请改用「推进中」或「存在风险」来描述实际进展。',
+  if (value.status === '已完成') {
+    if (pack.plan_snapshot === null) {
+      return {
+        ok: false,
+        reason:
+          '本次未分享计划数据（share_plan = 0），无法核对完成率，不得判「已完成」。' +
+          '请改用「推进中」「存在风险」或「证据不足」。',
+      }
+    }
+
+    if (completionRate !== 100) {
+      return {
+        ok: false,
+        reason:
+          `status 为「已完成」，但 plan_snapshot.completion_rate.current 是 ${completionRate}，不是 100。` +
+          '完成只能由用户确认，不能凭「看起来做完了」宣布完成。' +
+          '请改用「推进中」或「存在风险」来描述实际进展。',
+      }
     }
   }
 
-  if (value.status === '停滞' && diff?.status !== 'diff') {
-    return {
-      ok: false,
-      reason:
-        `status 为「停滞」，但 git_evidence.diff.status 是 ${diff?.status ?? 'null'}，` +
-        '需要至少两次成功快照才能判断「连续多个周期无活动」。' +
-        '没有对比数据时请用「证据不足」。',
+  if (value.status === '停滞') {
+    if (pack.git_evidence === null) {
+      return {
+        ok: false,
+        reason:
+          '本次未分享 Git 数据（share_git_meta = 0），无法判断是否停滞。' +
+          '请改用「证据不足」，或只基于计划数据描述风险。',
+      }
+    }
+
+    if (diff?.status !== 'diff') {
+      return {
+        ok: false,
+        reason:
+          `status 为「停滞」，但 git_evidence.diff.status 是 ${diff?.status ?? 'null'}，` +
+          '需要至少两次成功快照才能判断「连续多个周期无活动」。' +
+          '没有对比数据时请用「证据不足」。',
+      }
     }
   }
 

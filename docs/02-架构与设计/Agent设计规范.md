@@ -61,8 +61,8 @@ projects / milestones / tasks / snapshots / corrections   (SQLite，只读)
 | # | 条文 | 为什么 | 代码侧兜底 |
 | --- | --- | --- | --- |
 | 1 | **Git 活动不等于业务进度。不得用提交数、代码行数推算完成率。** | 提交频繁可能只是重构或返工 | 完成率只取 `plan_snapshot.completion_rate`（服务端按权重算好），输出 schema 里没有任何能改写它的字段 |
-| 2 | **无提交不等于停滞。任务有手动更新、或处于等待外部条件的状态，仍算推进。** | 评审、查资料、等依赖都不产生提交；需求 4.2 明确要求 | 只有 `diff.status === 'diff'` 时才允许判「停滞」，见 4.4 |
-| 3 | **完成任务只能由用户确认，AI 只能建议。** | 需求 4.1；铁律 3 | 输出 schema 无写入任务状态的字段；`status = '已完成'` 要求 `completion_rate.current === 100`，见 4.4 |
+| 2 | **无提交不等于停滞。任务有手动更新、或处于等待外部条件的状态，仍算推进。** | 评审、查资料、等依赖都不产生提交；需求 4.2 明确要求 | 只有 `git_evidence` 非 null 且 `diff.status === 'diff'` 时才允许判「停滞」，见 4.4 |
+| 3 | **完成任务只能由用户确认，AI 只能建议。** | 需求 4.1；铁律 3 | 输出 schema 无写入任务状态的字段；`status = '已完成'` 要求 `plan_snapshot` 非 null 且 `completion_rate.current === 100`，见 4.4 |
 | 4 | **不得自行改变系统的提醒阈值或触发规则。** | 需求 4.3 明文；阈值是用户设置的 | 阈值只在服务端生效：`system_reminders` 是已算好的结果，schema 里没有阈值字段 |
 | 5 | **证据不足时明确输出「证据不足」，严禁编造事实。** | 弃判优于错判 | `status` 枚举含「证据不足」，且该状态强制 `confidence.level = '低'` 且 `missing_info` 非空 |
 
@@ -107,9 +107,9 @@ export type SourceId =
     由组装器按包里真实有的实体推出，不是固定清单 */
 export type DataScope =
   | 'plan'          // 计划与任务：里程碑、任务的标题、状态、权重、日期、完成标准
-  | 'git_meta'      // 分支、HEAD、变更数量、提交标题（不含正文）
+  | 'git_meta'      // 分支、HEAD、变更数量、提交标题、外部平台 PR 元数据（不含正文）
   | 'code_content'  // 仓库代码内容（铁律 8：当前一律不发）
-  | 'remote_status' // 远端仓库状态（M2.5 已取消；当前 pack 里没有这个字段）
+  | 'remote_status' // 远端仓库领先/落后（本期未采集）
 
 /** 本次评估的绝对时间窗口，模型说「本周期」「最近」只能指这一段。
     反馈重评继承父报告的窗口，不重新取 NOW() */
@@ -137,6 +137,9 @@ export interface EvidencePack {
     local_now: string             // 项目时区 'YYYY-MM-DD HH:mm'
   }
 
+  /* share_plan = 0 时为 null：用户没有授权分享计划。
+     null 表示「未分享」，不是「没有任务」；Prompt 和 validate.ts
+     都不许据此判完成或停滞（2026-12-07）。 */
   plan_snapshot: {
     stats: PlanStats              // 全项目量级（不含 cancelled），给模型一个「这盘有多大」的参照
     completion_rate: {            // 前后对比，两个端点都由服务端算好
@@ -147,13 +150,15 @@ export interface EvidencePack {
     recently_completed_milestones: CompletedMilestoneEvidence[]  // 本周期完成的里程碑，首次审查为 []
     milestones: PlanMilestone[]   // 只放未完成的
     tasks: PlanTask[]             // 漏斗筛出的核心任务，**不是全集**（见 2.5），全量口径看 stats
-  }
+  } | null
 
+  /* share_git_meta = 0 时为 null：用户没有授权分享 Git / PR 元数据。
+     同样，null 表示「未分享」，不是「从没审查过」；不得据此判停滞。 */
   git_evidence: {
     latest_snapshot: SnapshotEvidence | null        // 最近一次，成功失败都算
     last_success_snapshot: SnapshotEvidence | null  // 仅当 latest 是 failed 时出现，否则 null
     diff: SnapshotDiffEvidence | null
-  }
+  } | null
 
   /** 外部托管平台项目本次拉到的 PR；本地项目为 null（不是空数组）。
       2026-11-17 加，见 2.9 */
@@ -177,6 +182,14 @@ export interface EvidencePack {
   system_reminders: ReminderEvidence[]
   user_corrections: CorrectionEvidence[] // 最近 3 条，created_at DESC, id DESC
 }
+
+> **数据范围（2026-12-07，FR-10）**：`share_plan` / `share_git_meta` 关闭时，
+> 对应区块为 `null`，计划类 / Git 类提醒和纠错同步过滤；两个都关时
+> `evaluate.ts` 直接落一条「评估不可用」，不调用模型。
+> Prompt 的 `DATA_SCOPE_RULES` 和 `validate.ts` 的闸门 3 都会拒绝越界结论：
+> 缺计划时不得判「已完成」，缺 Git 时不得判「停滞」。
+> `share_code_content` / `share_remote_status` / Ollama 本期未接入，界面禁用；
+> 外部平台 PR 元数据归 `share_git_meta`。
 
 export interface PlanStats {
   total_tasks: number           // 有效任务数（不含 cancelled）
@@ -738,8 +751,8 @@ Zod 校验完形状后，再由 `checkAgainstPack` 对照 pack 判断结论与�
 
 | # | 规则 | 不过时的处理 |
 | --- | --- | --- |
-| 1 | `status = '已完成'` 要求 `plan_snapshot.completion_rate.current === 100` | 无效。完成只能由用户确认，AI 不能凭「看起来做完了」宣布完成（铁律 3） |
-| 2 | `status = '停滞'` 要求 `diff.status === 'diff'` | 无效。没有两次成功快照就建立不了「连续多个周期无活动」（需求 4.3），基线更不能判停滞 |
+| 1 | `status = '已完成'` 要求 `plan_snapshot` 非 null 且 `completion_rate.current === 100` | 无效。未分享计划时无法核对完成率；完成只能由用户确认（铁律 3） |
+| 2 | `status = '停滞'` 要求 `git_evidence` 非 null 且 `diff.status === 'diff'` | 无效。未分享 Git 时无法判断活动；没有两次成功快照也建立不了「连续多个周期无活动」（需求 4.3） |
 | 3 | `latest_snapshot.status === 'failed'` 时 `confidence.level !== '高'` | 无效。本次没有有效 Git 数据，高置信度是编出来的（验收场景 5） |
 | 4 | `latest_snapshot.status === 'failed'` 时 `missing_info` 必须提到采集失败 | 无效。让用户看得见结论建立在过期数据上 |
 | 5 | `status = '证据不足'` 时 `evidence` 可以为空，其余状态至少一条 `fact` | Zod（3.2）已覆盖 |

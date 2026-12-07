@@ -3,8 +3,9 @@
    设置页卡片和报告页「数据设置」弹窗都走这一份读写逻辑，
    UI 组件（components/data-scope）不直接调接口。
 
-   目前只保存配置：Agent 的 buildEvidencePack 还没读取这些开关，
-   界面会明确标注。真正接入后再在 pack 里按类别裁剪发送内容。 */
+   当前生效范围：share_plan / share_git_meta 由 buildEvidencePack 真正裁剪；
+   share_code_content / share_remote_status / Ollama 本期没有对应能力，
+   界面上禁用并按「不发送 / API Key」归一化。 */
 
 import { getProjects, updateProject, type Project } from './projects'
 
@@ -12,9 +13,13 @@ import { getProjects, updateProject, type Project } from './projects'
    第二项是 CLAUDE.md 技术栈里预留的本地模型（Ollama 适配器） */
 export type AiApiMode = 'api_key' | 'ollama'
 
-export const AI_API_MODES: ReadonlyArray<{ value: AiApiMode; label: string }> = [
+export const AI_API_MODES: ReadonlyArray<{
+  value: AiApiMode
+  label: string
+  disabled?: boolean
+}> = [
   { value: 'api_key', label: '用户自备 API Key' },
-  { value: 'ollama', label: '本地模型（Ollama）' },
+  { value: 'ollama', label: '本地模型（Ollama，暂未实现）', disabled: true },
 ]
 
 /* 界面用的形状：布尔值 + 枚举，不把库里的 0 / 1 漏到组件里。
@@ -47,11 +52,14 @@ export const DEFAULT_AI_DATA_SCOPE: AiDataScope = {
    和两边的默认值一致 */
 export function toAiDataScope(project: Project): AiDataScope {
   return {
-    api_mode: project.ai_api_mode === 'ollama' ? 'ollama' : 'api_key',
+    /* Ollama 只有列和枚举，没有适配器；老数据里的 ollama 先按 api_key 展示，
+       下次保存时归一化。不假装本地模型可用 */
+    api_mode: 'api_key',
     share_plan: project.share_plan !== 0,
     share_git_meta: project.share_git_meta !== 0,
-    share_code_content: project.share_code_content === 1,
-    share_remote_status: project.share_remote_status === 1,
+    /* 本期不采集、不发送，界面上也禁用了 */
+    share_code_content: false,
+    share_remote_status: false,
   }
 }
 
@@ -63,11 +71,12 @@ export function toAiDataScope(project: Project): AiDataScope {
    后一半失败」的半保存状态 */
 export function toAiDataScopePatch(scope: AiDataScope): Partial<Project> {
   return {
-    ai_api_mode: scope.api_mode,
+    /* 未实现的能力统一写回默认值，避免库里留着 ollama / 1 让下一个人误以为生效 */
+    ai_api_mode: 'api_key',
     share_plan: scope.share_plan ? 1 : 0,
     share_git_meta: scope.share_git_meta ? 1 : 0,
-    share_code_content: scope.share_code_content ? 1 : 0,
-    share_remote_status: scope.share_remote_status ? 1 : 0,
+    share_code_content: 0,
+    share_remote_status: 0,
   }
 }
 

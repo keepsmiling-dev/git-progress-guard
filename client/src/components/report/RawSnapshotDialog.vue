@@ -131,7 +131,7 @@
                  报告回来后 plan_snapshot 会跟着响应更新，这一句自动换成内容 -->
             <p v-if="planLoading" class="raw-empty">AI 报告还在加载，稍后这里会显示计划快照。</p>
             <p v-else-if="plan === null" class="raw-empty">
-              这份报告没有保存计划快照（还没有 AI 评估，或记录来自更早的版本）。
+              这份报告没有保存计划快照（还没有 AI 评估、本次未分享计划，或记录来自更早的版本）。
             </p>
 
             <template v-else>

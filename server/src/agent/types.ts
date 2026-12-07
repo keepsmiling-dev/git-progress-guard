@@ -26,9 +26,9 @@ export type SourceId =
     由 pack.ts 按包里真实有的实体推出来（deriveDataScope），不是固定清单 */
 export type DataScope =
   | 'plan' // 计划与任务：里程碑、任务的标题、状态、权重、日期、完成标准
-  | 'git_meta' // 分支、HEAD、变更数量、提交标题（不含正文）
+  | 'git_meta' // 分支、HEAD、变更数量、提交标题、外部平台 PR 元数据（不含正文）
   | 'code_content' // 仓库代码内容（铁律 8：当前一律不发）
-  | 'remote_status' // 远端仓库状态（M2.5：当前 pack 里还没有这个字段）
+  | 'remote_status' // 远端仓库领先/落后状态（本期未采集）
 
 /** 本次评估的绝对时间窗口。
 
@@ -65,6 +65,9 @@ export interface EvidencePack {
     local_now: string // 项目时区 'YYYY-MM-DD HH:mm'
   }
 
+  /* share_plan = 0 时为 null：用户没有授权分享计划。
+     null 表示「未分享」，不是「没有任务」；Prompt 和校验器都不许把它
+     读成空计划，更不许据此判完成或停滞。 */
   plan_snapshot: {
     /* 大盘统计。几百个任务的项目不可能把清单全发给模型，先让它知道体量，
        再只看下面的核心任务。取消的任务不进任何一项（铁律 4） */
@@ -84,13 +87,15 @@ export interface EvidencePack {
     /* 漏斗筛出的核心任务（逾期 / 受阻 / 进行中 / 7 天内到期），**不是全集**。
        没进这个数组不代表任务不存在，全量口径看 stats */
     tasks: PlanTask[]
-  }
+  } | null
 
+  /* share_git_meta = 0 时为 null：用户没有授权分享 Git / PR 元数据。
+     同样，null 表示「未分享」，不是「从没审查过」；校验器不许据此判停滞。 */
   git_evidence: {
     latest_snapshot: SnapshotEvidence | null // 最近一次，成功失败都算
     last_success_snapshot: SnapshotEvidence | null // 仅当 latest 是 failed 时出现，否则 null
     diff: SnapshotDiffEvidence | null
-  }
+  } | null
 
   /* 外部托管平台项目本次拉到的 PR。本地仓库项目为 null（不是空数组：
      「没有外部接入」和「接了但最近没有 PR」是两件事）。

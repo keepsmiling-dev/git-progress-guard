@@ -136,3 +136,41 @@ describe('校验层：Zod + 白名单 + 上下文一致性', () => {
     expect(result.reason).toContain('confidence')
   })
 })
+
+/* FR-10：用户关掉计划或 Git 后，对应区块是 null。校验器必须拒绝
+   依赖缺失数据的结论，而不是把 null 当成 0 / 空计划。 */
+describe('校验层：数据范围未分享', () => {
+  it('未分享计划时拒绝「已完成」', () => {
+    const pack = { ...stagnantPack, plan_snapshot: null } as EvidencePack
+    const result = validateEvaluation(
+      validEvaluation({
+        status: '已完成',
+        title: '本周期完成',
+        evidence: [{ type: 'fact', source_id: 'snapshot:11', content: '本周期无新增提交' }],
+        risks: [],
+        action_items: [],
+      }),
+      pack,
+    )
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.reason).toContain('未分享计划')
+  })
+
+  it('未分享 Git 时拒绝「停滞」', () => {
+    const pack = { ...stagnantPack, git_evidence: null } as EvidencePack
+    const result = validateEvaluation(
+      validEvaluation({
+        status: '停滞',
+        title: '本周期无更新',
+        evidence: [{ type: 'fact', source_id: 'task:16', content: '任务 #16 仍在进行中' }],
+        risks: [],
+        action_items: [],
+      }),
+      pack,
+    )
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.reason).toContain('未分享 Git')
+  })
+})

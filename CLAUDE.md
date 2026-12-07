@@ -115,7 +115,7 @@ GitProgressGuard/
 - 快照状态只有 `success / failed`；失败快照不覆盖上一次成功数据。`completion_rate` 读快照列，不反查历史任务推算。
 - 提醒去重身份是 `(project_id, type, source_id)`，唯一索引只约束 `pending`；`condition_active` 控制条件解除与复发，已处理行不复活。
 - 外部平台 Token 只从 `platform_credentials` 解密后交给适配器，不落快照、不进 Evidence Pack、不进日志；接口只回「已配置 / 未配置」。
-- `share_*` / `ai_api_mode` 已建列并可保存，但 `buildEvidencePack` **尚未按开关裁剪**；接入 FR-10 时再改，不要假装已生效。
+- `share_plan` / `share_git_meta` 已由 `buildEvidencePack` 真正裁剪：关掉时对应区块是 `null`，计划类 / Git 类提醒和纠错同步过滤；两个都关时跳过 AI 评估并记「评估不可用」。`share_code_content` / `share_remote_status` / Ollama 本期未接入，界面禁用，不要假装可用；外部平台 PR 元数据归 `share_git_meta`。
 - 所有时间存 UTC；发给 AI 的 Evidence Pack 内所有时间必须是项目时区本地时间（`utils/time.ts` 的 `toLocalIn`），包里不放 UTC。
 - JSON 字段写入前 `JSON.stringify`，读取后 `JSON.parse`。
 
@@ -158,6 +158,7 @@ GitProgressGuard/
 - `status` 枚举：推进中 / 存在风险 / 停滞 / 已完成 / 证据不足。
 - 链路：`buildEvidencePack` → `redactSensitiveData` → Prompt → LLM → Zod 形状校验 → 证据白名单 → 上下文一致性 → `INSERT reviews`。
 - 校验失败只重试 1 次；两次失败或传输层失败写 `ai_status = '评估不可用'`，结论字段 NULL，Git 快照照常展示。
+- 数据范围：`plan_snapshot` / `git_evidence` 为 `null` 表示用户未授权，不是「没有数据」。缺计划时禁止判「已完成」，缺 Git 时禁止判「停滞」；两个都缺时直接跳过模型调用。
 - AI 只读，不写任务状态、提醒阈值或仓库；`action_items` 最多 3 条，负责人 / 时限由服务端按 `target_id` 补全。
 - 反馈重评只 INSERT 新报告（`trigger_type = 'feedback'`，`parent_review_id` 指旧报告），绝不 UPDATE 旧行。
 

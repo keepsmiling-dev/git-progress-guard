@@ -12,7 +12,8 @@ vi.mock('../db', () => {
   return { db: { prepare: () => statement } }
 })
 
-import { selectFocusTasks } from './pack'
+import { deriveDataScope, filterReminders, selectFocusTasks } from './pack'
+import type { EvidencePack, ReminderEvidence } from './types'
 
 type FocusTask = Parameters<typeof selectFocusTasks>[0][number]
 
@@ -106,5 +107,66 @@ describe('selectFocusTasks', () => {
     )
 
     expect(picked).toHaveLength(5)
+  })
+})
+
+/* FR-10：数据范围只从包里真实存在的区块推，不能把 null 读成空计划 / 空 Git */
+function makeScopePack(overrides: Partial<EvidencePack> = {}): EvidencePack {
+  return {
+    plan_snapshot: null,
+    git_evidence: null,
+    external_evidence: null,
+    ...overrides,
+  } as unknown as EvidencePack
+}
+
+function makeReminder(type: ReminderEvidence['type'], sourceId = 'task:1'): ReminderEvidence {
+  return {
+    source_id: sourceId as ReminderEvidence['source_id'],
+    type,
+    level: 'warning',
+    title: '提醒',
+    message: '说明',
+  }
+}
+
+describe('deriveDataScope（FR-10）', () => {
+  it('计划与 Git 都未分享时返回空数组', () => {
+    expect(deriveDataScope(makeScopePack())).toEqual([])
+  })
+
+  it('外部平台 PR 归入 git_meta，而不是 remote_status', () => {
+    const pack = makeScopePack({
+      external_evidence: {
+        platform: 'github',
+        repo: 'owner/repo',
+        fetched_at: '2026-12-07 10:00:00',
+        pull_requests: [],
+      } as unknown as EvidencePack['external_evidence'],
+    })
+
+    expect(deriveDataScope(pack)).toEqual(['git_meta'])
+  })
+})
+
+describe('filterReminders（FR-10）', () => {
+  const reminders = [
+    makeReminder('stale_task'),
+    makeReminder('git_collection_failed', 'snapshot:1'),
+    makeReminder('ai_evaluation_failed', 'snapshot:1'),
+  ]
+
+  it('关闭计划时去掉计划类提醒，保留 Git 与 AI 提醒', () => {
+    expect(filterReminders(reminders, false, true).map((item) => item.type)).toEqual([
+      'git_collection_failed',
+      'ai_evaluation_failed',
+    ])
+  })
+
+  it('关闭 Git 时去掉 Git 类提醒，保留计划与 AI 提醒', () => {
+    expect(filterReminders(reminders, true, false).map((item) => item.type)).toEqual([
+      'stale_task',
+      'ai_evaluation_failed',
+    ])
   })
 })

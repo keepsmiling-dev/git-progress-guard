@@ -22,6 +22,7 @@ import type {
   PlanMilestone,
   PlanStats,
   PlanTask,
+  ReminderEvidence,
   ReviewWindow,
   SnapshotDiffEvidence,
   SnapshotEvidence,
@@ -68,6 +69,9 @@ interface ProjectPackRow {
   name: string
   branch: string | null
   timezone: string | null
+  /* FR-10 的数据范围。老库由 db.ts 补列，缺列时按默认值处理 */
+  share_plan: number | null
+  share_git_meta: number | null
 }
 
 interface MilestoneRow {
@@ -100,7 +104,8 @@ interface CorrectionRow {
 }
 
 const selectProject = db.prepare(`
-  SELECT id, name, branch, timezone FROM projects WHERE id = ?
+  SELECT id, name, branch, timezone, share_plan, share_git_meta
+  FROM projects WHERE id = ?
 `)
 
 /* 未完成的里程碑，按到期日升序、无日期的排最后（和 utils/milestones.ts
@@ -599,36 +604,70 @@ function hasPackField(pack: EvidencePack, field: string): boolean {
 /* 按包里真实装了什么推 data_scope，不写死一份「全开」清单：
    没提交的仓库不该在报告页显示「已读取」。
    顺序和报告页「本次使用的数据」四行的顺序一致（ReportDetailView） */
-function deriveDataScope(pack: EvidencePack): DataScope[] {
+export function deriveDataScope(pack: EvidencePack): DataScope[] {
   const scope: DataScope[] = []
 
-  /* 计划：真带了任务或里程碑才算。一个只有 completion_rate 的空计划
-     说明项目还没建计划，谈不上「读了计划」 */
+  /* 计划：真带了任务或里程碑才算。share_plan = 0 时整个区块是 null，
+     这时不能推成「读了计划」，也不能把它读成「没有计划」 */
   if (
-    pack.plan_snapshot.milestones.length > 0 ||
-    pack.plan_snapshot.tasks.length > 0 ||
-    /* 任务全部完成的项目 pending 两个数组都是空的，但 recently_completed
-       里带着任务标题——那也是计划数据，漏掉它报告页会显示「未读取计划」。
-       里程碑同理：全部里程碑都已完成时 milestones 为空，
-       本周期完成的那些只在 recently_completed_milestones 里 */
-    pack.plan_snapshot.recently_completed.length > 0 ||
-    pack.plan_snapshot.recently_completed_milestones.length > 0
+    pack.plan_snapshot !== null &&
+    (pack.plan_snapshot.milestones.length > 0 ||
+      pack.plan_snapshot.tasks.length > 0 ||
+      /* 任务全部完成的项目 pending 两个数组都是空的，但 recently_completed
+         里带着任务标题——那也是计划数据，漏掉它报告页会显示「未读取计划」。
+         里程碑同理：全部里程碑都已完成时 milestones 为空，
+         本周期完成的那些只在 recently_completed_milestones 里 */
+      pack.plan_snapshot.recently_completed.length > 0 ||
+      pack.plan_snapshot.recently_completed_milestones.length > 0)
   ) {
     scope.push('plan')
   }
 
-  /* Git 元数据：快照和差异任一存在都算。两者都是 null 只发生在
-     「从没审查过」，这时模型手里没有任何 Git 数据 */
-  if (pack.git_evidence.latest_snapshot !== null || pack.git_evidence.diff !== null) {
+  /* Git 元数据：快照和差异任一存在都算。share_git_meta = 0 时区块是 null，
+     模型手里没有任何 Git 数据 */
+  if (
+    pack.git_evidence !== null &&
+    (pack.git_evidence.latest_snapshot !== null || pack.git_evidence.diff !== null)
+  ) {
     scope.push('git_meta')
   }
 
   if (hasPackField(pack, 'code_content')) scope.push('code_content')
-  /* 外部平台项目本次真的拉到了 PR 才算「读取远端状态」；
-     本地项目这一项是 null，报告页不该显示「已读取远端」 */
-  if (hasPackField(pack, 'external_evidence')) scope.push('remote_status')
+  /* 外部平台 PR 元数据归在 git_meta 下：它就是外部项目的 Git / PR 元数据，
+     和 share_git_meta 同一个开关。远端领先/落后本期未采集，不推 remote_status。
+     同一个类别只出现一次（本地 Git + 外部 PR 可能同时存在） */
+  if (hasPackField(pack, 'external_evidence') && !scope.includes('git_meta')) {
+    scope.push('git_meta')
+  }
 
   return scope
+}
+
+/* 提醒也带数据：计划类提醒的标题/文案里是任务或里程碑名，Git 类提醒
+   带着采集状态。用户关掉某一类时，对应提醒不能随 pack 发出去。
+   ai_evaluation_failed 不依赖计划或 Git，保留。 */
+const PLAN_REMINDER_TYPES = new Set<ReminderEvidence['type']>([
+  'overdue_milestone',
+  'milestone_due_soon',
+  'stale_task',
+  'overdue_task',
+])
+
+const GIT_REMINDER_TYPES = new Set<ReminderEvidence['type']>([
+  'git_collection_failed',
+  'many_uncommitted_changes',
+])
+
+export function filterReminders(
+  reminders: ReminderEvidence[],
+  sharePlan: boolean,
+  shareGitMeta: boolean,
+): ReminderEvidence[] {
+  return reminders.filter((reminder) => {
+    if (PLAN_REMINDER_TYPES.has(reminder.type)) return sharePlan
+    if (GIT_REMINDER_TYPES.has(reminder.type)) return shareGitMeta
+    return true
+  })
 }
 
 /* 时间窗口。两端都取自快照的 captured_at，不取组装这一刻的 NOW()：
@@ -880,6 +919,12 @@ export async function buildEvidencePack(
   const today = todayIn(project.timezone, now)
   const timezone = project.timezone
 
+  /* FR-10：null 按默认值处理（老库 / 缺列时视为分享）。
+     share_code_content / share_remote_status 本期没有对应采集能力，
+     不参与组装；它们不会让任何新数据进包。 */
+  const sharePlan = project.share_plan !== 0
+  const shareGitMeta = project.share_git_meta !== 0
+
   /* 最近一条快照，成功失败都算；上一次成功快照只在 latest 失败时给出。
      两者分开是规范 2.6 的要求：失败快照不能把上一次成功的数据
      伪装成当前状态，Prompt 要能明确说出「本次无有效 Git 数据」 */
@@ -893,8 +938,13 @@ export async function buildEvidencePack(
   /* 外部证据优先取最近一条带 PR 数据的快照。最近一条是 failed 时
      （没拉到），退回上一次成功的快照——和 last_success_snapshot 同一口径，
      模型能同时看到「本次采集失败」和「上一次的 PR 状态」 */
-  const externalRow =
-    latestRow !== null && latestRow.external_data !== null ? latestRow : diff.current
+  /* 外部平台 PR 元数据归在 share_git_meta 下：它就是外部项目的
+     Git / PR 元数据。关掉 Git 开关时，PR 标题和状态也不发。 */
+  const externalRow = shareGitMeta
+    ? latestRow !== null && latestRow.external_data !== null
+      ? latestRow
+      : diff.current
+    : null
 
   const triggerType = options.triggerType ?? 'manual'
   const windowResult =
@@ -905,23 +955,17 @@ export async function buildEvidencePack(
   /* 完成的任务和 review_window 用同一段区间（同一份 UTC 原文），
      不是另算一个窗口：模型在结论里引用「本周期完成」时，
      那份清单必须正好落在它看到的 review_window 里 */
-  const completedTasks = toCompletedTasks(
-    projectId,
-    windowResult.startUtc,
-    windowResult.endUtc,
-    timezone,
-  )
-  const completedMilestones = toCompletedMilestones(
-    projectId,
-    windowResult.startUtc,
-    windowResult.endUtc,
-    timezone,
-  )
+  const completedTasks = sharePlan
+    ? toCompletedTasks(projectId, windowResult.startUtc, windowResult.endUtc, timezone)
+    : []
+  const completedMilestones = sharePlan
+    ? toCompletedMilestones(projectId, windowResult.startUtc, windowResult.endUtc, timezone)
+    : []
 
   /* 计划只查一次库：大盘统计和核心任务漏斗从同一份任务行算出来。
      拆成两次查，统计里的「进行中 12 个」和列表里数出来的 11 个会对不上，
      而这种不一致从输出上看完全合理，事后查不出来（见 selectValidTasks） */
-  const plan = buildPlan(projectId, today, timezone)
+  const plan = sharePlan ? buildPlan(projectId, today, timezone) : null
 
   const pack: EvidencePack = {
     meta: {
@@ -937,45 +981,57 @@ export async function buildEvidencePack(
     project_info: {
       project_id: project.id,
       name: project.name,
-      branch: project.branch,
+      /* 分支名也是 Git 元数据：关掉 share_git_meta 时不发 */
+      branch: shareGitMeta ? project.branch : null,
       timezone: project.timezone ?? 'UTC',
       local_now: localNowIn(project.timezone, now),
     },
-    plan_snapshot: {
-      /* 大盘统计在前、核心任务在后：模型先知道项目体量，再看漏斗筛出的
+    plan_snapshot:
+      plan === null
+        ? null
+        : {
+            /* 大盘统计在前、核心任务在后：模型先知道项目体量，再看漏斗筛出的
          那 10~15 条。几百个任务的项目靠这两个字段分工，不把清单全发出去 */
-      stats: plan.stats,
-      /* previous 的起点取 windowResult.startSnapshotId，不用
+            stats: plan.stats,
+            /* previous 的起点取 windowResult.startSnapshotId，不用
          diff.from.source_id：正常审查两者是同一条成功快照，但反馈重评
          继承的是父报告的窗口（inheritWindow），此时 diff.from 已经是另一段
          区间——拿它算 previous，模型会写出「完成率由 X% 提升至 Y%」，
          而这句话覆盖的时间并不是它正在描述的 review_window。
          previous 和 review_window 必须同一个起点 */
-      completion_rate: {
-        current: calcCompletionRate(projectId),
-        previous: previousCompletionRate(windowResult.startSnapshotId),
-      },
-      recently_completed: completedTasks,
-      recently_completed_milestones: completedMilestones,
-      milestones: toPlanMilestones(projectId, today, timezone, plan.milestoneCounts),
-      /* 漏斗筛出的核心任务，不是全集；全量口径看上面的 stats */
-      tasks: plan.tasks,
-    },
-    git_evidence: {
-      latest_snapshot: latestRow === null ? null : toSnapshotEvidence(latestRow, timezone),
-      last_success_snapshot: latestSuccess,
-      /* null 只留给「一条快照都没有」。有过失败快照但没有成功快照时，
+            completion_rate: {
+              current: calcCompletionRate(projectId),
+              previous: previousCompletionRate(windowResult.startSnapshotId),
+            },
+            recently_completed: completedTasks,
+            recently_completed_milestones: completedMilestones,
+            milestones: toPlanMilestones(projectId, today, timezone, plan.milestoneCounts),
+            /* 漏斗筛出的核心任务，不是全集；全量口径看上面的 stats */
+            tasks: plan.tasks,
+          },
+    git_evidence: shareGitMeta
+      ? {
+          latest_snapshot: latestRow === null ? null : toSnapshotEvidence(latestRow, timezone),
+          last_success_snapshot: latestSuccess,
+          /* null 只留给「一条快照都没有」。有过失败快照但没有成功快照时，
          返回 status: 'no_records' 的对象——「采过但没成功」和「从没采过」
          是两种不同的情况，模型要靠这个区分该说「无有效 Git 数据」
          还是「从未审查」（规范 2.6） */
-      diff: latestRow === null ? null : toDiffEvidence(diff, timezone),
-    },
+          diff: latestRow === null ? null : toDiffEvidence(diff, timezone),
+        }
+      : null,
     external_evidence: externalRow === null ? null : toExternalEvidence(externalRow, timezone),
     /* 提醒读 reminders 表里当前的待处理行（规范 2.3）。
        runReview 在调评估之前已经 syncReminders，所以这里拿到的是
        刚刚按本次快照重新核对过的那一份 */
-    system_reminders: listPendingReminderEvidence(projectId),
-    user_corrections: toCorrections(projectId, timezone),
+    system_reminders: filterReminders(
+      listPendingReminderEvidence(projectId),
+      sharePlan,
+      shareGitMeta,
+    ),
+    /* 纠错大多是「这个任务为什么停」的解释，带任务上下文；没有计划授权时
+       不发，避免从纠错文本里把任务名漏出去 */
+    user_corrections: sharePlan ? toCorrections(projectId, timezone) : [],
   }
 
   pack.meta.data_scope = deriveDataScope(pack)

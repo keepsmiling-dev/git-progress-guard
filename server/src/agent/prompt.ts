@@ -241,8 +241,8 @@ ${REFERENCE_WHITELIST}`
 const CROSS_FIELD_RULES = `- 跨字段规则：
   - status = "证据不足" 时，confidence.level 必须是 "低"，missing_info 不能为空；此时 evidence 可以为空数组。
   - 其余状态下，evidence 至少有一条 type = "fact"。
-  - status = "已完成" 要求 completion_rate.current 为 100。完成只能由用户确认，你不能凭「看起来做完了」宣布完成。
-  - status = "停滞" 要求 git_evidence.diff.status = "diff"，即至少两次成功快照可比。
+  - status = "已完成" 要求 plan_snapshot 非 null 且 completion_rate.current 为 100。完成只能由用户确认，你不能凭「看起来做完了」宣布完成。
+  - status = "停滞" 要求 git_evidence 非 null 且 git_evidence.diff.status = "diff"，即至少两次成功快照可比。
   - latest_snapshot.status = "failed" 时，confidence.level 不能是 "高"，且 missing_info 必须提到本次采集失败。`
 
 function buildOutputContract(): string {
@@ -269,6 +269,18 @@ ${CROSS_FIELD_RULES}`
    title / summary / source_id 的写法在 CONCLUSION_RULES 和 REFERENCE_RULES 里，
    不重复出现在输出契约中——同一句限制写两遍，改一处忘另一处的代价是
    模型看到两个互相矛盾的上限 */
+/* 用户可以按项目关闭计划或 Git 元数据。关掉的类别在 pack 里是 null；
+   null 是「未分享」，不是「没有数据」。没有这条规则，模型会把空区块
+   读成「项目没有任务 / 没有提交」，正好把隐私开关变成误判来源。 */
+const DATA_SCOPE_RULES = `## 数据范围
+
+- meta.data_scope 列出本次实际分享的类别。没有列出的类别，对应区块为 null。
+- null 表示用户没有授权分享，不代表项目没有计划、没有提交或处于停滞。
+- 不得对未分享的类别做事实判断：
+  - 没有 plan 时，不得判断任务完成、完成率或里程碑状态；status 不得是「已完成」。
+  - 没有 git_meta 时，不得判断「没有提交」「没有活动」或「停滞」。
+- 只能基于实际存在的区块、提醒和纠错过论；信息不足时输出「证据不足」。`
+
 export function buildSystemPrompt(): string {
   return [
     ROLE,
@@ -278,6 +290,7 @@ export function buildSystemPrompt(): string {
     CONCLUSION_RULES,
     REFERENCE_RULES,
     DATA_BOUNDARY,
+    DATA_SCOPE_RULES,
     buildOutputContract(),
   ].join('\n\n')
 }
@@ -286,7 +299,17 @@ export function buildSystemPrompt(): string {
    retryReason 现在还没有调用方（validate.ts 未接），先留出口子：
    接重试时由 evaluate.ts 传进来，不重写 user message 的拼法 */
 export function buildUserPrompt(pack: EvidencePack, retryReason?: string): string {
-  const body = `Evidence Pack：\n${JSON.stringify(pack, null, 2)}`
+  const labels: Record<string, string> = { plan: '计划', git_meta: 'Git 元数据' }
+  const missing = Object.keys(labels).filter(
+    (scope) => !pack.meta.data_scope.includes(scope as 'plan' | 'git_meta'),
+  )
+  const scopeNotice =
+    missing.length === 0
+      ? ''
+      : `本次未分享的数据类别：${missing.map((scope) => labels[scope]).join('、')}。` +
+        '对应区块为 null，表示用户未授权，不代表项目没有数据；不得对缺失类别下结论。\n\n'
+
+  const body = `${scopeNotice}Evidence Pack：\n${JSON.stringify(pack, null, 2)}`
   if (retryReason === undefined) return body
 
   return `${body}\n\n上一轮输出未通过校验，原因：${retryReason}。请修正后重新输出完整 JSON。`

@@ -137,14 +137,18 @@ function collectCommits(pack: EvidencePack): Map<string, CommitEvidence> {
     for (const item of items) commits.set(item.source_id, item)
   }
 
-  if (pack.git_evidence.latest_snapshot !== null) {
-    add(pack.git_evidence.latest_snapshot.commits)
-  }
-  if (pack.git_evidence.last_success_snapshot !== null) {
-    add(pack.git_evidence.last_success_snapshot.commits)
-  }
-  if (pack.git_evidence.diff !== null) {
-    add(pack.git_evidence.diff.commits_added)
+  /* share_git_meta = 0 时区块是 null：没有提交可补副文本 */
+  const git = pack.git_evidence
+  if (git !== null) {
+    if (git.latest_snapshot !== null) {
+      add(git.latest_snapshot.commits)
+    }
+    if (git.last_success_snapshot !== null) {
+      add(git.last_success_snapshot.commits)
+    }
+    if (git.diff !== null) {
+      add(git.diff.commits_added)
+    }
   }
 
   return commits
