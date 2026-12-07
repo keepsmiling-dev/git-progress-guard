@@ -591,7 +591,7 @@ const projectStore = useProjectStore()
    添加项目时还没有新项目，借用侧栏记住的「上次在哪个项目」；
    一个项目都没有时它停在占位值 1，设置页会自己显示加载失败，但路由本身是通的。
 
-   ?tab=platform 让设置页直接停在「平台集成」那一屏，而不是默认的审查计划——
+   ?tab=platform 让设置页直接停在「平台集成」那一屏，而不是默认的常规设置——
    用户是被那句「去设置页面配置 Token」带过来的，落到别处还得自己找 Tab */
 function goSettings(): void {
   void router.push({
