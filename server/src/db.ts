@@ -420,6 +420,37 @@ function applySchema(db: Database.Database): void {
   /* 首次初始化写入默认姓名。INSERT OR IGNORE 保证重复启动不会把
      用户改过的名字覆盖回默认值（老库也会在启动时补上这张表和这一行） */
   INSERT OR IGNORE INTO user_profile (id, name) VALUES (1, '林远');
+
+  /* 计划修改记录（FR-02）：任务 / 里程碑每次字段真的变化时追加一行。
+     只增不改不删，是流水账，不是可由用户编辑的业务数据。
+
+     entity_type + entity_id 故意不建外键：记录的价值在于「这行曾经怎么变过」，
+     任务或里程碑后来被单独删掉时，历史不该跟着消失。entity_id 只作标识，
+     不回查业务表；SQLite 的 AUTOINCREMENT 不会复用 id，不会串到新行上。
+     只有删项目时整条历史一起删（project_id 外键级联）——项目都没了，
+     它下面的计划无从谈起。
+
+     operator 是「谁做的这次修改」。首版本地单人使用，前端不传时由
+     utils/completion.ts 的 parseOperator 补成「当前用户」。
+
+     old_value / new_value 存 TEXT：列值进来前统一 String()，null 表示空值。 */
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id INTEGER NOT NULL,
+    field_changed TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT,
+    operator TEXT NOT NULL DEFAULT '当前用户',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+
+  /* 按「某条任务的修改历史」查是主场景：实体 + 时间倒序，同一秒内用 id 兜底。
+     索引以 project_id 开头，按项目查全部历史也能走前缀。 */
+  CREATE INDEX IF NOT EXISTS idx_audit_logs_entity
+    ON audit_logs (project_id, entity_type, entity_id, created_at DESC, id DESC);
 `)
 }
 

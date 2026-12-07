@@ -10,7 +10,7 @@ vi.mock('../db', () => ({
   },
 }))
 
-import { parseCompletionMeta } from './completion'
+import { parseCompletionMeta, parseOperator } from './completion'
 
 /* 完成元信息只应该在 not done → done 那一次迁移里读（见 db.ts 的三列同生共死）。
    这里钉住默认值和清洗规则：请求体是用户输入，空白、非字符串都不能原样落库。 */
@@ -48,5 +48,13 @@ describe('parseCompletionMeta', () => {
     /* 将来的定时任务 / 导入入口会显式传 'system' 之类的值；
        这里只清洗，不拦截，避免每加一个入口就回来改一次 */
     expect(parseCompletionMeta({ source: 'import' }).completion_source).toBe('import')
+  })
+})
+
+describe('parseOperator', () => {
+  it('完成记录和修改记录共用同一份操作人默认值', () => {
+    expect(parseOperator({})).toBe('当前用户')
+    expect(parseOperator({ operator: '  Alice  ' })).toBe('Alice')
+    expect(parseOperator({ operator: 42 })).toBe('当前用户')
   })
 })

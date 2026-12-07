@@ -106,6 +106,7 @@ GitProgressGuard/
 | reminders | 提醒 / 工单，待处理与已处理同一张表 |
 | platform_credentials | 账号级平台授权凭据，`platform` 唯一 |
 | user_profile | 当前用户资料，固定 `id = 1`，只有姓名 |
+| audit_logs | 任务 / 里程碑字段修改记录，只增不改，随项目级联删除 |
 | project_integrations | 已废弃，不读不写，待清理 |
 
 ### 不可违反的约束
@@ -196,6 +197,9 @@ GitProgressGuard/
 npx tsx server/src/index.ts          # 后端（npx 不可用时：node node_modules/tsx/dist/cli.mjs server/src/index.ts）
 cd client && npm run dev             # 前端
 
+# 交付态单进程（构建前端 + 后端托管 client/dist）
+npm run start                        # 或 Windows 双击 start.bat；就绪后自动开浏览器
+
 # 检查与测试
 npm run type-check && npm run lint:check && npm run test:server
 cd client && npm run type-check && npm run test:ci
@@ -233,6 +237,7 @@ npm run audit:security && cd client && npm run audit:security
 | `docs/02-架构与设计/Agent设计规范.md` | Evidence Pack、输出 Schema、校验与防幻觉 | 现行 |
 | `docs/02-架构与设计/外部接入规范.md` | 平台适配器、字段约定、安全底线 | 现行 |
 | `docs/开发者指南.md` | 安装、启动、数据库、E2E、CI 排障 | 现行 |
+| `docs/数据备份与恢复.md` | 备份文件清单、备份 / 恢复步骤、密钥注意事项 | 现行 |
 | `docs/系统架构与数据流图.md` | 整体链路、时序图、模块分层、技术边界 | 参考资料 |
 | `docs/决策记录.md` | 技术选型与变更原因 | 只追加 |
 | `docs/archive/项目排期文档.md` | 2026-10 的历史排期 | 历史，仅复盘 |

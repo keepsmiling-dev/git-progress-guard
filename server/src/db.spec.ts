@@ -80,6 +80,7 @@ describe('全新初始化', () => {
         'project_integrations',
         'platform_credentials',
         'user_profile',
+        'audit_logs',
       ]),
     )
   })
@@ -110,6 +111,7 @@ describe('全新初始化', () => {
         'idx_reminders_list',
         'idx_reminders_resolved',
         'idx_project_integrations_project',
+        'idx_audit_logs_entity',
       ]),
     )
   })
@@ -501,6 +503,45 @@ describe('数据库约束', () => {
     expect(countRows(fresh, 'milestones')).toBe(0)
     expect(countRows(fresh, 'tasks')).toBe(0)
     expect(countRows(fresh, 'snapshots')).toBe(0)
+  })
+
+  it('修改记录：任务被单独删除时保留，删项目时级联删除', () => {
+    const fresh = freshDb()
+    const projectId = insertProject(fresh, '审计项目', '/tmp/audit-cascade')
+    const taskResult = fresh
+      .prepare('INSERT INTO tasks (project_id, title) VALUES (?, ?)')
+      .run(projectId, '被审计的任务')
+    const taskId = Number(taskResult.lastInsertRowid)
+
+    fresh
+      .prepare(
+        `INSERT INTO audit_logs (project_id, entity_type, entity_id, field_changed, old_value, new_value)
+         VALUES (?, 'task', ?, 'status', 'not_started', 'in_progress')`,
+      )
+      .run(projectId, taskId)
+
+    /* 实体不建外键：任务删了，它曾经怎么变过的记录仍然是历史 */
+    fresh.prepare('DELETE FROM tasks WHERE id = ?').run(taskId)
+    expect(countRows(fresh, 'audit_logs')).toBe(1)
+
+    const log = fresh.prepare('SELECT * FROM audit_logs').get() as {
+      entity_type: string
+      field_changed: string
+      old_value: string
+      new_value: string
+      operator: string
+      created_at: string
+    }
+    expect(log.entity_type).toBe('task')
+    expect(log.field_changed).toBe('status')
+    expect(log.old_value).toBe('not_started')
+    expect(log.new_value).toBe('in_progress')
+    // 没传 operator 时落默认值
+    expect(log.operator).toBe('当前用户')
+    expect(log.created_at).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+
+    fresh.prepare('DELETE FROM projects WHERE id = ?').run(projectId)
+    expect(countRows(fresh, 'audit_logs')).toBe(0)
   })
 
   it('置空删除：删里程碑时任务保留，milestone_id 变 NULL', () => {

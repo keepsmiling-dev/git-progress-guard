@@ -26,9 +26,16 @@ export interface CompletionMeta {
   completion_source: string
 }
 
+/* 操作人只有一个来源：请求体里的 operator，没传就是默认值。
+   完成记录和修改记录（audit_logs）都从这里取，避免同一动作在两处
+   记成不同的名字 */
+export function parseOperator(body: Record<string, unknown>): string {
+  return toNullableText(body.operator) ?? DEFAULT_OPERATOR
+}
+
 export function parseCompletionMeta(body: Record<string, unknown>): CompletionMeta {
   return {
-    completed_by: toNullableText(body.operator) ?? DEFAULT_OPERATOR,
+    completed_by: parseOperator(body),
     completion_source: toNullableText(body.source) ?? DEFAULT_COMPLETION_SOURCE,
   }
 }

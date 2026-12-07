@@ -66,11 +66,20 @@ npx tsx server/src/index.ts
 
 # 4. 启动前端（终端 2）
 cd client && npm run dev
+
+# 或者：生产方式单进程启动（先构建前端，再由后端托管 client/dist）
+npm run start
+# 启动完成后自动打开 http://localhost:3000
+# 不想自动打开时：OPEN_BROWSER=0 npm run start（Windows cmd 用 set OPEN_BROWSER=0）
 ```
 
-- 前端：http://localhost:5173
-- 后端：http://localhost:3000
+- 开发态前端：http://localhost:5173
+- 开发态后端：http://localhost:3000
+- 生产态入口：http://localhost:3000（前端与 API 同源，支持深层路由刷新，启动后自动打开浏览器）
 - 数据库：`server/data.db`，由 `db.ts` 首次启动自动创建
+
+Windows 下也可以双击根目录的 `start.bat`：自动检查 Node、按需安装依赖、
+构建前端并启动服务。
 
 > 如果 `npx tsx` 在当前 Windows shell 下不可用，直接用
 > `node node_modules/tsx/dist/cli.mjs server/src/index.ts`。
@@ -102,7 +111,7 @@ cd client && npm run dev
 | 修改记录 | 只保留最后更新时间和完成来源，没有逐次修改审计（2026-12-07 决策） |
 | Ollama | 仅预留枚举，未实现；界面禁用，保存时归一化为 API Key |
 | 外部平台 | 只拉 PR 元数据；不采集 CI 状态、代码与提交，外部项目不执行 git |
-| 交付形态 | 仅开发态两进程运行，后端不托管 `client/dist`，暂无生产静态托管 |
+| 交付形态 | 开发态两进程；交付态由后端单进程托管 `client/dist`，前端与 API 同源，无 PWA |
 | 测试 | 后端行覆盖率约 36%；真实调用模型的 AI 评测默认 skip，需手动开启 |
 
 更完整的技术边界见 [系统架构与数据流图](docs/系统架构与数据流图.md) 第 6 节。

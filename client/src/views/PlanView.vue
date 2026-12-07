@@ -58,7 +58,12 @@
     <div class="tab-panel">
       <!-- 每个 Tab 是一个组件，自己不额外套一层：
            flex 的伸缩和滚动由各组件内部的根元素（.tab-content / .placeholder）负责 -->
-      <TasksMilestonesTab v-if="activeTab === 'tasks'" ref="tasksTab" :project-id="projectId" />
+      <TasksMilestonesTab
+        v-if="activeTab === 'tasks'"
+        ref="tasksTab"
+        :project-id="projectId"
+        :timezone="projectTimezone"
+      />
       <!-- 时间线自己拉里程碑和任务两个接口；「查看详情」落到任务与里程碑 Tab，
            因为里程碑的编辑入口在那里 -->
       <TimelineTab

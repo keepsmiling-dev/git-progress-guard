@@ -6,5 +6,7 @@
    方向就歪了 */
 
 /* E2E 时由 Playwright 注入 VITE_API_ORIGIN，指向独立端口上的测试后端；
-   不设时仍连本地开发后端 3000 */
-export const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || 'http://localhost:3000'
+   开发态没有代理，仍连本地后端 3000；
+   生产构建由后端同源托管，用相对路径，换端口或换机器访问都不用改配置 */
+const injectedOrigin = import.meta.env.VITE_API_ORIGIN
+export const API_ORIGIN = injectedOrigin ?? (import.meta.env.DEV ? 'http://localhost:3000' : '')

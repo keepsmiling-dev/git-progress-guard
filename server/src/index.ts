@@ -1,10 +1,14 @@
 import 'dotenv/config'
 import express from 'express'
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 import checkRouter from './routes/check'
 import overviewRouter from './routes/overview'
 import projectsRouter from './routes/projects'
 import tasksRouter from './routes/tasks'
 import milestonesRouter from './routes/milestones'
+import auditLogsRouter from './routes/auditLogs'
 import statsRouter from './routes/stats'
 import heatmapRouter from './routes/heatmap'
 import reviewsRouter, { reviewExportRouter, snapshotReportsRouter } from './routes/reviews'
@@ -29,6 +33,8 @@ app.use('/api/projects', overviewRouter)
 app.use('/api/projects', projectsRouter)
 app.use('/api', tasksRouter)
 app.use('/api', milestonesRouter)
+/* 计划修改记录的只读查询，挂在 /api/projects/:projectId/audit-logs 下 */
+app.use('/api', auditLogsRouter)
 app.use('/api/projects', statsRouter)
 /* 热力图是全局的：一行一个启用中的项目，不再挂在 /api/projects/:id 下 */
 app.use('/api', heatmapRouter)
@@ -59,12 +65,89 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true })
 })
 
+/* 未知 /api 路径统一回 JSON 404，不能掉进下面的前端 SPA 回退：
+   否则前端拿到的是一段 HTML，res.json() 解析失败，报错方向会歪到前端去 */
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'Not found' })
+})
+
+/* 交付形态：后端直接托管前端构建产物，单进程即可使用。
+   client/dist 不存在时（本地开发、只起 Vite 的 E2E）整段跳过，
+   /api 照常可用，不影响原来的两进程开发模式。
+   __dirname 在 server/src 下是 server/src，向上两级就是仓库根 */
+const CLIENT_DIST = path.resolve(__dirname, '../../client/dist')
+const hasClientDist = fs.existsSync(path.join(CLIENT_DIST, 'index.html'))
+
+if (hasClientDist) {
+  app.use(
+    express.static(CLIENT_DIST, {
+      /* 带 hash 的 assets 可以放心缓存；index.html 是入口壳，必须每次回源，
+         否则重新构建后浏览器还在用旧的资源引用 */
+      setHeaders(res, filePath) {
+        if (path.basename(filePath) === 'index.html') {
+          res.setHeader('Cache-Control', 'no-cache')
+        }
+      },
+    }),
+  )
+
+  /* SPA 路由回退：/projects/1/plan 这类前端路由在服务端没有对应文件，
+     直接刷新会 404，统一回 index.html 交给 vue-router。
+     只处理 GET / HEAD；带扩展名的静态资源找不到就保持 404，
+     不能拿 HTML 冒充 js / css，否则浏览器报 MIME 错误更难排查 */
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+    if (path.extname(req.path)) return next()
+    res.sendFile(path.join(CLIENT_DIST, 'index.html'))
+  })
+}
+
+/* 用系统默认浏览器打开页面。detached + stdio ignore 让浏览器成为独立进程，
+   关掉服务窗口不会连带关掉页面；打不开也不影响服务本身 */
+function openBrowser(url: string) {
+  /* 显式关闭：自动化环境或已经开着页面时不想再弹一个 */
+  if (process.env.OPEN_BROWSER === '0') return
+
+  const command =
+    process.platform === 'win32'
+      ? /* start 的第一个引号参数会被当成窗口标题，所以先传一个空标题 */
+        { cmd: 'cmd', args: ['/c', 'start', '', url] }
+      : process.platform === 'darwin'
+        ? { cmd: 'open', args: [url] }
+        : { cmd: 'xdg-open', args: [url] }
+
+  try {
+    const child = spawn(command.cmd, command.args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    /* spawn 找不到命令时异步抛 error，没有监听器会直接打挂进程 */
+    child.on('error', () => {})
+    child.unref()
+  } catch {
+    /* 浏览器打不开不是启动失败 */
+  }
+}
+
 /* 端口可用 PORT 覆盖：E2E 时起一个独立端口上的测试后端，
    不和本地开发服务抢 3000，也不会误连到正在跑的开发后端 */
 const PORT = Number(process.env.PORT) || 3000
 
 app.listen(PORT, () => {
-  console.log(`http://localhost:${PORT}`)
+  const url = `http://localhost:${PORT}`
+  console.log(url)
+  console.log(
+    hasClientDist
+      ? `静态托管：${CLIENT_DIST}`
+      : '未找到 client/dist，仅提供 /api（开发模式请用 Vite）',
+  )
+
+  /* 只有交付态（有前端产物）才自动开浏览器：
+     纯后端开发时打开 3000 只能看到 404；测试环境也不能弹窗 */
+  if (hasClientDist && process.env.NODE_ENV !== 'test') {
+    openBrowser(url)
+  }
 })
 
 /* 启动定时任务 */

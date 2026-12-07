@@ -253,6 +253,28 @@
         ></textarea>
       </div>
 
+      <!-- 修改记录只在编辑态出现：新建的任务还没有历史。
+           默认收起，用户点开才请求（见 script 里对 isAuditExpanded 的 watch），
+           打开弹窗本身不发这条请求 -->
+      <div v-if="isEditing" class="audit-panel">
+        <VanCollapse v-model="taskAudit.active">
+          <VanCollapseItem title="修改记录" name="audit">
+            <p v-if="taskAudit.loading" class="audit-state">加载中...</p>
+            <p v-else-if="taskAudit.error" class="audit-state audit-state--error">
+              {{ taskAudit.error }}
+            </p>
+            <p v-else-if="taskAudit.logs.length === 0" class="audit-state">暂无修改记录</p>
+            <ul v-else class="audit-list">
+              <li v-for="log in taskAudit.logs" :key="log.id" class="audit-item">
+                <span class="audit-time">{{ auditTimeText(log.created_at) }}</span>
+                <span class="audit-operator">{{ log.operator }}</span>
+                <span class="audit-change">{{ auditChangeText(log, 'task') }}</span>
+              </li>
+            </ul>
+          </VanCollapseItem>
+        </VanCollapse>
+      </div>
+
       <template #footer>
         <!-- 左边的整体错误不加 v-if 之外的处理：它只在提交失败时出现，
              而那时用户正盯着这一行，所以它不占固定高度（同 AddProjectView
@@ -330,6 +352,28 @@
         ></textarea>
       </div>
 
+      <!-- 同任务弹窗：编辑态才有历史，点开折叠区才请求 -->
+      <div v-if="isEditingMilestone" class="audit-panel">
+        <VanCollapse v-model="milestoneAudit.active">
+          <VanCollapseItem title="修改记录" name="audit">
+            <p v-if="milestoneAudit.loading" class="audit-state">加载中...</p>
+            <p v-else-if="milestoneAudit.error" class="audit-state audit-state--error">
+              {{ milestoneAudit.error }}
+            </p>
+            <p v-else-if="milestoneAudit.logs.length === 0" class="audit-state">
+              暂无修改记录
+            </p>
+            <ul v-else class="audit-list">
+              <li v-for="log in milestoneAudit.logs" :key="log.id" class="audit-item">
+                <span class="audit-time">{{ auditTimeText(log.created_at) }}</span>
+                <span class="audit-operator">{{ log.operator }}</span>
+                <span class="audit-change">{{ auditChangeText(log, 'milestone') }}</span>
+              </li>
+            </ul>
+          </VanCollapseItem>
+        </VanCollapse>
+      </div>
+
       <template #footer>
         <p v-if="msSubmitError" class="submit-error" role="alert">{{ msSubmitError }}</p>
         <button type="button" class="btn btn--ghost" @click="closeMilestoneForm">取消</button>
@@ -358,8 +402,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { Collapse as VanCollapse, CollapseItem as VanCollapseItem } from 'vant'
+import 'vant/es/collapse/style/index'
+import 'vant/es/collapse-item/style/index'
 
+import { getAuditLogs, type AuditEntityType, type AuditLog } from '@/api/auditLogs'
 import { ApiError } from '@/api/error'
 import {
   createTask,
@@ -378,6 +426,7 @@ import {
   type Milestone,
 } from '@/api/milestones'
 import { getProjectStats, type ProjectStats } from '@/api/stats'
+import { formatDateTimeIn, parseUtc } from '@/utils/datetime'
 /* 统计方块的形状也跟着组件走：这一页拼出来的四个方块直接喂给 StatsCard，
    字段名只在那一个地方定义 */
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -442,7 +491,12 @@ function statusLabel(status: string): string {
 
    它和后端是同一个前提：项目不存在时这三个接口都回 404，页面显示
    「项目不存在」而不是「还没有任务」。这正是后端不回空数组的原因 */
-const props = defineProps<{ projectId: number }>()
+const props = defineProps<{
+  projectId: number
+  /* 修改记录的时间按项目时区展示（铁律 9）。和 ChangeLogTab 一样，
+     项目列表还没回来时是 undefined，退回浏览器本地时区 */
+  timezone?: string
+}>()
 const projectId = computed(() => props.projectId)
 
 /* ---------- 统计方块：GET /api/projects/:id/stats ---------- */
@@ -684,6 +738,132 @@ function milestoneTaskText(milestoneId: number): string {
   return entry === undefined ? '0 / 0' : `${entry.done} / ${entry.total}`
 }
 
+/* ---------- 修改记录（编辑弹窗底部的折叠区） ---------- */
+/* 后端全量记录（audit_logs），前端只在编辑弹窗里按需读取。
+   两个弹窗各一份状态，理由和两张表各一份 loading 相同：
+   互不干扰，任务弹窗的请求不会写到里程碑那一侧 */
+
+interface AuditPanelState {
+  /* Vant Collapse 的 v-model：只放一个 name="audit"，单个值或数组都可能，
+     用 isAuditExpanded 统一判断 */
+  active: string | number | Array<string | number>
+  logs: AuditLog[]
+  loading: boolean
+  error: string
+  /* 已经成功拿到过数据。收起再展开不重复请求；
+     失败时为 false，重新展开可以重试 */
+  loaded: boolean
+  entityId: number | null
+}
+
+function createAuditPanel(): AuditPanelState {
+  return { active: [], logs: [], loading: false, error: '', loaded: false, entityId: null }
+}
+
+const taskAudit = reactive<AuditPanelState>(createAuditPanel())
+const milestoneAudit = reactive<AuditPanelState>(createAuditPanel())
+
+function isAuditExpanded(state: AuditPanelState): boolean {
+  const active = state.active
+  return Array.isArray(active) ? active.includes('audit') : active === 'audit'
+}
+
+/* 打开弹窗时清空：换了一条任务 / 这次是新建，不能沿用上一条的记录。
+   active 一起清成收起态，用户每次打开都要重新点开 */
+function resetAuditPanel(state: AuditPanelState, entityId: number | null): void {
+  state.active = []
+  state.logs = []
+  state.loading = false
+  state.error = ''
+  state.loaded = false
+  state.entityId = entityId
+}
+
+async function loadAuditPanel(
+  state: AuditPanelState,
+  entityType: AuditEntityType,
+): Promise<void> {
+  const entityId = state.entityId
+  if (entityId === null || state.loaded || state.loading) return
+
+  state.loading = true
+  state.error = ''
+  try {
+    const logs = await getAuditLogs(projectId.value, entityType, entityId)
+    /* 请求途中弹窗可能已经关掉、又打开了另一条记录：
+       entityId 变了就丢弃这次结果，不把上一条的历史写进新弹窗 */
+    if (state.entityId !== entityId) return
+    state.logs = logs
+    state.loaded = true
+  } catch (err) {
+    if (state.entityId !== entityId) return
+    state.error = err instanceof Error ? err.message : '加载修改记录失败'
+  } finally {
+    if (state.entityId === entityId) state.loading = false
+  }
+}
+
+/* 只在「收起 → 展开」时请求。watch 观察的是解析后的布尔量，
+   不直接观察 active：Vant 可能给字符串、数字或数组，比较形状容易漏 */
+watch(
+  () => isAuditExpanded(taskAudit),
+  (expanded) => {
+    if (expanded) void loadAuditPanel(taskAudit, 'task')
+  },
+)
+
+watch(
+  () => isAuditExpanded(milestoneAudit),
+  (expanded) => {
+    if (expanded) void loadAuditPanel(milestoneAudit, 'milestone')
+  },
+)
+
+/* 字段名翻中文。title / due_date 在任务和里程碑上叫法不同：
+   任务叫「标题」「截止日期」，里程碑叫「名称」「目标日期」 */
+const AUDIT_FIELD_LABELS: Record<string, string> = {
+  status: '状态',
+  weight: '权重',
+  done_criteria: '验收标准',
+  assignee: '负责人',
+  milestone_id: '里程碑',
+}
+
+function auditFieldLabel(field: string, entityType: AuditEntityType): string {
+  if (field === 'title') return entityType === 'milestone' ? '名称' : '标题'
+  if (field === 'due_date') return entityType === 'milestone' ? '目标日期' : '截止日期'
+  return AUDIT_FIELD_LABELS[field] ?? field
+}
+
+/* 旧值 / 新值都是 TEXT，null 表示空。
+   status 翻中文（和表格用同一份 statusLabel）；
+   milestone_id 用当前里程碑列表翻名字，翻不到就显示 #id——
+   里程碑可能已经被删了，不替它编一个名字 */
+function auditValueText(log: AuditLog, value: string | null): string {
+  if (value === null || value === '') return '空'
+  if (log.field_changed === 'status') return statusLabel(value)
+  if (log.field_changed === 'milestone_id') {
+    const id = Number(value)
+    const title = milestones.value.find((item) => item.id === id)?.title
+    return title ?? `#${value}`
+  }
+  return value
+}
+
+function auditChangeText(log: AuditLog, entityType: AuditEntityType): string {
+  const field = auditFieldLabel(log.field_changed, entityType)
+  const before = auditValueText(log, log.old_value)
+  const after = auditValueText(log, log.new_value)
+  return `将【${field}】从“${before}”改为“${after}”`
+}
+
+/* 后端存 UTC，按项目时区显示到分钟（铁律 9）。
+   格式不对时退回原字符串，不显示 Invalid Date */
+function auditTimeText(createdAt: string): string {
+  const date = parseUtc(createdAt)
+  return date ? formatDateTimeIn(date, props.timezone) : createdAt
+}
+
 /* ---------- 任务弹窗（新建 / 编辑共用） ---------- */
 /* 入口有两个：PlanView 页头的「新建任务」按钮（经下面的 defineExpose 调进来），
    和任务表格每行的「编辑」。两种用法共用这一个弹窗、一份表单、一次提交，
@@ -817,6 +997,7 @@ function openModal(values: TaskForm): void {
 /* 新建。入口是 PlanView 页头那个按钮 */
 function openForm(): void {
   editingTaskId.value = null
+  resetAuditPanel(taskAudit, null)
   openModal({ ...INITIAL_FORM })
 }
 
@@ -826,6 +1007,7 @@ function openForm(): void {
    两个 string | null 的列在表单里用空串表示「没填」 */
 function openEditForm(task: Task): void {
   editingTaskId.value = task.id
+  resetAuditPanel(taskAudit, task.id)
   openModal({
     title: task.title,
     status: task.status,
@@ -1040,12 +1222,14 @@ function openMilestoneModal(values: MilestoneForm): void {
    经下面的 defineExpose 调进来——和任务那边 openForm 走的是同一条线 */
 function openMilestoneForm(): void {
   editingMilestoneId.value = null
+  resetAuditPanel(milestoneAudit, null)
   openMilestoneModal({ ...INITIAL_MILESTONE_FORM })
 }
 
 /* 编辑。两个 string | null 的列在表单里用空串表示「没填」 */
 function openEditMilestoneForm(milestone: Milestone): void {
   editingMilestoneId.value = milestone.id
+  resetAuditPanel(milestoneAudit, milestone.id)
   openMilestoneModal({
     title: milestone.title,
     status: milestone.status,
@@ -1505,6 +1689,76 @@ defineExpose({ openForm, openMilestoneForm })
   font-size: 12px;
   line-height: 16px;
   color: $color-danger;
+}
+
+/* ---------- 修改记录折叠区 ---------- */
+/* Vant Collapse 自带 cell 的外观（灰底、上下 hairline、右侧箭头）。
+   这里只保留标题和箭头，把内边距和字号收成和弹窗其他字段一致；
+   这些 class 在 Vant 组件内部，scoped 选择器够不到，必须 :deep */
+.audit-panel {
+  margin-top: 4px;
+  border-top: 1px solid $color-border;
+}
+
+.audit-panel :deep(.van-collapse::after),
+.audit-panel :deep(.van-cell::after) {
+  display: none;
+}
+
+.audit-panel :deep(.van-collapse-item__title) {
+  padding: 12px 0;
+  font-size: 13px;
+  color: $color-text-primary;
+}
+
+.audit-panel :deep(.van-collapse-item__content) {
+  padding: 0 0 4px;
+}
+
+.audit-state {
+  margin: 0;
+  padding: 8px 0;
+  font-size: 12px;
+  color: $color-text-secondary;
+}
+
+.audit-state--error {
+  color: $color-danger;
+}
+
+.audit-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 时间 | 操作人 | 变更内容。三列从窄到宽：前两列不换行，
+   变更内容占剩下的宽度并允许折行——中文句子比时间 / 名字长得多 */
+.audit-item {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-bottom: 1px solid $color-border;
+
+  &:last-child {
+    border-bottom: none;
+  }
+}
+
+.audit-time,
+.audit-operator {
+  font-size: 12px;
+  color: $color-text-secondary;
+  white-space: nowrap;
+}
+
+.audit-change {
+  min-width: 0;
+  font-size: 13px;
+  color: $color-text-primary;
+  word-break: break-word;
 }
 
 /* ---------- 六、弹窗底栏里的整体错误 ---------- */

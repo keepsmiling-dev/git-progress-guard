@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { db } from '../db'
-import { parseCompletionMeta } from '../utils/completion'
+import { recordAuditLogs } from '../utils/audit'
+import { parseCompletionMeta, parseOperator } from '../utils/completion'
 import { badRequest, parseId, requireProject, toNullableText, toRequiredText } from '../utils/http'
 
 /* 任务状态白名单，值取自 CLAUDE.md 铁律 10 和 db.ts 的列默认值。
@@ -367,8 +368,32 @@ router.put('/tasks/:id', (req, res) => {
   const params: Record<string, unknown> = { ...patch, id }
   if (completion) Object.assign(params, completion)
 
-  try {
+  /* 修改记录（FR-02）：changedColumns 已经是「和库里不一样」的字段，
+     一个字段落一行。旧值取 UPDATE 之前读出的 existing，新值取 patch——
+     两者和上面那条 UPDATE 用的是同一份数据，日志不会和实际写入错开。
+
+     和 UPDATE 放同一个事务里：业务列改了、日志没写（或反过来）都会让
+     「这行是怎么变成现在这样的」出现断点。日志写失败时整次修改回滚，
+     宁可这次保存失败，也不留一条查不到来源的状态变化 */
+  const operator = parseOperator(body)
+
+  const applyUpdate = db.transaction(() => {
     db.prepare(`UPDATE tasks SET ${assignments} WHERE id = @id`).run(params)
+    recordAuditLogs({
+      projectId: existing.project_id,
+      entityType: 'task',
+      entityId: id,
+      operator,
+      changes: changedColumns.map((column) => ({
+        field: column,
+        oldValue: existing[column],
+        newValue: patch[column],
+      })),
+    })
+  })
+
+  try {
+    applyUpdate()
     const updated = selectTaskById.get(id) as Task
     res.json(updated)
   } catch (err) {

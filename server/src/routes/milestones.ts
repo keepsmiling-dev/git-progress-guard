@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { db } from '../db'
-import { parseCompletionMeta } from '../utils/completion'
+import { recordAuditLogs } from '../utils/audit'
+import { parseCompletionMeta, parseOperator } from '../utils/completion'
 import { badRequest, parseId, requireProject, toNullableText, toRequiredText } from '../utils/http'
 
 /* 里程碑状态白名单，三档。
@@ -205,6 +206,13 @@ router.put('/milestones/:id', (req, res) => {
     return
   }
 
+  /* 和库里值真的不一样的字段。tasks 那边用同一套过滤决定要不要写库；
+     里程碑这里暂不改变 UPDATE 的范围（沿用原来的行为），
+     过滤只用于修改记录：用户点开编辑框没动直接保存，不应留下空日志 */
+  const changedColumns = columns.filter(
+    (column) => patch[column] !== existing[column as keyof Milestone],
+  )
+
   /* patch 的键都是上面硬编码的列名，不含请求体里的任何原文，
      所以拼进 SQL 是安全的，带不进注入。
 
@@ -232,8 +240,28 @@ router.put('/milestones/:id', (req, res) => {
   const params: Record<string, unknown> = { ...patch, id }
   if (completion) Object.assign(params, completion)
 
-  try {
+  /* 修改记录（FR-02）：只记真正变了的字段，和 UPDATE 同一个事务。
+     旧值来自 UPDATE 前读出的 existing，新值来自 patch，
+     日志和实际写入保持同一份数据 */
+  const operator = parseOperator(body)
+
+  const applyUpdate = db.transaction(() => {
     db.prepare(`UPDATE milestones SET ${assignments} WHERE id = @id`).run(params)
+    recordAuditLogs({
+      projectId: existing.project_id,
+      entityType: 'milestone',
+      entityId: id,
+      operator,
+      changes: changedColumns.map((column) => ({
+        field: column,
+        oldValue: existing[column as keyof Milestone],
+        newValue: patch[column],
+      })),
+    })
+  })
+
+  try {
+    applyUpdate()
     const updated = selectMilestoneById.get(id) as Milestone
     res.json(updated)
   } catch (err) {
