@@ -254,9 +254,13 @@ const today = new Date().toLocaleDateString('zh-CN')
 <style scoped lang="scss">
 @use '@/styles/variables' as *;
 
+/* 外层锁死视口高度：滚动只发生在 .content，侧栏与顶栏始终不动。
+   100vh 在移动端地址栏收起/展开时与可视高度不一致，dvh 跟随可视视口；
+   不支持的浏览器忽略后一条，保留 100vh */
 .layout {
   display: flex;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   color: #e4eef8;
 }
@@ -455,6 +459,8 @@ const today = new Date().toLocaleDateString('zh-CN')
   display: flex;
   flex: 1;
   flex-direction: column;
+  /* 顶栏 + 内容区撑满 .layout，内容区才有确定高度可滚 */
+  height: 100%;
   min-width: 0;
 }
 
@@ -515,31 +521,14 @@ const today = new Date().toLocaleDateString('zh-CN')
 
 .content {
   flex: 1;
+  /* min-height: 0 不能省：不加的话自动最小高度等于内容高度，
+     内容一多就把 .main 顶高，overflow-y 永远不触发 */
   min-height: 0;
   padding: $content-padding;
-  /* 唯一的滚动容器：内容区内部放不下时（.content-inner 撑到
-     $content-min-height）由这里滚，.layout 与 body 都不滚 */
+  /* 唯一的滚动容器：内容超出时由这里滚，.layout 与 body 都不滚。
+     各页面的窄屏规则只负责把两栏堆叠、把卡片高度交还内容，
+     不需要（也不能）再放开 .layout 的高度 */
   overflow-y: auto;
-}
-
-/* ---------- 窄屏（≤ $breakpoint-lg）：放弃固定视口，改为整页滚动 ---------- */
-/* 仅窄屏这条还保留「整页滚动」。窄屏下两栏改为上下堆叠、高度由内容撑开，
-   内容总高通常超过一屏，交给浏览器窗口滚比挤在一个小滚动区里好用 */
-/* 必须同时放松 .layout。它现在是 height: 100vh + overflow: hidden，
-   只把 .content 改成 height: auto 的话，多出来的内容会被 .layout 裁掉，
-   页面照样滚不动 */
-@media (max-width: $breakpoint-lg) {
-  .layout {
-    /* 不再锁死视口高度，文档有多高就多高，滚动交给浏览器窗口 */
-    height: auto;
-    min-height: 100vh;
-    overflow: visible;
-  }
-
-  .content {
-    /* 高度交由内容决定 */
-    height: auto;
-  }
 }
 
 /* ---------- 底部导航 ---------- */

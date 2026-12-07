@@ -1819,21 +1819,18 @@ defineExpose({ openForm, openMilestoneForm })
 
 /* ---------- 窄屏 ---------- */
 /* 上面这套「百分比高度 + 卡片内滚动」只在 ≥1201px 成立。
-   MainLayout 在 max-width: 1200px 时把 .content 改成 height: auto，
-   于是 .plan 的 100%、.tab-content 的 100% 一路失去参照、退回内容高度，
-   三块的百分比高度也跟着失效——正是 CLAUDE.md 第六点五节
-   给窄屏定的「两栏堆叠、整页滚动」。
-
-   但 min-height / max-height 是绝对值，不依赖参照物，不会跟着失效：
-   高度退回 auto 之后 max-height 照样生效，会把三块硬夹在上下限之间，
-   卡片里的行被直接切掉。所以这一档要专门把它们解除掉 */
+   ≤1200px 时两栏改为上下堆叠，卡片高度必须交还内容：外层 .content
+   始终是唯一的滚动容器（.layout 锁在视口高度，整页不滚），
+   再把卡片夹在百分比 / min-height / max-height 之间，内容只会被压掉
+   或者在本该由整块内容滚的地方多出一条局部滚动条。
+   所以这一档要专门把这些高度限制解除掉 */
 @media (max-width: $breakpoint-lg) {
   /* 选择器那一层 .tab-content > 的理由同上：要压过 StatsCard 的默认值。
      ≤768px 那一档（2×2 网格）还要再压过这里的高度，见 StatsCard 里的注释 */
   .tab-content > .stats,
   .card {
-    /* height: auto 在这里其实是多余的一层保险（百分比本来就已失效），
-       写出来是为了让「这一档回到内容高度」这件事在代码里看得见 */
+    /* height: auto 必须写：外层的确定高度还在，35% 这类百分比会生效，
+       不解除就会把卡片夹在几个固定高度之间，内容被直接切掉 */
     height: auto;
     min-height: 0;
     max-height: none;

@@ -785,10 +785,11 @@ const retention = '90 天'
      这一页每一段的疏密只有一档，不用记「段间 24、卡间 16」 */
   gap: 16px;
   width: 100%;
-  /* 刻意不写 height: 100% / min-height：整页高度交还内容，由 .content
-     自己滚（它是唯一的滚动容器，overflow-y: auto 且有确定高度）。
-     总览页 / 详情页那种「固定视口 + 卡片内滚动」的仪表盘形态在这里不适用——
-     这是表单页，撑满视口只会在字段少的那一栏底部留一大片空白 */
+  /* 和详情 / 计划 / Git 审查页一致：撑满 .content 的确定高度，
+     卡片按份数填充剩余空间，整页不滚。
+     min-height: 0 允许在矮视口里被压缩，溢出交给卡片内容区自己滚 */
+  height: 100%;
+  min-height: 0;
 }
 
 /* ---------- 标题区 ---------- */
@@ -925,16 +926,15 @@ const retention = '90 天'
 }
 
 /* ---------- 两栏区 ---------- */
-/* 和详情页（DetailView）的 .two-columns 同一套：flex + 16px 间距 +
-   align-items: flex-start。最后那一条是关键——两栏各自的高度独立，
-   一栏长一栏短，谁也不把谁拉齐。默认的 stretch 会把字段少的那一栏
-   拉到和高的一样，底部就是一大片空卡片 */
+/* 和详情页（DetailView）的 .two-columns 同一套：flex + 16px 间距。
+   这一块吃掉标题区和 Tab 栏之外的剩余高度，两栏里的卡片再按份数分它，
+   所以 min-height: 0 不能省：不加的话自动最小高度等于内容高度，
+   两栏会被内容顶高、把整页撑出滚动条 */
 .two-columns {
   display: flex;
+  flex: 1;
   gap: 16px;
-  // align-items: flex-start;
-  flex: 0 1 auto;
-  min-height: $card-min-height;
+  min-height: 0;
 
   /* 两栏宽度 7 : 4.5，不写固定 px：按剩余空间分配，换个视口宽度比例不变 */
   .left-column {
@@ -944,6 +944,7 @@ const retention = '90 天'
     gap: 16px;
     /* 允许被右栏挤压，否则长内容会把两栏撑破 */
     min-width: 0;
+    min-height: 0;
 
     .scheduled-review-card {
       flex: 3;
@@ -959,6 +960,7 @@ const retention = '90 天'
     flex-direction: column;
     gap: 16px;
     min-width: 0;
+    min-height: 0;
 
     .ai-data-range-card {
       flex: 2;
@@ -971,14 +973,16 @@ const retention = '90 天'
 
 /* ---------- 卡片 ---------- */
 /* 每张卡片 = 标题栏 + 内容区，白底 / 1px 边框 / 6px 圆角，同详情页的 .block。
-   高度由字段数量撑开：这里刻意不给 flex（既不是 flex: 1 平分，也没有固定高度）。
-   flex: 0 0 auto 就是这件事的写法——不伸不缩，占内容那么高。
+   高度由两栏里的 flex 份数分（见 .two-columns），卡片自己不锁死高度。
+   min-height: 0 不能省：flex 项默认的最小高度等于内容高度，不解除的话
+   卡片只涨不缩，内容一多又把整页撑出滚动条。
    卡片之间 16px 由两栏各自的 gap 给（见 .two-columns） */
 .block {
   /* 兜住圆角：字段之间的分割线是通到卡片左右边缘的，
      不裁切会在圆角处露出两个尖角 */
   display: flex;
   flex-direction: column;
+  min-height: 0;
   overflow: hidden;
   font-size: 13px;
   color: $color-text-secondary;
@@ -1013,11 +1017,14 @@ const retention = '90 天'
    那几条线是通到卡片边的）；上下内边距反过来交给字段自己——每个字段组
    上下各 16px，于是「第一条字段到表头」「最后一条到卡片下沿」和「两条之间」
    都是 16px，不用为首尾单独补规则。
-   也刻意不写 flex / overflow-y: 卡片高度由内容撑开、整页滚动，
-   内容区没有确定高度，写了 overflow-y 也不会生效（详情页要那一条是因为
-   它的卡片在固定视口里等高） */
+
+   flex: 1 + overflow-y 让字段多于卡片高度时在这里滚，标题栏钉住不动，
+   整页不出现滚动条。min-height: 0 同样不能省，理由见 .block */
 .card-body {
+  flex: 1;
+  min-height: 0;
   padding: 0 16px;
+  overflow-y: auto;
 
   > * {
     padding: 16px 0;
@@ -1178,6 +1185,13 @@ select.field-control {
 }
 
 /* ---------- 平台集成 ---------- */
+/* 这一屏只有一张卡：吃掉标题区和 Tab 栏之外的剩余高度，内容多了在卡片
+   内容区里滚，整页不动 */
+.credentials-card {
+  flex: 1;
+  min-height: 0;
+}
+
 /* 一行四项：平台名 / 账号名 / 绿标 / 操作。用 flex 而不是 grid：
    账号名长度不定，操作区靠 margin-left: auto 顶到右边，
    不用为两侧写死列宽 */
@@ -1318,12 +1332,8 @@ select.field-control {
 }
 
 @media (max-width: $breakpoint-lg) {
-  /* 高度交还内容，并取消 700px 保底：整页滚动，内容高一点没关系 */
-  .settings {
-    height: auto;
-    min-width: 0;
-  }
-
+  /* .settings 本来就不锁高度，这里不用再改；只把两栏改成上下堆叠，
+     溢出交给 .content 统一滚动 */
   .two-columns {
     flex: none;
     min-width: 0;

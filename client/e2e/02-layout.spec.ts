@@ -139,3 +139,49 @@ test('Git 审查页：表格在容器内滚动，不撑爆页面', async ({ page
     }
   }
 })
+
+/* ---------- 三、外层布局固定，滚动只发生在主内容区 ---------- */
+/* 回归：内容一多时整页（连带侧栏、面包屑）被顶出滚动条。
+   窄屏两栏堆叠后内容必然超过一屏，正好用来验证滚动落在 .content 上 */
+const FIXED_LAYOUT_ROUTES: LayoutRoute[] = [
+  { path: '/projects/1/git', name: 'Git 审查页' },
+  { path: '/projects/1/settings', name: '设置页' },
+]
+
+for (const route of FIXED_LAYOUT_ROUTES) {
+  test(`${route.name}：整体不滚，滚动只发生在内容区`, async ({ page }) => {
+    await page.goto(route.path)
+    await waitForSettledLayout(page)
+
+    const metrics = await page.evaluate(() => {
+      const layout = document.querySelector<HTMLElement>('.layout')
+      const content = document.querySelector<HTMLElement>('.content')
+
+      return {
+        innerHeight: window.innerHeight,
+        docScrollHeight: document.documentElement.scrollHeight,
+        bodyScrollHeight: document.body.scrollHeight,
+        layoutHeight: layout?.getBoundingClientRect().height ?? 0,
+        layoutOverflowY: layout === null ? '' : getComputedStyle(layout).overflowY,
+        contentOverflowY: content === null ? '' : getComputedStyle(content).overflowY,
+        contentClientHeight: content?.clientHeight ?? 0,
+        contentScrollHeight: content?.scrollHeight ?? 0,
+      }
+    })
+
+    /* 外框锁在视口高度，且明确裁掉溢出；浏览器文档本身不滚 */
+    expect(metrics.layoutHeight).toBeLessThanOrEqual(metrics.innerHeight + 1)
+    expect(metrics.layoutOverflowY).toBe('hidden')
+    expect(metrics.docScrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1)
+    expect(metrics.bodyScrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1)
+
+    /* 内容区是滚动容器，且真的有可滚内容（窄屏两栏堆叠后一定超过一屏） */
+    expect(metrics.contentOverflowY).toBe('auto')
+    expect(metrics.contentClientHeight).toBeGreaterThan(0)
+
+    const width = page.viewportSize()?.width ?? 0
+    if (width <= 768) {
+      expect(metrics.contentScrollHeight).toBeGreaterThan(metrics.contentClientHeight)
+    }
+  })
+}
