@@ -20,7 +20,9 @@ import remindersRouter, { reminderActionsRouter } from './routes/reminders'
 import correctionsRouter from './routes/corrections'
 import settingsRouter from './routes/settings'
 import userRouter from './routes/user'
+import systemRouter from './routes/system'
 import { initScheduler } from './jobs/scheduler'
+import { initCleanupJob, runCleanupOnce } from './jobs/cleanup'
 import './db'
 import cors from 'cors'
 
@@ -60,6 +62,9 @@ app.use('/api/projects', correctionsRouter)
 app.use('/api/settings', settingsRouter)
 /* 当前用户资料同样不挂在项目路径下：单用户，固定一行 */
 app.use('/api/user', userRouter)
+/* 本机系统能力：添加项目页的「浏览」按钮调起原生文件夹选择框。
+   路由内部只放行环回地址，理由见 routes/system.ts */
+app.use('/api/system', systemRouter)
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true })
@@ -152,3 +157,8 @@ app.listen(PORT, () => {
 
 /* 启动定时任务 */
 initScheduler()
+initCleanupJob()
+
+/* 启动后补跑一次历史清理。放到下一轮事件循环，不挡服务就绪；
+   没有项目设置保留期限时只打一行日志（retention_days 默认 0） */
+setImmediate(runCleanupOnce)

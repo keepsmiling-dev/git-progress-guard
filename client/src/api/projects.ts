@@ -39,6 +39,9 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 历史保留天数（2026-12-08 加）。0 = 永久保留、不自动清理；
+     新建项目默认 90。老项目升级后是 0，需要用户在设置页主动开启 */
+  retention_days: number
   /* AI 数据范围配置（FR-10，2026-11-19 加）。api_mode 是英文枚举
      （api_key / ollama），四个 share_* 是 0 / 1。目前只保存配置，
      Agent 还没按它们裁剪 Evidence Pack */

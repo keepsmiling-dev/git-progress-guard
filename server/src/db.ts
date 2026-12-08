@@ -80,6 +80,9 @@ export function initDb(target: string | Database.Database = defaultDbPath): Data
   applySchema(db)
   migrateLegacyReminders(db)
   migrateColumns(db)
+  /* 索引依赖 migrateColumns 补出来的列（reviews.parent_review_id /
+     corrections.review_id），必须放在补列之后 */
+  applyIndexes(db)
 
   return db
 }
@@ -101,6 +104,11 @@ function applySchema(db: Database.Database): void {
     milestone_reminder_days INTEGER NOT NULL DEFAULT 7,
     task_stale_days INTEGER NOT NULL DEFAULT 5,
     review_failed_reminder_enabled INTEGER NOT NULL DEFAULT 1,
+    /* 历史清理保留天数（2026-12-08 加）。0 表示永久保留、不自动清理；
+       新建项目默认 90 天。老库由 projectColumnMigrations 补列，默认 0——
+       升级不能静默删掉用户的历史。清理只删 snapshots，reviews / corrections
+       由外键级联和 SET NULL 处理，见 utils/cleanup.ts */
+    retention_days INTEGER NOT NULL DEFAULT 90,
     /* AI 数据范围配置（FR-10，2026-11-19 加）。设置页「AI 数据范围」
        卡片和报告页「数据设置」弹窗读写这五列。
        目前只保存配置，Agent 的 buildEvidencePack 还没读取它们——
@@ -454,6 +462,31 @@ function applySchema(db: Database.Database): void {
 `)
 }
 
+/* 历史清理（2026-12-08）相关索引。
+
+   必须放在 migrateColumns 之后：老库的 reviews 可能还没有 parent_review_id，
+   corrections 可能还没有 review_id；在补列前建索引会直接报
+   「no such column」，把整个启动流程打死（db.spec 的「老库迁移」用例
+   就是拿这种库来测的）。 */
+function applyIndexes(db: Database.Database): void {
+  db.exec(`
+  /* 历史清理与「取最新快照」共用：按项目 + 时间倒序，同一秒内靠 id 兜底。
+     没有它，清理时每条快照都要扫一遍同项目的历史。 */
+  CREATE INDEX IF NOT EXISTS idx_snapshots_project_created
+    ON snapshots (project_id, created_at DESC, id DESC);
+
+  /* 外键子列索引：SQLite 执行 ON DELETE CASCADE / SET NULL 时，
+     没有子列索引就要为每条父行扫一遍子表。删除 90 天前的快照会级联
+     大量 reviews 行，这三个索引让级联和报告查询都走索引。 */
+  CREATE INDEX IF NOT EXISTS idx_reviews_snapshot
+    ON reviews (snapshot_id);
+  CREATE INDEX IF NOT EXISTS idx_reviews_parent
+    ON reviews (parent_review_id);
+  CREATE INDEX IF NOT EXISTS idx_corrections_review
+    ON corrections (review_id);
+`)
+}
+
 /* 老库迁移：resolved_reminders 已废弃，先把历史行搬进 reminders，再删旧表。
    搬过来的行视为 pending 之外的已处理历史，created_at 用当时的 resolved_at
    （那是这张表里唯一已知的时间；没有更早的记录可回填）。
@@ -519,6 +552,12 @@ function migrateColumns(db: Database.Database): void {
       name: 'review_failed_reminder_enabled',
       definition: 'INTEGER NOT NULL DEFAULT 1',
     },
+    /* 历史保留天数，2026-12-08 加。这里给老库补列时默认 0（永久保留），
+       和上面 CREATE TABLE 的 DEFAULT 90 故意不同：
+       CREATE 只作用于新库 / 新表；老库升级时 ALTER 补出来的默认值会写进
+       已有行，如果也是 90，升级后的第一次清理就会静默删掉用户的历史。
+       新建项目由 routes/projects.ts 的 INSERT 显式写 90，不依赖这里 */
+    { name: 'retention_days', definition: 'INTEGER NOT NULL DEFAULT 0' },
     /* AI 数据范围配置，2026-11-19 加。默认值和 CREATE TABLE 一致；
        老项目读出来就是默认值（计划 / Git 元数据开，代码 / 远端关），
        和它们此前的实际行为一样，不需要回填 */

@@ -112,9 +112,17 @@
               placeholder="例如 C:/Users/xxx/repo"
               :disabled="locked"
             />
-            <!-- M1 不绑事件：选目录要走原生文件对话框（或后端 Electron
-                 桥），现在点了没有任何反应 -->
-            <button type="button" class="field-button" :disabled="locked">浏览</button>
+            <!-- 浏览器沙箱拿不到本地绝对路径，交给后端调系统原生对话框
+                 （POST /api/system/browse-folder，见 handleBrowse）。
+                 请求在途时禁用：再点一次会在桌面上叠出第二个系统窗口 -->
+            <button
+              type="button"
+              class="field-button"
+              :disabled="locked || isBrowsing"
+              @click="handleBrowse"
+            >
+              {{ isBrowsing ? '选择中...' : '浏览' }}
+            </button>
           </div>
           <!-- 提示位在 .field-row 外面、和它平级：这一行是「输入框 + 按钮」，
                错误属于整个字段，不该被算进那一行的 flex 里 -->
@@ -290,6 +298,7 @@ import {
   type CheckRepoResult,
 } from '@/api/projects'
 import { getCredentials, type PlatformCredential } from '@/api/settings'
+import { browseFolder } from '@/api/system'
 import NoteTip from '@/components/common/NoteTip.vue'
 import { useProjectStore } from '@/stores/project'
 import { DEFAULT_BRANCH, type ProjectForm } from './form'
@@ -424,6 +433,43 @@ function resetExternalCheck(): void {
   remoteError.value = ''
   /* 卡片底部那块红色说明是这次检测的结论，一起清掉 */
   checkError.value = ''
+}
+
+/* ---------- 浏览本地文件夹 ---------- */
+/* 由后端调起系统原生对话框（POST /api/system/browse-folder）：
+   浏览器的安全沙箱拿不到本地目录的绝对路径，这件事纯前端做不了。
+
+   请求会一直挂到用户选中目录或关掉系统窗口，期间 isBrowsing 把按钮
+   锁住——再点一次会在桌面上叠出第二个对话框，而第一个还关不掉。 */
+const isBrowsing = ref(false)
+
+async function handleBrowse(): Promise<void> {
+  if (locked.value || isBrowsing.value) return
+
+  isBrowsing.value = true
+  try {
+    const result = await browseFolder()
+
+    /* 取消：保留输入框里原来的值。用户是主动关掉窗口的，
+       清空路径比什么都不做更让人意外 */
+    if ('path' in result && result.path) {
+      form.value.repoPath = result.path
+      /* 上一次「路径必填」的红字已经过期，顺手清掉。
+         连接检查结果不在这里复位：和手动输入路径一样，
+         下一次点「下一步」时才整体重算 */
+      errors.value.repoPath = ''
+      submitError.value = ''
+    }
+  } catch (err) {
+    /* 403 / 409 / 501 / 500 的 message 都是后端写给用户看的中文，
+       原样展示；只有网络层失败才落到兜底文案 */
+    showToast({
+      message: err instanceof Error && err.message ? err.message : '打开文件夹选择器失败',
+      className: 'repo-check-toast',
+    })
+  } finally {
+    isBrowsing.value = false
+  }
 }
 
 /* ---------- 项目名称联动 ---------- */
@@ -1802,10 +1848,11 @@ $check-dot-gap: 6px;
     height: 44px;
   }
 
-  /* 「检测仓库」是纯点按按钮（输入框点中之后走键盘，不在此列），
+  /* 「浏览」「检测仓库」都是纯点按按钮（输入框点中之后走键盘，不在此列），
      按 CLAUDE.md 的触控下限放到 44px。和同行的输入框不等高，
-     但这一档本来就允许控件高度不同，手感优先 */
-  .field-button--primary {
+     但这一档本来就允许控件高度不同，手感优先。
+     --primary 也带这个基类，两条不用分别写 */
+  .field-button {
     height: 44px;
   }
 }

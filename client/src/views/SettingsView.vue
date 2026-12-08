@@ -82,6 +82,7 @@
       v-model:milestone-reminder-days="milestoneReminderDays"
       v-model:task-stale-days="taskStaleDays"
       v-model:review-failed-reminder="reviewFailedReminder"
+      v-model:retention-days="retentionDays"
       v-model:ai-data-scope="aiDataScope"
     />
 
@@ -200,6 +201,8 @@ function applyExpression(value: string | null): void {
 const milestoneReminderDays = ref<number | string>(7)
 const taskStaleDays = ref<number | string>(5)
 const reviewFailedReminder = ref(true)
+/* 历史保留天数：0 = 永久。老项目升级后是 0，新项目后端写 90 */
+const retentionDays = ref<number>(0)
 
 /* AI 数据范围（FR-10）。字段抽到了 components/data-scope/AiDataScopeFields，
    这里只保留受控状态；读写映射在 api/dataScope.ts，和报告页弹窗共用 */
@@ -246,6 +249,9 @@ async function load(): Promise<void> {
     milestoneReminderDays.value = found.milestone_reminder_days ?? 7
     taskStaleDays.value = found.task_stale_days ?? 5
     reviewFailedReminder.value = found.review_failed_reminder_enabled !== 0
+    /* 老项目是 0（永久），新项目是 90；读不到时也按 0 兜底，
+       不能默认成 90——那等于替用户开启清理 */
+    retentionDays.value = found.retention_days ?? 0
     aiDataScope.value = toAiDataScope(found)
     loadError.value = ''
   } catch (err) {
@@ -292,6 +298,7 @@ async function handleSave(): Promise<void> {
       milestone_reminder_days: milestoneDays,
       task_stale_days: staleDays,
       review_failed_reminder_enabled: reviewFailedReminder.value ? 1 : 0,
+      retention_days: retentionDays.value,
       /* 数据范围和其余项目配置一次提交：两次请求会出现
          「前一半存了、后一半失败」的半保存状态 */
       ...toAiDataScopePatch(aiDataScope.value),
@@ -304,6 +311,7 @@ async function handleSave(): Promise<void> {
     milestoneReminderDays.value = updated.milestone_reminder_days ?? 7
     taskStaleDays.value = updated.task_stale_days ?? 5
     reviewFailedReminder.value = updated.review_failed_reminder_enabled !== 0
+    retentionDays.value = updated.retention_days ?? 0
     aiDataScope.value = toAiDataScope(updated)
     saveMessage.value = '已保存'
   } catch (err) {

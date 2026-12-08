@@ -107,15 +107,18 @@
         <div class="card-body">
           <div class="field">
             <label class="field-label" for="settings-retention">保留期限</label>
-            <select id="settings-retention" class="field-control">
+            <select id="settings-retention" v-model.number="retentionDays" class="field-control">
               <option
                 v-for="option in retentionOptions"
-                :key="option"
-                :selected="option === retention"
+                :key="option.value"
+                :value="option.value"
               >
-                {{ option }}
+                {{ option.label }}
               </option>
             </select>
+            <div class="field-hint">
+              超过期限的历史快照和报告会在每日清理时删除；最新快照与最新成功快照始终保留。
+            </div>
           </div>
 
           <!-- 导出的对象不是「这一页的设置」，所以这里没做成下拉，
@@ -136,6 +139,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Switch as VanSwitch } from 'vant'
 import 'vant/es/switch/style/index'
 import AiDataScopeFields from '@/components/data-scope/AiDataScopeFields.vue'
@@ -160,10 +164,24 @@ const milestoneReminderDays = defineModel<number | string>('milestoneReminderDay
 const taskStaleDays = defineModel<number | string>('taskStaleDays', { required: true })
 const reviewFailedReminder = defineModel<boolean>('reviewFailedReminder', { required: true })
 const aiDataScope = defineModel<AiDataScope>('aiDataScope', { required: true })
+/* 历史保留天数：0 是「永久」；父级负责读写 projects.retention_days */
+const retentionDays = defineModel<number>('retentionDays', { required: true })
 
-/* 历史记录仍是假数据，还没有对应的表或接口 */
-const retentionOptions = ['30 天', '90 天', '永久']
-const retention = '90 天'
+/* 下拉只列常用值，但接口允许 1～3650 的任意整数。库里是别的值时
+   补一个同名选项，避免下拉显示成空白、用户一保存就把原值改成第一项 */
+const retentionOptions = computed(() => {
+  const options = [
+    { value: 30, label: '30 天' },
+    { value: 90, label: '90 天' },
+    { value: 0, label: '永久' },
+  ]
+
+  if (options.some((option) => option.value === retentionDays.value)) {
+    return options
+  }
+
+  return [...options, { value: retentionDays.value, label: `${retentionDays.value} 天` }]
+})
 </script>
 
 <style scoped lang="scss">

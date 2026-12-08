@@ -5,4 +5,5 @@ on：
     branches:['main']
   merge_group:
     branches:['main']
-  workflow_disp
+  workflow_dispatch:
+

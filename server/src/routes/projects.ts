@@ -30,6 +30,9 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 历史保留天数（2026-12-08 加）。0 = 永久保留；新建项目默认 90。
+     老库升级时补列默认 0，不会静默删历史；见 db.ts 的迁移注释 */
+  retention_days: number
   /* AI 数据范围配置（FR-10，2026-11-19 加）。设置页和报告页的数据设置
      弹窗读写这五列；目前只保存配置，buildEvidencePack 还没读取 */
   ai_api_mode: string
@@ -56,11 +59,16 @@ const selectById = db.prepare('SELECT * FROM projects WHERE id = ?')
    corrections / reminders / project_integrations 都是 ON DELETE CASCADE
    （见 db.ts 建表），连接上已开 foreign_keys，级联由 SQLite 完成 */
 const deleteById = db.prepare('DELETE FROM projects WHERE id = ?')
+/* 新项目的默认保留期限。显式写进 INSERT，不依赖列默认值：
+   老库的 retention_days 是 ALTER TABLE 补的，默认值是 0（为了不静默删历史），
+   如果这里也吃默认值，老库上新建的项目会变成「永久保留」而不是 90 天 */
+const DEFAULT_RETENTION_DAYS = 90
+
 const insertProject = db.prepare(`
   INSERT INTO projects (name, repo_path, branch, timezone, description,
-                        external_platform, repo_owner, repo_name)
+                        external_platform, repo_owner, repo_name, retention_days)
   VALUES (@name, @repoPath, @branch, @timezone, @description,
-          @platform, @repoOwner, @repoName)
+          @platform, @repoOwner, @repoName, @retentionDays)
 `)
 /* 账号级授权（FR-13）。只在这一处 SELECT 密文列，且只交给 decryptToken ——
    密文不出后端、不进日志、不进响应（铁律 8） */
@@ -175,6 +183,7 @@ router.post('/', (req, res) => {
       platform,
       repoOwner,
       repoName,
+      retentionDays: DEFAULT_RETENTION_DAYS,
     })
     const project = selectById.get(Number(info.lastInsertRowid)) as Project
     res.status(201).json(project)
@@ -437,6 +446,19 @@ function isPositiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1
 }
 
+/* 历史保留天数：0 = 永久保留，其余是正整数。上限 10 年，防止误填
+   一个超大值把前端下拉 / 文档口径弄乱；真实的「永久」用 0 表达 */
+const MAX_RETENTION_DAYS = 3650
+
+function isRetentionDays(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_RETENTION_DAYS
+  )
+}
+
 /* 这几个字段改了要重载调度器。放在一处，PUT 里判断完就不用再写第二遍。
 
    enabled 也在里面：调度器只注册 `enabled = 1 AND auto_review_enabled = 1`
@@ -596,6 +618,21 @@ router.put('/:id', (req, res) => {
       return
     }
     patch.review_failed_reminder_enabled = enabled
+  }
+
+  /* 历史保留天数（2026-12-08）。0 表示永久保留、不自动清理；
+     其余为正整数，上限 3650。清理任务每天读一次这个值，
+     改完不用重载任何定时器 */
+  if (body.retention_days !== undefined) {
+    if (!isRetentionDays(body.retention_days)) {
+      badRequest(
+        res,
+        `retention_days 必须是 0 到 ${MAX_RETENTION_DAYS} 之间的整数`,
+        'retention_days',
+      )
+      return
+    }
+    patch.retention_days = body.retention_days
   }
 
   /* AI 数据范围。目前只落库，不参与 Evidence Pack 组装：
