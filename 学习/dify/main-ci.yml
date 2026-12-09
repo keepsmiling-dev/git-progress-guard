@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   # Keep orchestration on Depot to avoid GitHub-hosted runner queue delays.
+  # 去重：
   pre_job:
     name: Skip Duplicate Checks
     runs-on: depot-ubuntu-24.04
@@ -38,6 +39,7 @@ jobs:
           skip_after_successful_duplicate: 'false'
 
   # Check which paths were changed to determine which tests to run
+  # 检查更改了哪些路径，以确定要运行哪些测试
   check-changes:
     name: Check Changed Files
     runs-on: depot-ubuntu-24.04

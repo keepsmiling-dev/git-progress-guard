@@ -13,14 +13,15 @@
 #   "^22.18.0 || >=24.12.0"，因此暂取 22.x（>= 22.18.0）。
 #   TODO(待确认)：是否统一到 24.x；确认后同步修改下面的 NODE_VERSION 与 engines。
 #
-# 触发条件按迁移要求：push 所有分支 + PR 目标 main。
-#   注意：Gitee 侧 push 只监听 main，这里按本次任务要求放宽到所有分支。
+# 触发条件：push 仅监听 main + 任意来源分支的 PR（目标 main）。
+#   push 收窄到 main 可避免「推特性分支 + 开 PR」时 push / pull_request 双跑；
+#   特性分支的日常验证仍由 PR 事件覆盖，不会漏测。
 
 name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -53,14 +54,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: 缓存 npm 依赖
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'client/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
 
       # lint 只需要 oxlint / prettier / eslint，不需要 better-sqlite3 的原生构建。
       # --ignore-scripts 避免在这个 Job 里触发 native 编译；顺带省时间。
@@ -126,14 +123,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: 缓存 npm 依赖
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'client/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
 
       # better-sqlite3 优先用预编译二进制；Linux 上没有匹配产物时回退到源码编译。
       # ubuntu-latest 通常自带 python3 / build-essential，这里保底安装一次。
@@ -178,14 +169,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: 缓存 npm 依赖
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'client/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
 
       - name: 前端 安装依赖
         working-directory: client
@@ -230,14 +215,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: 缓存 npm 依赖
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'client/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
 
       # Chromium 缓存在 Linux 默认位置 ~/.cache/ms-playwright
       - name: 缓存 Playwright 浏览器
