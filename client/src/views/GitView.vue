@@ -433,8 +433,15 @@ import ScheduleConfigModal from '@/components/schedule/ScheduleConfigModal.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 import { useProjectStore } from '@/stores/project'
 import { splitCommitLine } from '@/utils/commitLine'
-import { describeCron } from '@/utils/cron'
-import { parseGitDate } from '@/utils/datetime'
+import { describeCron, DEFAULT_TIMEZONE, isValidTimezone } from '@/utils/cron'
+import {
+  clockText,
+  dateText,
+  daysBetween,
+  parseGitDate,
+  parseUtc,
+  zoneDateTime,
+} from '@/utils/datetime'
 
 /* ---------- 当前项目 ---------- */
 /* 项目 id 从地址的 /projects/:id 取。store 只做兜底（地址没有 id 时，
@@ -452,6 +459,13 @@ const currentProject = computed(
   () => projectStore.projects.find((item) => item.id === projectId.value) ?? null,
 )
 const repoName = computed(() => currentProject.value?.name ?? '当前项目')
+/* 时间展示用的项目时区（铁律 9）：取项目行的 timezone；项目列表还没回来、
+   为空或不是合法 IANA 名时退回 DEFAULT_TIMEZONE（Asia/Shanghai），
+   绝不退回浏览器时区。projectStore.projects 是响应式的，回来后自动重算 */
+const projectTimezone = computed(() => {
+  const raw = currentProject.value?.timezone?.trim() ?? ''
+  return raw !== '' && isValidTimezone(raw) ? raw : DEFAULT_TIMEZONE
+})
 
 /* 接入方式只看 external_platform（CLAUDE.md 第五节）。
    本地项目的三个绑定列都是 null，外部项目三个一起有值 */
@@ -867,18 +881,11 @@ const taskSummaryText = computed(() => {
 
 /* ---------- 时间显示 ---------- */
 /* 后端的时间存的是 UTC，SQLite 的 datetime('now') 输出形如 "2026-10-12 01:23:45"：
-   中间是空格、末尾不带时区标记。这种写法不属于 ISO 8601，new Date() 会按
-   **本地时间**兜底解析，于是 UTC 的 01:23 会当成 01:23 直接显示出来——
-   在东八区差的正是那 8 小时（铁律 9：存 UTC，界面按项目时区展示）。
-   把空格换成 T、末尾补 Z 之后才是明确带时区标记的时刻，
-   再由下面的函数按浏览器所在时区换算。
+   中间是空格、末尾不带时区标记，解析统一走 utils/datetime 的 parseUtc
+   （补 T 和 Z 按 UTC 解析，铁律 9）。
 
-   显示按浏览器时区而不是项目时区：项目时区已经在 store 的 currentProject 上，
-   但这几个手写补零的函数还没接 Intl 的 timeZone 选项（铁律 9 的欠账） */
-function parseUtc(createdAt: string): Date | null {
-  const ms = Date.parse(`${createdAt.replace(' ', 'T')}Z`)
-  return Number.isNaN(ms) ? null : new Date(ms)
-}
+   下面的排版函数全部按**项目时区**换算（projectTimezone），
+   不按浏览器本地时区；时区缺失或非法时它已退回 Asia/Shanghai */
 
 /* 外部平台 API 给的就是带 Z 的 UTC ISO 8601，直接交给 Date 解析；
    不能走 parseUtc——那个会再拼一个 Z，解析结果是 Invalid Date */
@@ -887,26 +894,21 @@ function parseIso(iso: string): Date | null {
   return Number.isNaN(ms) ? null : new Date(ms)
 }
 
-/* "09:00"。手写补零而不用 toLocaleTimeString：后者在部分环境里会把午夜
-   输出成 "24:00"（hour12: false 的已知差异），而这一列要和「今天」拼在一起 */
+/* "09:00"，按项目时区 */
 function formatClock(date: Date): string {
-  const hh = String(date.getHours()).padStart(2, '0')
-  const mm = String(date.getMinutes()).padStart(2, '0')
-  return `${hh}:${mm}`
+  return clockText(zoneDateTime(date, projectTimezone.value))
 }
 
-/* 「今天」/「昨天」/「前天」/「10月8日」。按**自然日**算差值而不是按 24 小时：
-   昨晚 23:00 到今天 09:00 只差 10 小时，但那确实是「昨天」 */
+/* 「今天」/「昨天」/「前天」/「10月8日」。按项目时区的**自然日**算差值，
+   不是按 24 小时：昨晚 23:00 到今天 09:00 只差 10 小时，但那确实是「昨天」。
+   跨日边界以项目时区的当天为准，浏览器时区改了不影响 */
 function formatDay(date: Date): string {
-  const now = new Date()
-  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  /* 四舍五入而不是向下取整：夏令时那两天一天 23 小时、一天 25 小时，
-     整除会算成 0.96 天或 1.04 天 */
-  const days = Math.round((dayStart(now) - dayStart(date)) / 86_400_000)
+  const zone = projectTimezone.value
+  const days = daysBetween(zoneDateTime(new Date(), zone), zoneDateTime(date, zone))
   if (days === 0) return '今天'
   if (days === 1) return '昨天'
   if (days === 2) return '前天'
-  return `${date.getMonth() + 1}月${date.getDate()}日`
+  return dateText(zoneDateTime(date, zone))
 }
 
 /* 「今天 09:00」。审查历史那一列和副标题的「上次成功审查」共用 */
@@ -1230,11 +1232,9 @@ function toCommitRow(line: string): CommitRow {
   }
 }
 
-/* '2026-11-03 11:50:13 +0800' → '11月3日 11:50'。
+/* '2026-11-03 11:50:13 +0800' → '11月3日 11:50'（按项目时区）。
    偏移解析在 utils/datetime 的 parseGitDate（报告页「原始快照」弹窗
-   也解析同一列，规则只留一份）；这里只负责排版。
-
-   显示按浏览器时区换算，和本文件其余时间一致（接项目时区的欠账见 parseUtc） */
+   也解析同一列，规则只留一份）；这里只负责排版 */
 function formatCommitDate(text: string): string | null {
   const date = parseGitDate(text)
   return date === null ? null : formatMoment(date)

@@ -101,6 +101,11 @@ function applySchema(db: Database.Database): void {
     auto_review_enabled INTEGER NOT NULL DEFAULT 0,
     cron_expression TEXT DEFAULT '0 9 * * 1-5',
     last_scheduled_at TEXT,
+    /* 错过补跑开关（2026-12-14 加，FR-05）：1 = 启动时按计划频率补跑一次
+       错过的定时审查，0 = 关闭。默认 1，老库补列也默认 1，升级不改变现有行为。
+       补跑间隔由调度器按 cron 表达式判断（日 / 工作日 24 小时、每周 7 天、
+       自定义不自动补跑），见 jobs/scheduler.ts */
+    catch_up_enabled INTEGER NOT NULL DEFAULT 1,
     milestone_reminder_days INTEGER NOT NULL DEFAULT 7,
     task_stale_days INTEGER NOT NULL DEFAULT 5,
     review_failed_reminder_enabled INTEGER NOT NULL DEFAULT 1,
@@ -557,6 +562,9 @@ function migrateColumns(db: Database.Database): void {
     { name: 'auto_review_enabled', definition: 'INTEGER NOT NULL DEFAULT 0' },
     { name: 'cron_expression', definition: "TEXT DEFAULT '0 9 * * 1-5'" },
     { name: 'last_scheduled_at', definition: 'TEXT' },
+    /* 错过补跑开关，2026-12-14 加（FR-05）。默认 1，老库升级后行为不变；
+       关闭由用户在设置页 / 审查计划弹窗显式操作 */
+    { name: 'catch_up_enabled', definition: 'INTEGER NOT NULL DEFAULT 1' },
     {
       name: 'milestone_reminder_days',
       definition: 'INTEGER NOT NULL DEFAULT 7',

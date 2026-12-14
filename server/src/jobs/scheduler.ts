@@ -22,10 +22,11 @@ interface ScheduledProject {
      格式不对时 strftime 返回 NULL，差值也变成 NULL，判断会被静默跳过，
      启动日志里看不出任何痕迹。放 JS 里至少能打印原始值并报警 */
   last_scheduled_at: string | null
+  catch_up_enabled: number
 }
 
 const selectScheduledProjects = db.prepare(`
-  SELECT id, name, timezone, cron_expression, last_scheduled_at
+  SELECT id, name, timezone, cron_expression, last_scheduled_at, catch_up_enabled
   FROM projects
   WHERE auto_review_enabled = 1 AND enabled = 1
   ORDER BY id ASC
@@ -45,11 +46,33 @@ const updateLastScheduledAt = db.prepare(`
 const DEFAULT_CRON_EXPRESSION = '0 9 * * 1-5'
 const DEFAULT_TIMEZONE = 'Asia/Shanghai'
 
-/* 超过这个间隔就认为错过执行。按需求定的是粗判：不解析 cron 表达式去算
-   「理论上该跑几次」，只要距上次定时执行超过 24 小时就补一次。
-   代价是隔日或更稀疏的表达式也会在每次启动时补跑一次——
-   目前所有项目都是每日任务，先按这条规则走，等出现周任务再细化 */
-const CATCH_UP_AFTER_SECONDS = 24 * 60 * 60
+/* 超过对应间隔就认为错过执行。按计划频率粗判，不解析 cron 算「理论上该跑
+   几次」：每日 / 工作日超过 24 小时、每周（周一）超过 7 天各补一次。
+   自定义表达式形状无法可靠判断（如每 5 分钟、每月 1 日），一律不自动补跑，
+   避免周任务被每日补跑这类误判；用户可手动审查。
+   客户端 utils/cron.ts 的 parseCron 是同一口径，两边保持一致 */
+const DAY_SECONDS = 24 * 60 * 60
+const WEEK_SECONDS = 7 * DAY_SECONDS
+
+/* 返回某个 cron 表达式对应的补跑间隔（秒）；null 表示自定义计划不自动补跑。
+   只认界面能生成的三类标准表达式：分 时 * * 星期，且分 / 时是合法数字。
+   - 星期 `*`（每天）或 `1-5`（每个工作日）：1 天
+   - 星期 `1`（每周一）：7 天
+   其余形状都算自定义 */
+export function catchUpIntervalSeconds(expression: string | null): number | null {
+  const raw = expression?.trim() || DEFAULT_CRON_EXPRESSION
+  const parts = raw.split(/\s+/)
+  if (parts.length !== 5) return null
+
+  const [minute = '', hour = '', dayOfMonth = '', month = '', dayOfWeek = ''] = parts
+  if (dayOfMonth !== '*' || month !== '*') return null
+  if (!/^\d{1,2}$/.test(minute) || !/^\d{1,2}$/.test(hour)) return null
+  if (Number(minute) > 59 || Number(hour) > 23) return null
+
+  if (dayOfWeek === '1') return WEEK_SECONDS
+  if (dayOfWeek === '*' || dayOfWeek === '1-5') return DAY_SECONDS
+  return null
+}
 
 /* 把库里的时间字符串按 UTC 解析成秒。解析失败返回 null。
 
@@ -75,10 +98,26 @@ function parseUtcSeconds(value: string): number | null {
 
 /* 判断某个项目要不要补跑，并把依据打出来。
 
-   补跑条件：last_scheduled_at 有值，且距现在超过 24 小时。
+   补跑条件：项目打开了 catch_up_enabled，cron 是标准频率（日 / 工作日 24 小时、
+   每周 7 天），last_scheduled_at 有值且距现在超过对应阈值。
    每次判断都打印一行（跑或不跑都打），否则「没补跑」和「补跑逻辑
    压根没执行」在日志里长得一模一样，只能靠猜 */
 function checkCatchUp(project: ScheduledProject): void {
+  if (project.catch_up_enabled === 0) {
+    console.log(`[Scheduler] 项目 ${project.id} 已关闭错过补跑，跳过`)
+    return
+  }
+
+  const thresholdSeconds = catchUpIntervalSeconds(project.cron_expression)
+  if (thresholdSeconds === null) {
+    console.log(
+      `[Scheduler] 项目 ${project.id} 是自定义计划（${
+        project.cron_expression ?? '默认'
+      }），不自动补跑`,
+    )
+    return
+  }
+
   const lastScheduledAt = project.last_scheduled_at?.trim() || null
   const nowSeconds = Math.floor(Date.now() / 1000)
   const nowText = new Date(nowSeconds * 1000).toISOString()
@@ -102,7 +141,7 @@ function checkCatchUp(project: ScheduledProject): void {
   const elapsedSeconds = nowSeconds - lastSeconds
   const detail = `上次 ${lastScheduledAt}（UTC），当前 ${nowText}，间隔 ${(
     elapsedSeconds / 3600
-  ).toFixed(2)} 小时，阈值 ${CATCH_UP_AFTER_SECONDS / 3600} 小时`
+  ).toFixed(2)} 小时，阈值 ${thresholdSeconds / 3600} 小时`
 
   /* 未来时间戳说明记录有问题（手工改错、时钟漂移）。这种情况永远
      跨不过阈值，不特殊处理就会一直静默不补跑 */
@@ -111,7 +150,7 @@ function checkCatchUp(project: ScheduledProject): void {
     return
   }
 
-  if (elapsedSeconds > CATCH_UP_AFTER_SECONDS) {
+  if (elapsedSeconds > thresholdSeconds) {
     console.log(`[Scheduler] 项目 ${project.id} 需要补跑：${detail}`)
 
     /* 不 await：git 采集最坏十几秒（每条命令 10 秒超时），在这里等的话

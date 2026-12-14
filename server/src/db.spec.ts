@@ -133,6 +133,7 @@ describe('全新初始化', () => {
       auto_review_enabled: number
       cron_expression: string
       last_scheduled_at: string | null
+      catch_up_enabled: number
       milestone_reminder_days: number
       task_stale_days: number
       review_failed_reminder_enabled: number
@@ -154,6 +155,7 @@ describe('全新初始化', () => {
     expect(row.auto_review_enabled).toBe(0)
     expect(row.cron_expression).toBe('0 9 * * 1-5')
     expect(row.last_scheduled_at).toBeNull()
+    expect(row.catch_up_enabled).toBe(1)
     expect(row.milestone_reminder_days).toBe(7)
     expect(row.task_stale_days).toBe(5)
     expect(row.review_failed_reminder_enabled).toBe(1)

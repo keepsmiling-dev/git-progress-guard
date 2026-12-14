@@ -33,6 +33,9 @@ export interface Project {
   cron_expression: string | null
   /* 上一次定时执行的时间，UTC；从来没定时跑过是 null */
   last_scheduled_at: string | null
+  /* 错过补跑开关（FR-05，2026-12-14 加）：1 = 启动时按计划频率补跑一次，
+     0 = 关闭。默认 1；自定义 cron 计划不自动补跑 */
+  catch_up_enabled: number
   /* 提醒阈值（FR-07 / FR-12）。两个天数是正整数、建表默认 7 / 5，
      采集失败开关是 0 / 1。规则提醒每次请求时现读这三个值
      （server/src/routes/reminders.ts），这里改完下一次刷新总览就生效 */

@@ -50,14 +50,14 @@
       <van-switch v-model="enabledProxy" />
     </div>
 
-    <!-- 这一项目前只影响界面，不进 PUT 的请求体：
-         后端按 last_scheduled_at 固定粗判补跑，没有对应的列 -->
+    <!-- 错过补跑开关对应 projects.catch_up_enabled，由父级保存时一起提交。
+         自定义计划无法可靠判断错过几次，后端不自动补跑，这里禁用并说明 -->
     <div class="field field--switch">
       <div class="field-text">
         <div class="field-label">错过时补跑一次</div>
-        <div class="field-hint">应用关闭或电脑休眠后，在下次启动时执行</div>
+        <div class="field-hint">{{ catchUpHint }}</div>
       </div>
-      <van-switch :model-value="catchUpEnabled" />
+      <van-switch v-model="catchUpProxy" :disabled="frequency === 'custom'" />
     </div>
   </div>
 </template>
@@ -80,6 +80,8 @@ const props = withDefaults(
     custom: string
     /* IANA 时区名，组件自己加上 UTC 偏移显示 */
     timezone: string
+    /* 错过补跑开关（projects.catch_up_enabled 的 1 / 0 转成 boolean） */
+    catchUpEnabled: boolean
     spacing?: 'card' | 'plain'
   }>(),
   { spacing: 'card' },
@@ -89,6 +91,7 @@ const emit = defineEmits<{
   'update:enabled': [value: boolean]
   'update:frequency': [value: FrequencyKey]
   'update:time': [value: string]
+  'update:catchUpEnabled': [value: boolean]
 }>()
 
 /* 原生控件和 Vant 开关都走 v-model，这里用可写 computed 把 prop
@@ -123,8 +126,17 @@ const frequencyChoices = computed<{ value: FrequencyKey; label: string }[]>(() =
    （铁律 9：时间存 UTC，界面按项目时区展示） */
 const timezoneText = computed(() => formatTimezone(props.timezone))
 
-/* 这一项还没有对应的列，按设计稿固定开着 */
-const catchUpEnabled = true
+const catchUpProxy = computed({
+  get: () => props.catchUpEnabled,
+  set: (value: boolean) => emit('update:catchUpEnabled', value),
+})
+
+/* 自定义计划不自动补跑：提示里写清楚，避免用户以为开了开关就会补 */
+const catchUpHint = computed(() =>
+  props.frequency === 'custom'
+    ? '自定义计划不自动补跑，需手动审查'
+    : '应用关闭或电脑休眠后，在下次启动时执行',
+)
 </script>
 
 <style scoped lang="scss">

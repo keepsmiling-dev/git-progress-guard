@@ -46,6 +46,7 @@
               v-model:enabled="scheduleEnabled"
               v-model:frequency="frequency"
               v-model:time="runTime"
+              v-model:catch-up-enabled="catchUpEnabled"
               :custom="customCron"
               :timezone="timezone"
             />
@@ -225,6 +226,8 @@ const timezoneValid = computed(() => isValidTimezone(timezone.value))
 const scheduleEnabled = defineModel<boolean>('scheduleEnabled', { required: true })
 const frequency = defineModel<FrequencyKey>('frequency', { required: true })
 const runTime = defineModel<string>('runTime', { required: true })
+/* 错过补跑开关（projects.catch_up_enabled 0 / 1 → boolean） */
+const catchUpEnabled = defineModel<boolean>('catchUpEnabled', { required: true })
 const milestoneReminderDays = defineModel<number | string>('milestoneReminderDays', {
   required: true,
 })

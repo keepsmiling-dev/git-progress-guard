@@ -77,6 +77,7 @@
       v-model:schedule-enabled="scheduleEnabled"
       v-model:frequency="frequency"
       v-model:run-time="runTime"
+      v-model:catch-up-enabled="catchUpEnabled"
       :custom-cron="customCron"
       v-model:timezone="timezone"
       v-model:milestone-reminder-days="milestoneReminderDays"
@@ -188,6 +189,8 @@ const projectName = ref('')
 const scheduleEnabled = ref(false)
 const frequency = ref<FrequencyKey>('weekdays')
 const runTime = ref('09:00')
+/* 错过补跑开关（projects.catch_up_enabled 0 / 1 → boolean） */
+const catchUpEnabled = ref(true)
 const timezone = ref('')
 /* 自定义表达式。非空时频率下拉多出「自定义」一项并选中它，
    避免这一页把一个界面表达不了的 cron 悄悄改成某个预设频率 */
@@ -261,6 +264,7 @@ async function load(): Promise<void> {
     timezone.value = found.timezone || DEFAULT_TIMEZONE
     /* 0 / 1 → boolean。只认 1，其余（0、NULL）都当关 */
     scheduleEnabled.value = found.auto_review_enabled === 1
+    catchUpEnabled.value = found.catch_up_enabled !== 0
     applyExpression(found.cron_expression)
     /* 阈值列是 NOT NULL 且建表时有默认值，老库也已经 ALTER 补过，
        这里拿到的必定是数字；仍然用 ?? 兜一层，防止读到旧版本后端 */
@@ -325,6 +329,7 @@ async function handleSave(): Promise<void> {
     const updated = await updateProject(projectId.value, {
       auto_review_enabled: scheduleEnabled.value ? 1 : 0,
       cron_expression: expression,
+      catch_up_enabled: catchUpEnabled.value ? 1 : 0,
       timezone: timezoneValue,
       milestone_reminder_days: milestoneDays,
       task_stale_days: staleDays,
@@ -343,6 +348,7 @@ async function handleSave(): Promise<void> {
     /* 用响应回写表单：后端会做 trim 之类的处理，以后端为准，
        避免界面上显示的和库里存的不一致 */
     scheduleEnabled.value = updated.auto_review_enabled === 1
+    catchUpEnabled.value = updated.catch_up_enabled !== 0
     applyExpression(updated.cron_expression)
     timezone.value = updated.timezone || DEFAULT_TIMEZONE
     milestoneReminderDays.value = updated.milestone_reminder_days ?? 7

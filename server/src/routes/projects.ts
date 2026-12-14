@@ -25,6 +25,9 @@ export interface Project {
   auto_review_enabled: number
   cron_expression: string | null
   last_scheduled_at: string | null
+  /* 错过补跑开关（FR-05，2026-12-14 加）：1 启动时补跑一次，0 关闭。
+     只影响服务启动时的补跑判断，改它不需要重载调度器 */
+  catch_up_enabled: number
   /* 提醒阈值（FR-07 / FR-12）：到期前多少天开始提醒、任务多少天没更新算停滞、
      采集失败是否提醒。两个天数在建表时有默认值且 NOT NULL，
      采集失败开关是 0 / 1（同 auto_review_enabled） */
@@ -734,6 +737,17 @@ router.put('/:id', async (req, res) => {
       return
     }
     patch.cron_expression = expression
+  }
+
+  /* 错过补跑开关（FR-05）。只影响下次启动时的补跑判断，不需要重载调度器；
+     调度器每次启动都从库里读最新值 */
+  if (body.catch_up_enabled !== undefined) {
+    const enabled = body.catch_up_enabled
+    if (enabled !== 0 && enabled !== 1) {
+      badRequest(res, 'catch_up_enabled 只能是 0 或 1', 'catch_up_enabled')
+      return
+    }
+    patch.catch_up_enabled = enabled
   }
 
   /* 提醒阈值。改这几个不吃调度器重载：规则提醒是请求时实时算的

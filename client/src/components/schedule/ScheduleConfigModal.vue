@@ -36,6 +36,7 @@
           v-model:enabled="scheduleEnabled"
           v-model:frequency="frequency"
           v-model:time="runTime"
+          v-model:catch-up-enabled="catchUpEnabled"
           :custom="customCron"
           :timezone="timezone"
           spacing="plain"
@@ -93,6 +94,8 @@ const scheduleEnabled = ref(false)
 const frequency = ref<FrequencyKey>('weekdays')
 const runTime = ref('09:00')
 const timezone = ref('')
+/* 错过补跑开关（projects.catch_up_enabled 0 / 1 → boolean） */
+const catchUpEnabled = ref(true)
 /* 自定义表达式。非空时下拉多出「自定义」一项，保存时原样回传 */
 const customCron = ref('')
 
@@ -118,6 +121,7 @@ async function load(): Promise<void> {
 
     timezone.value = project.timezone
     scheduleEnabled.value = project.auto_review_enabled === 1
+    catchUpEnabled.value = project.catch_up_enabled !== 0
 
     /* 频率 / 时间 / 自定义三件套由 utils/cron 统一拆，
        和设置页读到同一份 cron 时得到同一组控件值 */
@@ -169,6 +173,7 @@ async function handleSave(): Promise<void> {
     const updated = await updateProject(props.projectId, {
       auto_review_enabled: scheduleEnabled.value ? 1 : 0,
       cron_expression: expression,
+      catch_up_enabled: catchUpEnabled.value ? 1 : 0,
     })
 
     /* 同步 store 里的项目行：设置页和 Git 审查页读的都是那一份，

@@ -144,6 +144,8 @@ import { Icon as VanIcon } from 'vant'
 import 'vant/es/icon/style/index'
 import { getProjectReviews, reevaluateProject, type ReviewListItem } from '@/api/reviews'
 import { useProjectStore } from '@/stores/project'
+import { DEFAULT_TIMEZONE, isValidTimezone } from '@/utils/cron'
+import { clockText, daysBetween, parseUtc, zoneDateTime } from '@/utils/datetime'
 
 /* ---------- 当前项目 ---------- */
 /* 项目 id 从地址的 /projects/:id 取，store 只做兜底。
@@ -155,6 +157,15 @@ const projectId = computed(() => Number(route.params.id) || projectStore.current
 const repoName = computed(
   () => projectStore.projects.find((item) => item.id === projectId.value)?.name ?? '当前项目',
 )
+
+/* 列表时间按项目时区展示（铁律 9）。从 store 的项目列表按 id 找；
+   找不到、为空或不是合法 IANA 名时退回 DEFAULT_TIMEZONE（Asia/Shanghai），
+   不退回浏览器时区。项目列表回来后自动重算 */
+const projectTimezone = computed(() => {
+  const raw =
+    projectStore.projects.find((item) => item.id === projectId.value)?.timezone?.trim() ?? ''
+  return raw !== '' && isValidTimezone(raw) ? raw : DEFAULT_TIMEZONE
+})
 
 /* 列表条数取后端上限 100。历史页要连整条修正链一起显示，
    20 / 50 条在反馈密集时会把同一家族的祖先截掉 */
@@ -362,41 +373,30 @@ function linkOf(row: ReportRow): {
 
 /* ---------- 时间显示 ---------- */
 /* 后端存 UTC，SQLite 的 datetime('now') 输出 "2026-10-12 01:23:45"：
-   中间是空格、不带时区标记，new Date() 会按本地时间解析。
-   换成 T 并补 Z 之后才是明确的 UTC 时刻（铁律 9），
-   再由下面的函数按浏览器时区换算——项目时区要等取到 projects 记录再换 */
-function parseUtc(createdAt: string): Date | null {
-  const ms = Date.parse(`${createdAt.replace(' ', 'T')}Z`)
-  return Number.isNaN(ms) ? null : new Date(ms)
-}
-
+   中间是空格、不带时区标记，解析统一走 utils/datetime 的 parseUtc
+   （补 T 和 Z 按 UTC 解析，铁律 9），再按**项目时区**排版 */
 function formatTime(createdAt: string): string {
   const at = parseUtc(createdAt)
   return at === null ? '—' : formatListTime(at)
 }
 
-/* 列表里的时刻：今天 / 昨天 / "10-20 14:30"。
+/* 列表里的时刻：今天 / 昨天 / "10-20 14:30"，按项目时区。
    只到分钟：列表是拿来扫视的，秒没有意义，
    也正好让同一秒内的两条记录不至于长得一模一样。
 
-   按**自然日**算差值而不是按 24 小时：昨晚 23:00 到今天 09:00 只差 10 小时，
-   但那确实是「昨天」（和 GitView 的 formatDay 同一套口径） */
+   按项目时区的**自然日**算差值而不是按 24 小时：昨晚 23:00 到今天 09:00
+   只差 10 小时，但那确实是「昨天」。跨日边界也以项目时区的当天为准 */
 function formatListTime(date: Date): string {
-  const now = new Date()
-  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  /* 四舍五入而不是向下取整：夏令时那两天一天 23 小时、一天 25 小时，
-     整除会算成 0.96 天或 1.04 天 */
-  const days = Math.round((dayStart(now) - dayStart(date)) / 86_400_000)
-
-  const hh = String(date.getHours()).padStart(2, '0')
-  const min = String(date.getMinutes()).padStart(2, '0')
-  const clock = `${hh}:${min}`
+  const zone = projectTimezone.value
+  const days = daysBetween(zoneDateTime(new Date(), zone), zoneDateTime(date, zone))
+  const parts = zoneDateTime(date, zone)
+  const clock = clockText(parts)
 
   if (days === 0) return `今天 ${clock}`
   if (days === 1) return `昨天 ${clock}`
 
-  const mm = String(date.getMonth() + 1).padStart(2, '0')
-  const dd = String(date.getDate()).padStart(2, '0')
+  const mm = String(parts.month).padStart(2, '0')
+  const dd = String(parts.day).padStart(2, '0')
   return `${mm}-${dd} ${clock}`
 }
 </script>
