@@ -52,6 +52,18 @@
           <button v-else type="button" class="btn btn--ghost" @click="correctionVisible = true">
             反馈结论
           </button>
+          <!-- 验收场景 6：AI 评估不可用 / 还没评估过时，提供正式的重评入口。
+               不采新快照，只在该项目最新快照上追加一条 review；
+               完成后跳到新报告，失败原因由报告页正文展示 -->
+          <button
+            v-if="canReevaluate"
+            type="button"
+            class="btn btn--ghost"
+            :disabled="reevaluating"
+            @click="handleReevaluate"
+          >
+            {{ reevaluating ? '重新评估中…' : '重新评估' }}
+          </button>
           <!-- 导出当前这份报告，两个出口共用一个 review id：Markdown 直接
                下载文件，PDF 打开 /print/:id 由浏览器另存。
                还没有 review（加载中 / 接口失败 / 这条快照没评估过）时没有
@@ -133,6 +145,18 @@
               {{ bodyText }}
             </p>
 
+            <!-- 手动重评的请求级失败（409 / 400 / 500）：页面内展示原因，
+                 不只靠一闪而过的 Toast。模型输出无效的情况会写成一条
+                 「评估不可用」的新报告，原因在跳过去之后的正文里 -->
+            <p v-if="retryError !== ''" class="conclusion-text conclusion-text--error">
+              重新评估失败：{{ retryError }}
+            </p>
+
+            <!-- 模型自己标的缺失信息。空数组不渲染；老报告没有 confidence 时整行不出现 -->
+            <p v-if="missingInfoText !== null" class="conclusion-missing">
+              缺少的信息：{{ missingInfoText }}
+            </p>
+
             <!-- 建议块：模型给的一句话方向（老报告退回第一条行动项）。
                  浅黄底 + 橙色左边框，和状态色同源（variables.scss 的 $color-warning） -->
             <div v-if="adviceText" class="conclusion-tip">
@@ -145,64 +169,100 @@
         <section class="block evidence-card">
           <header class="card-header">
             <h2 class="card-title">证据</h2>
-            <!-- 打开当次采集的原始数据（Git 快照 + 计划快照）。
-                 按钮不依赖 review：M2 的老快照没有 AI 报告，
-                 但 Git 数据照样能追（计划那半块会说明没有记录） -->
-            <button type="button" class="card-action" @click="rawSnapshotVisible = true">
-              原始快照
-            </button>
+            <div class="card-actions">
+              <!-- 推断默认折叠：证据卡片先回答「AI 读了哪些原始数据」，
+                   推断是 AI 的分析结论；需要看推理依据时再展开 -->
+              <button
+                v-if="inferenceRows.length > 0"
+                type="button"
+                class="card-action"
+                @click="showInference = !showInference"
+              >
+                {{ showInference ? '隐藏推断' : `显示推断（${inferenceRows.length}）` }}
+              </button>
+              <!-- 打开当次采集的原始数据（Git 快照 + 计划快照）。
+                   按钮不依赖 review：M2 的老快照没有 AI 报告，
+                   但 Git 数据照样能追（计划那半块会说明没有记录） -->
+              <button type="button" class="card-action" @click="rawSnapshotVisible = true">
+                原始快照
+              </button>
+            </div>
           </header>
 
           <div class="card-body">
-            <div v-if="evidenceRows.length > 0" class="evidence-list">
+            <template v-if="evidenceRows.length > 0 || inferenceRows.length > 0">
               <!-- 每行三部分：来源标签 / 指向的记录 / 友好化的引用。
-                   只展示 type = 'fact' 的证据：这张卡片回答的是「AI 到底读了
-                   哪些原始数据」，推断属于 AI 的分析结论，已经在右栏的风险和
-                   建议里体现，混进来会让「证据」变成「结论」的同义词。
+                   事实行永远展示：这张卡片首先回答「AI 到底读了哪些原始数据」。
                    中间列优先显示查到的真实任务名、里程碑名，查不到才退回模型
                    原文（快照和提交永远用原文，见 describeSource）。
                    最后一行是 subtext——完成人 / 更新时间 / 提交作者，由后端按
                    库里的审计列拼装，模型看不到也改不了。
                    ref 是铁律 6 的那条线索，但原生的 source_id 不直接给人看 -->
-              <div v-for="row in evidenceRows" :key="row.key" class="evidence-row">
-                <span class="evidence-label">{{ row.label }}</span>
+              <div v-if="evidenceRows.length > 0" class="evidence-list">
+                <div v-for="row in evidenceRows" :key="row.key" class="evidence-row">
+                  <span class="evidence-label">{{ row.label }}</span>
 
-                <span class="evidence-title">
-                  <span v-if="row.name !== null" class="evidence-primary">
-                    <span class="evidence-name">{{ row.name }}</span>
-                    <span
-                      v-if="row.status"
-                      class="evidence-status"
-                      :class="`evidence-status--${row.status.tone}`"
-                    >
-                      {{ row.status.text }}
+                  <span class="evidence-title">
+                    <span v-if="row.name !== null" class="evidence-primary">
+                      <span class="evidence-name">{{ row.name }}</span>
+                      <span
+                        v-if="row.status"
+                        class="evidence-status"
+                        :class="`evidence-status--${row.status.tone}`"
+                      >
+                        {{ row.status.text }}
+                      </span>
+                    </span>
+
+                    <!-- 查得到真实对象（任务 / 里程碑）时，正文和上一行的名字
+                         说的是同一件事，不再重复一遍。没有名字的行（快照 / 提交 /
+                         纠错）必须显示：那段文字是这一行仅有的信息 -->
+                    <span v-if="row.showContent" class="evidence-content">
+                      <span class="evidence-text">{{ row.content }}</span>
+                    </span>
+
+                    <!-- 老报告没有 subtext，整行不出现，不留一条空白 -->
+                    <span v-if="row.subtext !== null" class="evidence-subtext">
+                      {{ row.subtext }}
                     </span>
                   </span>
 
-                  <!-- 查得到真实对象（任务 / 里程碑）时，正文和上一行的名字
-                       说的是同一件事，不再重复一遍。没有名字的行（快照 / 提交 /
-                       纠错）必须显示：那段文字是这一行仅有的信息 -->
-                  <span v-if="row.showContent" class="evidence-content">
-                    <span class="evidence-text">{{ row.content }}</span>
-                  </span>
-
-                  <!-- 老报告没有 subtext，整行不出现，不留一条空白 -->
-                  <span v-if="row.subtext !== null" class="evidence-subtext">
-                    {{ row.subtext }}
-                  </span>
-                </span>
-
-                <span class="evidence-ref">{{ row.refText }}</span>
+                  <span class="evidence-ref">{{ row.refText }}</span>
+                </div>
               </div>
-            </div>
+
+              <!-- 推断默认折叠。content 里已写明依据的是哪条事实，
+                   这里不再额外查对象名，避免把推断排版得像一条原始记录 -->
+              <div
+                v-if="showInference && inferenceRows.length > 0"
+                class="evidence-list evidence-list--inference"
+              >
+                <div v-for="row in inferenceRows" :key="row.key" class="evidence-row">
+                  <span class="evidence-label evidence-label--inference">[推断]</span>
+
+                  <span class="evidence-title">
+                    <span class="evidence-content">
+                      <span class="evidence-text">{{ row.content }}</span>
+                    </span>
+                    <span v-if="row.subtext !== null" class="evidence-subtext">
+                      {{ row.subtext }}
+                    </span>
+                  </span>
+
+                  <span class="evidence-ref">{{ row.refText }}</span>
+                </div>
+              </div>
+
+              <p v-if="evidenceRows.length === 0 && !showInference" class="evidence-empty">
+                本报告只有推断证据，点击右上角「显示推断」查看。
+              </p>
+            </template>
 
             <p v-else class="evidence-empty">{{ evidenceEmptyText }}</p>
           </div>
         </section>
 
-        <!-- 底部说明：口径固定，不随数据变化。
-             证据卡片只展示事实后，这里不再提「提交与任务相关属于推断」——
-             那句是为折叠的推断副卡片写的，现在不再渲染，留着会指向不存在的东西 -->
+        <!-- 底部说明：口径固定，不随数据变化 -->
         <NoteTip class="note-tip--loose"> 任务完成状态以人工验收记录为准。 </NoteTip>
       </div>
 
@@ -246,15 +306,28 @@
                        宁可少一个标签，也不拿模型的话当日期 -->
                   <div class="todo-head">
                     <span class="todo-title">{{ risk.description }}</span>
-                    <span
-                      v-if="risk.dueDate !== null"
-                      class="todo-due"
-                      :class="`todo-due--${risk.dueTone}`"
-                    >
-                      {{ risk.dueDate }}
+                    <span class="todo-head-meta">
+                      <!-- 严重度徽标：颜色和文案同时表达（可访问性要求）；
+                           老报告没有这个字段时整块不出现 -->
+                      <span
+                        v-if="risk.severity !== null"
+                        class="risk-severity"
+                        :class="`risk-severity--${risk.severity.level}`"
+                      >
+                        {{ risk.severity.text }}风险
+                      </span>
+                      <span
+                        v-if="risk.dueDate !== null"
+                        class="todo-due"
+                        :class="`todo-due--${risk.dueTone}`"
+                      >
+                        {{ risk.dueDate }}
+                      </span>
                     </span>
                   </div>
                   <p v-if="risk.trigger !== ''" class="todo-desc">{{ risk.trigger }}</p>
+                  <!-- 「可能影响」独立一行，放在触发依据下方；老报告缺字段时整行不渲染 -->
+                  <p v-if="risk.impact !== ''" class="todo-impact">影响：{{ risk.impact }}</p>
                 </div>
               </div>
               <p v-else-if="canJudgeRisks" class="todo-calm-line">系统运行平稳，无显著风险</p>
@@ -355,7 +428,12 @@ import RawSnapshotDialog from '@/components/report/RawSnapshotDialog.vue'
 import AiDataScopeModal from '@/components/data-scope/AiDataScopeModal.vue'
 import { API_ORIGIN } from '@/api/config'
 import type { CorrectionResult } from '@/api/corrections'
-import { getReviewBySnapshot, type Review } from '@/api/reviews'
+import {
+  getReviewBySnapshot,
+  reevaluateProject,
+  type Review,
+  type ReviewEvidence,
+} from '@/api/reviews'
 import { getTasks, type Task } from '@/api/tasks'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { useProjectStore } from '@/stores/project'
@@ -690,6 +768,57 @@ const adviceText = computed<string | null>(() => {
   return text ? text : null
 })
 
+/* 模型自己标注的缺失信息。空数组 / 老报告没有 confidence 时整行不渲染；
+   非数组的脏数据同样当没有，不因为一条坏字段让结论卡片白屏 */
+const missingInfoText = computed<string | null>(() => {
+  const info: unknown = review.value?.confidence?.missing_info
+  if (!Array.isArray(info)) return null
+
+  const items = info.filter(
+    (item): item is string => typeof item === 'string' && item.trim() !== '',
+  )
+  return items.length === 0 ? null : items.join('、')
+})
+
+/* ---------- 重新评估（验收场景 6） ---------- */
+/* 正式重评入口：不采新快照，后端只在该项目最新快照上追加一条 review。
+   候选条件严格按需求：还没评估过（review 为 null）或评估不可用。
+   加载失败 / 路由参数非法时不给按钮——那不是 AI 的问题，重试也没有意义 */
+const reevaluating = ref(false)
+const retryError = ref('')
+
+const canReevaluate = computed<boolean>(() => {
+  if (loading.value || reevaluating.value || error.value !== '') return false
+  const current = review.value
+  return current === null || current.ai_status === '评估不可用'
+})
+
+async function handleReevaluate(): Promise<void> {
+  if (reevaluating.value) return
+
+  reevaluating.value = true
+  retryError.value = ''
+
+  try {
+    const result = await reevaluateProject(projectId.value)
+
+    /* 跳到刚生成的报告：重评挂在「项目最新快照」上，不一定就是当前地址
+       里那条快照。成功后不管结论好坏都带过去——评估不可用时新报告正文
+       会显示 error_message，失败原因留在页面里而不是一闪而过的提示 */
+    await router.push({
+      name: 'report-detail',
+      params: { id: String(result.snapshot_id) },
+      query: { review: String(result.review_id) },
+    })
+  } catch (err) {
+    /* 409（定时审查 / 另一次重评在跑）、400（项目还没有快照）、500：
+       页面内展示原因，保留当前报告 */
+    retryError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    reevaluating.value = false
+  }
+}
+
 /* ---------- 待处理 ---------- */
 /* 上半是模型给的风险，下半是具体行动项，都来自同一条 review。
    三态互斥：没有可判断的结论（加载中 / 失败 / 未评估 / 证据不足）→ 一句说明；
@@ -700,17 +829,34 @@ const adviceText = computed<string | null>(() => {
 
 type TodoState = 'pending' | 'calm' | 'content'
 
-/* 风险行：上方是风险名 + 截止日期，下方一行具体情况。
-   严重度（高 / 中 / 低）不再展示：卡片上的日期和一句话已经说明轻重，
-   再挂一个标签只是重复（2026-10-26） */
+/* 风险行：上方是风险名 + 严重度 + 截止日期，下方依次是触发依据和可能影响。
+   严重度 2026-12-14 恢复展示：需求 4.3 要求风险写清严重度与可能影响，
+   只靠日期和一句话读不出「不处理会怎样」 */
 interface RiskRow {
   description: string
   trigger: string
+  /* high / medium / low；老报告或未知取值时为 null，模板不显示徽标 */
+  severity: { level: 'high' | 'medium' | 'low'; text: string } | null
+  /* 不处理的后果，2026-12-14 恢复；老报告没有该字段时为空串 */
+  impact: string
   /* 风险对象在计划里的截止日期，'YYYY-MM-DD'。查不到（老报告没有
      target_id、对象已删、任务列表没拉下来）时为 null，模板不显示标签 */
   dueDate: string | null
   /* 中性灰是常态，已逾期走浅黄；只是日期的视觉分层，不是替模型下判断 */
   dueTone: 'neutral' | 'warning'
+}
+
+const RISK_SEVERITY_TEXT: Record<string, string> = {
+  high: '高',
+  medium: '中',
+  low: '低',
+}
+
+function riskSeverityOf(value: unknown): RiskRow['severity'] {
+  const level = readString(value)
+  const text = RISK_SEVERITY_TEXT[level]
+  if (text === undefined) return null
+  return { level: level as 'high' | 'medium' | 'low', text }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -770,6 +916,8 @@ const riskRows = computed<RiskRow[]>(() => {
       {
         description,
         trigger: readString(raw.trigger),
+        severity: riskSeverityOf(raw.severity),
+        impact: readString(raw.impact),
         dueDate,
         dueTone: dueDate !== null && dueDate < today ? 'warning' : 'neutral',
       },
@@ -1137,32 +1285,16 @@ function joinTexts(texts: string[]): string {
   return [...new Set(pieces)].join('。')
 }
 
-/* 证据卡片只回答一个问题：AI 到底读了哪些原始数据。所以只留 fact——
-   inference 是 AI 的分析结论，已经在右栏的风险和建议里体现，
-   混进来会让「证据」和「结论」变成同一样东西（2026-10-29）。
+/* 把一组同 type 的证据按 source_id 合并成卡片行。
+   后端已把「同 source_id + 同 type」合并成一条，这里仍按 source_id 收一层：
+   v1.x 落库的老报告没走过 mergeDuplicateEvidence，可能带两条重复条目，
+   合并在一行里读，比出现两张一模一样的卡片好。
 
-   过滤用「排除 inference」而不是「只要 fact」：认不出的类型宁可正常显示，
-   也不能因为一次枚举改动就让整块证据空掉。 */
-const evidenceRows = computed<EvidenceRow[]>(() => {
-  const facts = (review.value?.evidence ?? []).filter((item) => item.type !== 'inference')
-
-  /* 序号在「只含提交」的子集里计算，不受任务 / 快照证据的插入位置影响。
-     按过滤后的列表算：推断被挡掉之后，编号不能出现跳号 */
-  const commitNo = new Map<string, number>()
-  for (const item of facts) {
-    if (item.source_id.startsWith('commit:') && !commitNo.has(item.source_id)) {
-      commitNo.set(item.source_id, commitNo.size + 1)
-    }
-  }
-
-  /* 后端已把「同 source_id + 同 type」合并成一条，这里仍按 source_id 收一层：
-     v1.x 落库的老报告没走过 mergeDuplicateEvidence，可能带两条重复的 fact，
-     合并在一行里读，比出现两张一模一样的卡片好。
-
-     subtext 跟着 source_id 走，同一分组里的条目取第一条非空值即可——
-     它是这条原始记录的元信息，与模型写了哪几条 content 无关 */
+   subtext 跟着 source_id 走，同一分组里的条目取第一条非空值即可——
+   它是这条原始记录的元信息，与模型写了哪几条 content 无关 */
+function groupEvidence(items: ReviewEvidence[], commitNo: Map<string, number>): EvidenceRow[] {
   const bySource = new Map<string, { contents: string[]; subtext: string | null }>()
-  for (const item of facts) {
+  for (const item of items) {
     const entry = bySource.get(item.source_id) ?? {
       contents: [],
       subtext: null,
@@ -1194,6 +1326,34 @@ const evidenceRows = computed<EvidenceRow[]>(() => {
       refText: formatEvidenceRef(sourceId, commitNo),
     }
   })
+}
+
+/* 事实行默认展示：证据卡片首先回答「AI 到底读了哪些原始数据」。
+   过滤用「排除 inference」而不是「只要 fact」：认不出的类型宁可正常显示，
+   也不能因为一次枚举改动就让整块证据空掉。 */
+const evidenceRows = computed<EvidenceRow[]>(() => {
+  const facts = (review.value?.evidence ?? []).filter((item) => item.type !== 'inference')
+
+  /* 序号在「只含提交」的子集里计算，不受任务 / 快照证据的插入位置影响。
+     按过滤后的列表算：推断被挡掉之后，编号不能出现跳号 */
+  const commitNo = new Map<string, number>()
+  for (const item of facts) {
+    if (item.source_id.startsWith('commit:') && !commitNo.has(item.source_id)) {
+      commitNo.set(item.source_id, commitNo.size + 1)
+    }
+  }
+
+  return groupEvidence(facts, commitNo)
+})
+
+/* 推断行默认折叠（2026-12-14）：模型的分析结论也是可追溯的一部分，
+   需求 4.3 要求能看到「AI 推出了什么」，但它不能和原始事实混在一起读。
+   标签统一为 [推断]，content 里已写明依据的是哪条事实 */
+const showInference = ref(false)
+
+const inferenceRows = computed<EvidenceRow[]>(() => {
+  const inferences = (review.value?.evidence ?? []).filter((item) => item.type === 'inference')
+  return groupEvidence(inferences, new Map()).map((row) => ({ ...row, label: '[推断]' }))
 })
 
 /* 没有证据的三种情形分开说：加载中、请求失败、模型没给证据 */
@@ -1472,6 +1632,13 @@ const sourceRows = computed<SourceRow[]>(() => {
   color: $color-text-primary;
 }
 
+/* 标题栏右侧的动作组：证据卡片有「显示推断」和「原始快照」两个入口 */
+.card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+}
+
 /* 标题栏右侧的蓝色文字按钮 */
 .card-action {
   padding: 0;
@@ -1609,6 +1776,15 @@ const sourceRows = computed<SourceRow[]>(() => {
   }
 }
 
+/* 缺失信息：比正文小一号、退到灰色。它是结论的限定条件，
+   不是又一段判断，不能和 summary 抢重量 */
+.conclusion-missing {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: $color-text-secondary;
+}
+
 /* 建议块：浅黄底、橙色左边框。底色由 $color-warning 调淡派生，
    和状态色同源，不另加色值变量 */
 .conclusion-tip {
@@ -1683,6 +1859,18 @@ const sourceRows = computed<SourceRow[]>(() => {
   white-space: nowrap;
   background: $color-bg-sidebar;
   border-radius: 4px;
+
+  /* 推断标签用主色浅底：它和事实不是一回事，展开后要一眼看出来 */
+  &--inference {
+    color: $color-primary;
+    background: rgba($color-primary, 0.08);
+  }
+}
+
+/* 推断列表跟事实列表之间留一点呼吸，但不另画分隔线——
+   每条推断行自己的上边线已经把两组分开 */
+.evidence-list--inference {
+  margin-top: 4px;
 }
 
 /* 中间列最多三段：真实对象名 / 正文 / 灰色副文本。
@@ -1860,11 +2048,54 @@ const sourceRows = computed<SourceRow[]>(() => {
   }
 }
 
+/* 风险名右侧的徽标组：严重度 + 截止日期，靠右对齐 */
+.todo-head-meta {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 严重度徽标：浅色底 + 同色字。颜色和文字同时表达，
+   不只靠颜色区分（可访问性）。三档和 .status 同一套语义色 */
+.risk-severity {
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  border-radius: 4px;
+
+  &--high {
+    color: $color-danger;
+    background: rgba($color-danger, 0.1);
+  }
+
+  &--medium {
+    color: $color-warning;
+    background: rgba($color-warning, 0.12);
+  }
+
+  &--low {
+    color: $color-text-secondary;
+    background: $color-bg-sidebar;
+  }
+}
+
 .todo-desc {
   margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.7;
   color: $color-text-secondary;
+}
+
+/* 「可能影响」：比触发依据重一档（常规文字色），因为它是这条风险
+   对项目的实际后果，也是用户决定先处理哪条的依据 */
+.todo-impact {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: $color-text-regular;
 }
 
 /* 有行动项但没有风险：一行绿字，不占一个空区块 */
@@ -2091,7 +2322,9 @@ const sourceRows = computed<SourceRow[]>(() => {
   }
 
   .page-header-actions {
-    /* 换行后按钮贴左，不再被挤到标题右边 */
+    /* 换行后按钮贴左，不再被挤到标题右边。
+       重评 / 反馈 / 导出可能同时出现，窄屏放不下时允许折行 */
+    flex-wrap: wrap;
     width: 100%;
   }
 

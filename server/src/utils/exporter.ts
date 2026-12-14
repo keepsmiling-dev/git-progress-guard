@@ -29,6 +29,8 @@ export interface MarkdownReviewRisk {
   /* high / medium / low（schema.ts 的 RISK_SEVERITY） */
   severity: string
   trigger: string
+  /* 不处理的后果。2026-10-26 曾删、2026-12-14 恢复；更早的报告没有这一项 */
+  impact?: string | null
 }
 
 export interface MarkdownReviewActionItem {
@@ -135,10 +137,13 @@ function renderRisks(risks: MarkdownReviewRisk[] | null): string {
       const description = singleLine(risk.description)
       const severity = SEVERITY_TEXT[risk.severity] ?? risk.severity ?? '未知'
       const trigger = singleLine(risk.trigger)
+      const impact = singleLine(risk.impact ?? null)
 
       /* 没有 trigger 时只留「[高风险]」，不补一个空冒号 */
       const detail = trigger === '' ? '' : `：${endWithPeriod(trigger)}`
-      return `${index + 1}. **${description}** [${severity}风险]${detail}`
+      /* impact 是独立的一句后果，老报告没有这一项时整段不出现 */
+      const impactText = impact === '' ? '' : ` 影响：${endWithPeriod(impact)}`
+      return `${index + 1}. **${description}** [${severity}风险]${detail}${impactText}`
     })
     .join('\n')
 }

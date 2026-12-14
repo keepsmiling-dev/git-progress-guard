@@ -42,6 +42,7 @@ function validEvaluation(overrides: Partial<Evaluation> = {}): Evaluation {
         severity: 'high',
         target_id: 'task:16',
         trigger: '状态为进行中；超过 5 天无更新；本次审查未发现验收记录。',
+        impact: 'M3 交付节点推迟，后续联调无法按期开始。',
       },
     ],
     summary_advice: '确认阻塞原因并重排 M3 交付计划。',

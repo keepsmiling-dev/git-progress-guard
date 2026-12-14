@@ -465,6 +465,8 @@ const RiskSchema = z.object({
   severity: z.enum(RISK_SEVERITY),
   target_id: RiskTargetSchema,
   trigger: z.string().min(1).max(200),
+  // 2026-12-14 恢复：需求 4.3 的「可能影响」
+  impact: z.string().min(1).max(120),
 })
 
 const ActionItemSchema = z.object({
@@ -534,13 +536,15 @@ export type Evaluation = z.infer<typeof EvaluationSchema>
 
 ### 3.3 相对 4.3 节字段表的补充
 
-需求只写了「风险描述、严重度、触发依据、可能影响」，现在落到 schema 里是三个字段：
-`description`（风险名，点名具体任务或里程碑）、`severity`、`trigger`（当前具体情况）。
+需求只写了「风险描述、严重度、触发依据、可能影响」，落到 schema 里是四个字段：
+`description`（风险名，点名具体任务或里程碑）、`severity`、`trigger`（当前具体情况）、
+`impact`（不处理的后果，1～120 字）。
 
-2026-10-26 增 `target_id`、删 `impact`：报告页右栏的风险卡片改成「任务名 + 截止日期」的样式，
-`target_id` 是前端查 `due_date` 的唯一线索，必须是本轮 pack 中出现过的 task / milestone
-（校验见 `validate.ts` 的白名单）；`impact` 前端不再展示，留着只会让模型多写一句没人读的话。
-`severity` 仍要求模型输出，但报告页已不渲染「高 / 中 / 低」标签。
+`target_id` 是 2026-10-26 加的：报告页靠它查 `due_date`，必须是本轮 pack 中出现过的
+task / milestone（校验见 `validate.ts` 的白名单）。
+`impact` 同日曾被删除，2026-12-14 恢复（PROMPT_VERSION v2.8）：风险卡片只写「已逾期 2 天」
+回答不了「不处理会怎样」，需求 4.3 明确要求可能影响。报告页风险卡片重新展示严重度徽标和
+`impact` 独立一行；老报告没有该字段，前端整行不渲染，不回填。
 
 `action_items.target_id` 同样是为可追溯加的：`target` 是给人看的文字，
 `target_id` 是给校验器看的引用，非空时必须在白名单里。
@@ -753,9 +757,11 @@ Zod 校验完形状后，再由 `checkAgainstPack` 对照 pack 判断结论与�
 | --- | --- | --- |
 | 1 | `status = '已完成'` 要求 `plan_snapshot` 非 null 且 `completion_rate.current === 100` | 无效。未分享计划时无法核对完成率；完成只能由用户确认（铁律 3） |
 | 2 | `status = '停滞'` 要求 `git_evidence` 非 null 且 `diff.status === 'diff'` | 无效。未分享 Git 时无法判断活动；没有两次成功快照也建立不了「连续多个周期无活动」（需求 4.3） |
-| 3 | `latest_snapshot.status === 'failed'` 时 `confidence.level !== '高'` | 无效。本次没有有效 Git 数据，高置信度是编出来的（验收场景 5） |
-| 4 | `latest_snapshot.status === 'failed'` 时 `missing_info` 必须提到采集失败 | 无效。让用户看得见结论建立在过期数据上 |
-| 5 | `status = '证据不足'` 时 `evidence` 可以为空，其余状态至少一条 `fact` | Zod（3.2）已覆盖 |
+| 3 | `latest_snapshot.status === 'failed'` 时 `status` 不得是「已完成」或「推进中」 | 无效。失败 / 过期数据不能支持确定性的完成或推进结论，只能取「存在风险」「停滞」「证据不足」（验收场景 5） |
+| 4 | `latest_snapshot.status === 'failed'` 时 `confidence.level !== '高'` | 无效。本次没有有效 Git 数据，高置信度是编出来的（验收场景 5） |
+| 5 | `latest_snapshot.status === 'failed'` 时 `missing_info` 必须提到采集失败 | 无效。让用户看得见结论建立在过期数据上 |
+| 6 | 计划与 Git 都非 null、`diff.commits_added_count > 0` 且 `recently_completed` 为空时，`title` 或 `summary` 必须包含「尚未验收」「未经确认」「待确认」「需进一步确认」之一 | 无效。有开发活动不等于任务完成，不能让读者以为任务已经验收（验收场景 3） |
+| 7 | `status = '证据不足'` 时 `evidence` 可以为空，其余状态至少一条 `fact` | Zod（3.2）已覆盖 |
 
 错误文案会作为重试的提示回给模型，所以每条规则都要写清「为什么」，
 只写「invalid」等于让模型盲猜。
@@ -768,6 +774,9 @@ Zod 校验完形状后，再由 `checkAgainstPack` 对照 pack 判断结论与�
 - **不影响 Git 展示**：`snapshots` 先于 AI 落库，报告页照常显示分支、HEAD、提交、差异和规则提醒；
   AI 区域显示「AI 评估不可用」+ 重试入口（验收场景 6）。AI 失败不是审查失败，
   两者在界面上分开显示（非功能需求「可用性」）。
+- **正式重试入口**（2026-12-14 起）：`POST /api/projects/:projectId/evaluate` 不采新快照，
+  在项目最新快照上追加一条 review；报告页和审查历史页都接这个接口，不再引导用户
+  通过「立即审查」绕行。重复请求由服务端的在途集合和前端按钮 loading 一起挡住。
 
 ---
 

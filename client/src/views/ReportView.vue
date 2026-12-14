@@ -21,6 +21,10 @@
 
     <!-- ---------- 列表 ---------- -->
     <section class="block list-card">
+      <!-- 重评请求级失败（409 / 400 / 500）：在列表内说清原因，
+           列表本身保持可读，用户可以换一行再试 -->
+      <p v-if="retryError !== ''" class="list-state list-state--error">{{ retryError }}</p>
+
       <!-- 三态互斥：加载中 / 加载失败 / 空。都占列表的位置，
            不把标题区一起换掉——「审查历史」这个标题跟接口无关 -->
       <div v-if="loading" class="list-state">加载中...</div>
@@ -71,6 +75,19 @@
                 </span>
               </span>
             </RouterLink>
+
+            <!-- 验收场景 6：评估不可用的报告可以在列表里直接重试。
+                 不采新快照，只在该项目最新快照上追加一条 review，完成后刷新列表。
+                 按钮在链接外面，点它不会跳进那份失败的报告 -->
+            <button
+              v-if="group.leaf.retryable"
+              type="button"
+              class="report-retry"
+              :disabled="retryingId === group.leaf.id"
+              @click="handleRetry(group.leaf.id)"
+            >
+              {{ retryingId === group.leaf.id ? '重评中…' : '重新评估' }}
+            </button>
 
             <!-- 展开 / 收起。和主行主体是两个独立的点击区：
                  @click.stop 挡住冒泡，绝不触发跳转。
@@ -125,7 +142,7 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { Icon as VanIcon } from 'vant'
 import 'vant/es/icon/style/index'
-import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
+import { getProjectReviews, reevaluateProject, type ReviewListItem } from '@/api/reviews'
 import { useProjectStore } from '@/stores/project'
 
 /* ---------- 当前项目 ---------- */
@@ -149,6 +166,12 @@ const reviews = ref<ReviewListItem[]>([])
    初值给 false 的话那一次会闪一下「还没有审查记录」 */
 const loading = ref(true)
 const error = ref('')
+
+/* 正在重评的报告 id（reviews.id）。同一时间只允许一条：
+   每次重评都要真实调用模型，并发只会重复烧额度 */
+const retryingId = ref<number | null>(null)
+/* 重评请求级失败的原因（409 / 400 / 500），显示在列表上方 */
+const retryError = ref('')
 
 async function load(): Promise<void> {
   loading.value = true
@@ -210,6 +233,8 @@ interface ReportRow {
   /* 那次采集失败了。失败也照样跑评估（规范 4.5），
      所以它和 ai_status 是两件独立的事，要分开显示 */
   snapshotFailed: boolean
+  /* AI 评估不可用：可以在这条链的最新报告上重试，不必新采一次快照 */
+  retryable: boolean
 }
 
 function toRow(review: ReviewListItem): ReportRow {
@@ -224,6 +249,26 @@ function toRow(review: ReviewListItem): ReportRow {
     statusText: status ?? '结论待生成',
     tone: toneOf(status),
     snapshotFailed: review.snapshot_status === 'failed',
+    retryable: status === '评估不可用',
+  }
+}
+
+/* 在列表里直接重评：不采新快照，只在该项目最新快照上追加一条 review。
+   成功后刷新列表——新报告会出现在最前面；失败（409 / 400 / 500）
+   把原因放在列表上方，当前列表保持可读 */
+async function handleRetry(reviewId: number): Promise<void> {
+  if (retryingId.value !== null) return
+
+  retryingId.value = reviewId
+  retryError.value = ''
+
+  try {
+    await reevaluateProject(projectId.value)
+    await load()
+  } catch (err) {
+    retryError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    retryingId.value = null
   }
 }
 
@@ -542,6 +587,30 @@ function formatListTime(date: Date): string {
   background: currentColor;
 }
 
+/* 行内重试按钮：评估不可用时的补救入口。白底细边，
+   视觉上和展开按钮分开——它是操作，不是「这行还有下文」 */
+.report-retry {
+  flex: 0 0 auto;
+  align-self: center;
+  height: 32px;
+  margin-right: 4px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  color: $color-primary;
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid $color-border;
+  border-radius: 4px;
+
+  &:disabled {
+    cursor: wait;
+    opacity: 0.6;
+  }
+}
+
 /* 展开 / 收起按钮：只有图标，但整块 44px 见方，
    和主行一样高，手指点得到。颜色比正文浅——它是操作入口，不是内容 */
 .report-toggle {
@@ -655,6 +724,11 @@ function formatListTime(date: Date): string {
   .report-toggle,
   .report-chevron {
     align-self: center;
+  }
+
+  /* 触控目标 ≥ 44px（CLAUDE.md 第六点五节） */
+  .report-retry {
+    min-height: 44px;
   }
 
   .report-version {

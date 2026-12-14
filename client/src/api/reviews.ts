@@ -32,13 +32,15 @@ export interface ReviewEvidence {
 export interface ReviewRisk {
   /* 风险名，点名具体任务或里程碑，如「任务#16 逾期」 */
   description: string
-  /* high / medium / low。模型仍会输出，报告页已不展示（2026-10-26 起） */
+  /* high / medium / low。2026-12-14 起报告页重新展示严重度徽标 */
   severity: string
   /* 风险指向的对象，task:16 / milestone:3。报告页靠它查 due_date；
      老报告的 risks 里没有这个字段，按可能缺失处理 */
   target_id?: string
   /* 当前具体情况的一句话，如「状态为进行中；已逾期2天」 */
   trigger: string
+  /* 不处理该风险会造成什么影响。2026-12-14 恢复；更早的报告没有这个字段 */
+  impact?: string | null
 }
 
 /* v3.0 起建议拆成两层：summary_advice 是一句话方向，action_items 是
@@ -202,6 +204,30 @@ export interface Review {
 export function getReviewBySnapshot(snapshotId: number, reviewId?: number): Promise<Review | null> {
   const query = reviewId === undefined ? '' : `?reviewId=${reviewId}`
   return request<Review | null>(`${API_ORIGIN}/api/snapshots/${snapshotId}/review${query}`)
+}
+
+/* ---------- 重新评估（验收场景 6） ---------- */
+
+/* POST /api/projects/:projectId/evaluate 的响应。
+   不采新快照，只在该项目最新快照上追加一条 review。
+   ai_status = '评估不可用' 时 error_message 带原因，调用方在页面内展示；
+   请求本身是成功的，所以不会 reject */
+export interface ReevaluateResult {
+  review_id: number
+  snapshot_id: number
+  /* 推进中 / 存在风险 / 停滞 / 已完成 / 证据不足 / 评估不可用 */
+  ai_status: string
+  error_message: string | null
+}
+
+/* 只重跑模型，不改 Git 数据和提醒。项目还没有快照时后端回 400，
+   request 会抛 ApiError；定时审查 / 另一次重评在跑时回 409 */
+export function reevaluateProject(projectId: number): Promise<ReevaluateResult> {
+  return request<ReevaluateResult>(`${BASE_URL}/${projectId}/evaluate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
 }
 
 /* ---------- 审查历史列表 ---------- */

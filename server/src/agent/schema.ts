@@ -33,8 +33,9 @@ const EvidenceItemSchema = z.object({
   content: z.string().min(1).max(200),
 })
 
-/* 补 target_id（风险必须落到具体任务 / 里程碑，前端靠它查 due_date），
-   删 impact */
+/* target_id 让风险落到具体任务 / 里程碑，前端靠它查 due_date；
+   impact 是需求 4.3 要求的「可能影响」，2026-10-26 曾删除，2026-12-14 恢复：
+   报告页风险卡片要能回答「不处理会怎样」 */
 const RiskSchema = z.object({
   description: z
     .string()
@@ -48,6 +49,13 @@ const RiskSchema = z.object({
     .min(1)
     .max(200)
     .describe('一句话写清当前具体情况，如：状态为进行中；已逾期2天'),
+  /* 必填的错误文案也写成中文：校验原因会原样拼进重试提示，
+     Zod 默认的英文「expected string, received undefined」模型读不懂 */
+  impact: z
+    .string({ error: 'impact 必填：写一句不处理这条风险的具体后果' })
+    .min(1, 'impact 不能为空')
+    .max(120, 'impact 超过 120 字上限，请压缩成一句具体后果')
+    .describe('不处理该风险会造成什么影响，写具体后果，如：M4 交付节点推迟，后续联调无法按期开始'),
 })
 
 /* 建议的小字由服务端补全：assignee / time_hint 需要查 pack 里的任务和算

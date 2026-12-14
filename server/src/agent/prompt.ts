@@ -19,7 +19,7 @@ import type { EvidencePack } from './types'
    依据是同一份约束仍在 prompt 的 schema 块里，不是 «模型不可能写错»。 */
 
 /* 随 reviews.rule_version 一起落库，用于解释两次结论为何不同（规范 5.5） */
-export const PROMPT_VERSION = 'v2.7'
+export const PROMPT_VERSION = 'v2.8'
 
 const ROLE = `你是「项目进度评估器」，运行在一条受控流水线里。
 
@@ -200,6 +200,9 @@ const RISK_RULES = `- risks：每条只指向一个具体的任务或里程碑�
     - 示例句式：
       “状态为进行中；已逾期2天；本次审查未发现验收记录。”
       “其下共 5 个任务，已完成 1 个，3 个未开始；本周期无新增提交。”
+  - impact：一句话说明「不处理这条风险会发生什么」，必须写具体后果（如「M4 交付节点推迟，后续联调无法按期开始」）。
+    - 不得照抄 description / trigger，不得写「可能影响项目进度」「需要持续关注」这类空话。
+    - 后果要从 pack 里的对象出发：任务逾期影响哪个里程碑、里程碑逾期影响交付节点、采集失败导致哪类判断无法做。
   - 防父子级重复
     - 优先汇总到父级：如果某个里程碑（如 M3）存在逾期或高风险，且其风险原因主要是其下某个任务（如 #18、#19）未开始或到期，请在里程碑的 trigger 里完整写明子任务的情况（如：“其下共 5 个任务，已完成 1 个，3 个未开始；其中#18、#19今日到期”）。
     - 子任务不单列：既然父级里程碑的 trigger 已经交代清楚了子任务，就绝对不要再单独把 #18、#19 拎出来作为一条独立的 risk 输出。以避免信息重复。
@@ -243,7 +246,9 @@ const CROSS_FIELD_RULES = `- 跨字段规则：
   - 其余状态下，evidence 至少有一条 type = "fact"。
   - status = "已完成" 要求 plan_snapshot 非 null 且 completion_rate.current 为 100。完成只能由用户确认，你不能凭「看起来做完了」宣布完成。
   - status = "停滞" 要求 git_evidence 非 null 且 git_evidence.diff.status = "diff"，即至少两次成功快照可比。
-  - latest_snapshot.status = "failed" 时，confidence.level 不能是 "高"，且 missing_info 必须提到本次采集失败。`
+  - latest_snapshot.status = "failed" 时，status 不得是 "已完成" 或 "推进中"：本次没有有效 Git 数据，过期/失败的数据不能支持确定性推进结论，只能取 "存在风险" / "停滞" / "证据不足"。
+  - latest_snapshot.status = "failed" 时，confidence.level 不能是 "高"，且 missing_info 必须提到本次采集失败。
+  - 计划与 Git 数据都非 null、git_evidence.diff.commits_added_count > 0、且 plan_snapshot.recently_completed 为空时，summary 或 title 必须包含「尚未验收」「未经确认」「待确认」「需进一步确认」之一：有开发活动不等于任务完成（验收场景 3）。`
 
 function buildOutputContract(): string {
   return `## 输出契约

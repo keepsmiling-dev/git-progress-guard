@@ -129,7 +129,17 @@ function mentionsCollectionFailure(missingInfo: string[]): boolean {
   return missingInfo.some((item) => item.includes('采集') && item.includes('失败'))
 }
 
-/* 闸门 3：结论与 pack 的自洽性（4.4 规则 1–4）。
+/* 验收场景 3：只有提交、没有任务验收时，结论必须自己说清「任务完成度未确认」。
+   只认这四个明确表述：模型常写「任务未确认」，但它描述的是状态字段，
+   不等于承认验收证据不足（prompt 的 FACT_VS_INFERENCE 也写了同一条） */
+const UNCONFIRMED_PHRASES = ['尚未验收', '未经确认', '待确认', '需进一步确认']
+
+function mentionsUnconfirmedWork(value: Evaluation): boolean {
+  const text = `${value.title}\n${value.summary}`
+  return UNCONFIRMED_PHRASES.some((phrase) => text.includes(phrase))
+}
+
+/* 闸门 3：结论与 pack 的自洽性（4.4 规则 1–6）。
    规则 5（证据不足 vs 至少一条 fact）是 Zod 的 superRefine，不在这里 */
 function checkAgainstPack(value: Evaluation, pack: EvidencePack): ValidationResult {
   /* 只看 current：previous 是历史对比，「已完成」判的是现在有没有做完。
@@ -137,6 +147,37 @@ function checkAgainstPack(value: Evaluation, pack: EvidencePack): ValidationResu
   const completionRate = pack.plan_snapshot?.completion_rate.current ?? null
   const latest = pack.git_evidence?.latest_snapshot ?? null
   const diff = pack.git_evidence?.diff ?? null
+
+  /* 验收场景 5：采集失败时没有有效的新数据。允许「存在风险」「停滞」「证据不足」，
+     但不允许把过期数据包装成确定性的推进 / 完成结论 */
+  if (latest?.status === 'failed' && (value.status === '已完成' || value.status === '推进中')) {
+    return {
+      ok: false,
+      reason:
+        `latest_snapshot.status 是 failed，本次没有有效的 Git 数据，status 不能是「${value.status}」。` +
+        '失败快照只能支持「存在风险」「停滞」或「证据不足」，请据此调整结论。',
+    }
+  }
+
+  /* 验收场景 3：有提交但没有完成项时，不能让读者以为任务已经做完了。
+     commits_added_count > 0 且 recently_completed 为空，就是「只有开发活动、
+     没有验收证据」的组合，必须明确写出完成度未确认 */
+  if (
+    pack.plan_snapshot !== null &&
+    pack.git_evidence !== null &&
+    diff !== null &&
+    diff.commits_added_count > 0 &&
+    pack.plan_snapshot.recently_completed.length === 0 &&
+    !mentionsUnconfirmedWork(value)
+  ) {
+    return {
+      ok: false,
+      reason:
+        `本周期有 ${diff.commits_added_count} 个新增提交，但 plan_snapshot.recently_completed 为空，` +
+        '说明没有任务验收记录。summary 或 title 必须明确写出「尚未验收」「未经确认」' +
+        '「待确认」「需进一步确认」之一，不能让读者以为任务已经完成。',
+    }
+  }
 
   if (value.status === '已完成') {
     if (pack.plan_snapshot === null) {

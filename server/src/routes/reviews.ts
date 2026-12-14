@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express'
 import { db } from '../db'
+import { evaluateProject } from '../agent/evaluate'
 import type { Evaluation } from '../agent/schema'
 import type { StoredEvidenceItem } from '../agent/subtext'
 import type { DataScope } from '../agent/types'
@@ -7,6 +8,7 @@ import { isProjectReviewing } from '../jobs/scheduler'
 import { formatReviewToMarkdown, type MarkdownReview } from '../utils/exporter'
 import { badRequest, parseId, requireProject } from '../utils/http'
 import { runReview } from '../utils/review'
+import { getLatestSnapshot } from '../utils/snapshots'
 
 const router = Router()
 
@@ -53,6 +55,66 @@ router.post('/:projectId/review', async (req, res) => {
   } catch (err) {
     console.error('POST /api/projects/:projectId/review failed:', err)
     res.status(500).json({ error: '审查失败' })
+  }
+})
+
+/* 正在重跑评估的项目。和调度器的 runningProjects 分开记：
+   那里只标记定时审查，这里的请求不采集、不落快照，只多一条 review，
+   两件事互不影响。作用是挡住重复点击 / 多标签页同时发起的并发评估——
+   每次都要真实调用模型，并发只会重复烧额度，且分不清哪条结果是最后点的 */
+const evaluatingProjects = new Set<number>()
+
+/* POST /api/projects/:projectId/evaluate
+
+   正式的重评入口（验收场景 6）：不采新快照，只把最新快照上的评估重跑一次。
+   和 POST /review 的区别就是「不采集」——Git 快照和规则提醒照常展示，
+   AI 失败时用户能单独重试模型，不用为了重试模型再落一条重复快照。
+
+   快照取该项目最新一条（成功失败都算）：评估的是「现在」这份数据，
+   和定时审查在同一份快照上追加的 review 口径一致。
+   项目还没有任何快照时回 400——没有快照就没有 reviews.snapshot_id 可挂，
+   这不是故障，是「还没审查过」这个状态。
+
+   成功和 AI 失败都回 200：
+   - 请求本身成功地把一次评估写进了 reviews；
+   - ai_status = 评估不可用 时 error_message 带原因，前端在页面内展示并允许再试。
+   只有落库本身出错这类意外才回 500，否则前端会把「模型输出无效」
+   误报成服务端故障。 */
+router.post('/:projectId/evaluate', async (req, res) => {
+  const projectId = parseId(req.params.projectId)
+
+  if (projectId !== null && (isProjectReviewing(projectId) || evaluatingProjects.has(projectId))) {
+    res.status(409).json({ error: '该项目的评估正在进行中，请稍后再试' })
+    return
+  }
+
+  const project = requireProject(res, projectId)
+  if (!project) return
+
+  const snapshot = getLatestSnapshot(project.id)
+  if (snapshot === null) {
+    badRequest(res, '项目还没有任何快照，无法重新评估')
+    return
+  }
+
+  evaluatingProjects.add(project.id)
+  try {
+    const result = await evaluateProject(project.id, {
+      snapshotId: snapshot.id,
+      triggerType: 'manual',
+    })
+
+    res.json({
+      review_id: result.reviewId,
+      snapshot_id: snapshot.id,
+      ai_status: result.ok ? result.evaluation.status : '评估不可用',
+      error_message: result.ok ? null : result.reason,
+    })
+  } catch (err) {
+    console.error('POST /api/projects/:projectId/evaluate failed:', err)
+    res.status(500).json({ error: '重新评估失败' })
+  } finally {
+    evaluatingProjects.delete(project.id)
   }
 })
 
