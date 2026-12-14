@@ -192,7 +192,10 @@ const rules = computed<RuleRow[]>(() => {
     },
     {
       label: '任务未更新',
-      value: staleOn ? `${item?.task_stale_days ?? '—'} 个工作日` : '已关闭',
+      /* 按自然日计算（和后端 utils/reminders.ts 的 SQL 口径一致），
+         不再写「工作日」——后端并没有跳过周末，写错口径会让用户
+         以为跨周末的停滞会晚两天提醒 */
+      value: staleOn ? `${item?.task_stale_days ?? '—'} 天` : '已关闭',
       off: !staleOn,
     },
     {

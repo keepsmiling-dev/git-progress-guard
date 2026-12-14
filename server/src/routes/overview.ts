@@ -21,6 +21,9 @@ interface ProjectRow {
   branch: string
   timezone: string
   enabled: number
+  /* 上一次定时审查触发的时间，UTC；从来没定时跑过是 null。
+     副标题的「最近一次定时审查」用它，前端按该项目自己的时区展示 */
+  last_scheduled_at: string | null
 }
 
 interface OverviewRow extends ProjectRow {
@@ -46,6 +49,16 @@ interface OverviewRow extends ProjectRow {
      同一次审查既定下最后审查时间，也计入次数。
      采集失败的那次同样算一次：确实审查过了，只是没采到东西 */
   review_count: number
+  /* 最新一条快照的采集结果：success / failed；没有快照是 null。
+     「判断」列用它区分「采集失败」和其他状态 */
+  latest_snapshot_status: string | null
+  /* 最新一条报告的 AI 结论（推进中 / 存在风险 / 停滞 / 已完成 /
+     证据不足 / 评估不可用）；没评估过是 null。
+     「判断」列用它区分「AI 不可用 / 有风险 / 正常」 */
+  latest_ai_status: string | null
+  /* 这个项目当前待处理的提醒数。表格里挂在「判断」列下方，
+     不新增第七列（移动端精简列按列号定位） */
+  pending_reminder_count: number
 }
 
 /* 总览页「审查记录」卡片：全部项目里最新的三条**报告**（reviews 行）。
@@ -107,7 +120,7 @@ const router = Router()
    中间加过项目。只取要用的列，理由同 utils/http.ts 的 ProjectRef——
    多取的列没人读，改表时还得跟着看 */
 const selectAllProjects = db.prepare(`
-  SELECT id, name, repo_path, branch, timezone, enabled
+  SELECT id, name, repo_path, branch, timezone, enabled, last_scheduled_at
   FROM projects
   ORDER BY id ASC
 `)
@@ -119,6 +132,33 @@ const selectSnapshotCount = db.prepare(`
 `)
 
 interface SnapshotCount {
+  count: number
+}
+
+/* 这个项目最新一条报告的 AI 结论。排序口径和 reviews 列表接口一致：
+   created_at 只到秒，同一秒内的两条靠 id DESC 兜底（CLAUDE.md 第八节）。
+   评估失败的报告同样落库（ai_status = 评估不可用），所以不按状态过滤 */
+const selectLatestReviewStatus = db.prepare(`
+  SELECT ai_status
+  FROM reviews
+  WHERE project_id = ?
+  ORDER BY created_at DESC, id DESC
+  LIMIT 1
+`)
+
+interface LatestReviewStatus {
+  ai_status: string | null
+}
+
+/* 待处理提醒数。reminders 按项目存，待处理和已处理共用一张表，
+   这里只数 status = 'pending' 的那些 */
+const selectPendingReminderCount = db.prepare(`
+  SELECT COUNT(*) AS count
+  FROM reminders
+  WHERE project_id = ? AND status = 'pending'
+`)
+
+interface ReminderCount {
   count: number
 }
 
@@ -154,6 +194,9 @@ router.get('/overview', (_req, res) => {
          调两次的话，两次之间可能已经落进一条新快照，
          发出去的行就成了「上一次的时间和这一次的 HEAD」 */
       const latest = getLatestSnapshot(project.id)
+      const latestReview = selectLatestReviewStatus.get(project.id) as
+        | LatestReviewStatus
+        | undefined
 
       return {
         ...project,
@@ -170,6 +213,13 @@ router.get('/overview', (_req, res) => {
            那是这次的事实：失败的那次没读到 HEAD，不该拿上一条的顶上 */
         latest_head: latest?.head ?? null,
         review_count: countSnapshots(project.id),
+        /* 和上面 latest / latest_head 出自同一次 getLatestSnapshot：
+           一次取回，三个字段同属一个时刻 */
+        latest_snapshot_status: latest?.status ?? null,
+        latest_ai_status: latestReview?.ai_status ?? null,
+        pending_reminder_count: (
+          selectPendingReminderCount.get(project.id) as ReminderCount
+        ).count,
       }
     })
 

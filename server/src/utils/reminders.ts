@@ -1,5 +1,5 @@
 import { db } from '../db'
-import { daysUntil, todayIn } from './time'
+import { daysUntil, toLocalIn, todayIn } from './time'
 
 /* 规则提醒 / 工单
 
@@ -105,6 +105,9 @@ interface ProjectReminderConfig {
 interface StaleTask {
   id: number
   title: string
+  /* UTC，最后一次更新时间。提醒文案要写出「最后更新于哪天」，
+     日期按项目时区展示（铁律 9） */
+  updated_at: string
 }
 
 interface OverdueTask {
@@ -154,7 +157,7 @@ const selectPendingMilestones = db.prepare(`
    拼字符串等于每次请求都要重新 prepare，还多一处注入面。
    '-' || ? || ' days' 拼出来就是 '-5 days' 这种 SQLite 认的修饰符 */
 const selectStaleTasks = db.prepare(`
-  SELECT id, title FROM tasks
+  SELECT id, title, updated_at FROM tasks
   WHERE project_id = ?
     AND status = 'in_progress'
     AND updated_at < datetime('now', '-' || ? || ' days')
@@ -224,6 +227,15 @@ function parseChangedFiles(raw: string | null): string[] {
   }
 }
 
+/* 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:mm:ss' → 'M月D日'。
+   格式不对时原样返回，不猜：把一串看不懂的日期摆进提醒里，
+   也比让这条提醒算不出来、整批同步失败要好 */
+function formatMonthDay(date: string): string {
+  const match = /^\d{4}-(\d{2})-(\d{2})/.exec(date)
+  if (!match) return date
+  return `${Number(match[1])}月${Number(match[2])}日`
+}
+
 /* 项目配置。时区用于算「今天」，三个阈值决定前三条规则的触发条件。
    一次查齐，不在下面分几次读同一行 */
 const selectProjectConfig = db.prepare(`
@@ -291,6 +303,12 @@ const MILESTONE_DEADLINE_TYPES = new Set<string>(['overdue_milestone', 'mileston
 function reminderKey(type: string, sourceId: string): string {
   const rule = MILESTONE_DEADLINE_TYPES.has(type) ? 'milestone_deadline' : type
   return `${rule}:${sourceId}`
+}
+
+/* 严重度排序：数值越小越严重。用来判断「用户处理之后条件不但还在、
+   而且升级了」——那属于一次没被处理过的新状态，要重新提醒 */
+function levelRank(level: ReminderLevel): number {
+  return level === 'danger' ? 0 : 1
 }
 
 /* 计算一个项目当前的全部风险（不查表、不含已处理过滤）。
@@ -442,7 +460,13 @@ function computeRisks(projectId: number): ReminderRisk[] {
           type: 'stale_task' as const,
           level: 'warning' as const,
           title: '任务停滞',
-          message: `「${task.title}」已超过 ${staleDays} 天未推进。`,
+          /* 带上最后更新日期：只有「超过 N 天」时用户还得自己翻任务详情，
+             日期按项目时区换算，和界面上其他时间同一套口径（铁律 9）。
+             天数按自然日算（与 SQL 的 datetime 减法一致），
+             不引入工作日口径 */
+          message: `「${task.title}」最后更新于 ${formatMonthDay(
+            toLocalIn(config?.timezone ?? null, task.updated_at),
+          )}，已超过 ${staleDays} 天未推进。`,
         }))
       : []),
     ...manyChanges,
@@ -459,12 +483,15 @@ function computeRisks(projectId: number): ReminderRisk[] {
 
 /* 把当前风险同步进 reminders 表。每次审查采集落库后调用一次。
 
-   待处理行的三种情况：
+   待处理行的四种情况：
    1. 表里没有这个身份 → INSERT 一条 pending；
    2. 有 pending → UPDATE 文案（任务改名、日期变化、里程碑临期 → 逾期）；
    3. 有已处理行且 condition_active = 1 → 跳过。用户处理过的提醒不因为
       下一次审查又冒出来；旧实现靠「永久过滤」达到这一点，但那样条件
       解除后复发就再也不会提醒了。
+   4. 有已处理行、条件还在，但当前严重度比用户处理时更高
+      （例如里程碑从 warning 临期变成 danger 逾期）→ INSERT 一条新 pending。
+      用户没处理过这一档，藏起来等于让升级后的风险静默过去。
 
    中间解除、后来复发的条件：它的所有行都被上面「条件不在就置 0」的
    遍历标成 condition_active = 0，下次同步找不到 active 行，就生成新的一条。
@@ -476,7 +503,9 @@ function syncRemindersBody(projectId: number): void {
   const rows = selectReminderRowsForSync.all(projectId) as ReminderRow[]
 
   const pendingByKey = new Map<string, ReminderRow>()
-  const activeResolvedKeys = new Set<string>()
+  /* 已处理、但条件从处理时起一直在的行。存整行而不是 Set：
+     判断「严重度是否升高」要和用户当时处理的 level 比 */
+  const activeResolvedKeys = new Map<string, ReminderRow>()
 
   for (const row of rows) {
     const key = reminderKey(row.type, row.source_id)
@@ -485,7 +514,13 @@ function syncRemindersBody(projectId: number): void {
          这里只取第一条，多出来的在下面按「没被刷新」关掉 */
       if (!pendingByKey.has(key)) pendingByKey.set(key, row)
     } else if (row.condition_active === 1) {
-      activeResolvedKeys.add(key)
+      /* 同一规则族可能留下多条历史已处理行（严重度升高后重新开过单）。
+         id 自增，插入顺序即先后，取 id 最大的那条——
+         它就是用户最近一次处理的记录，level 代表那一档 */
+      const previous = activeResolvedKeys.get(key)
+      if (previous === undefined || row.id > previous.id) {
+        activeResolvedKeys.set(key, row)
+      }
     }
   }
 
@@ -508,8 +543,11 @@ function syncRemindersBody(projectId: number): void {
       continue
     }
 
-    /* 用户处理过、而且条件从那时起一直在：保持已处理，不重新开单 */
-    if (activeResolvedKeys.has(key)) continue
+    /* 用户处理过、而且条件从那时起一直在、严重度也没有升高：
+       保持已处理，不重新开单。
+       levelRank 数值越小越严重，当前 >= 已处理 说明没升级 */
+    const resolved = activeResolvedKeys.get(key)
+    if (resolved !== undefined && levelRank(risk.level) >= levelRank(resolved.level)) continue
 
     insertPendingReminder.run({
       projectId,

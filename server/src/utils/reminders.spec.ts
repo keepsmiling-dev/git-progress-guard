@@ -226,3 +226,102 @@ describe('提醒规则单项开关', () => {
     expect(pendingTypes(projectId)).toContain('overdue_milestone')
   })
 })
+
+/* ---------- 严重度升高（FR-07，2026-12-14） ---------- */
+
+/* 项目时区是 UTC（见 insertProject），按 UTC 日期算相对今天的天数 */
+function utcDay(offsetDays: number): string {
+  const day = new Date()
+  day.setUTCDate(day.getUTCDate() + offsetDays)
+  return day.toISOString().slice(0, 10)
+}
+
+function insertMilestone(projectId: number, dueDate: string): number {
+  const info = db
+    .prepare(
+      "INSERT INTO milestones (project_id, title, due_date, status) VALUES (?, '里程碑', ?, 'in_progress')",
+    )
+    .run(projectId, dueDate)
+  return Number(info.lastInsertRowid)
+}
+
+/* 模拟用户点「标记已处理」：把当前 pending 全部转成已处理 */
+function resolvePending(projectId: number): void {
+  db.prepare(
+    "UPDATE reminders SET status = 'resolved', resolved_at = datetime('now') WHERE project_id = ? AND status = 'pending'",
+  ).run(projectId)
+}
+
+function pendingRows(projectId: number): { type: string; level: string }[] {
+  return db
+    .prepare(
+      "SELECT type, level FROM reminders WHERE project_id = ? AND status = 'pending' ORDER BY id",
+    )
+    .all(projectId) as { type: string; level: string }[]
+}
+
+describe('严重度升高后重新提醒', () => {
+  it('里程碑从临期处理掉后变成逾期，会重新生成 pending', () => {
+    const projectId = insertProject()
+    const milestoneId = insertMilestone(projectId, utcDay(3))
+
+    syncReminders(projectId)
+    expect(pendingRows(projectId)).toEqual([
+      { type: 'milestone_due_soon', level: 'warning' },
+    ])
+
+    resolvePending(projectId)
+    expect(pendingRows(projectId)).toEqual([])
+
+    /* 用户处理完临期提醒后，日期越过到期日 */
+    db.prepare('UPDATE milestones SET due_date = ? WHERE id = ?').run(utcDay(-3), milestoneId)
+    syncReminders(projectId)
+
+    /* warning → danger 属于升级，要重新提醒 */
+    expect(pendingRows(projectId)).toEqual([{ type: 'overdue_milestone', level: 'danger' }])
+  })
+
+  it('严重度没变时，处理过的提醒不再出现', () => {
+    const projectId = insertProject()
+    insertMilestone(projectId, utcDay(3))
+
+    syncReminders(projectId)
+    resolvePending(projectId)
+    syncReminders(projectId)
+
+    expect(pendingRows(projectId)).toEqual([])
+  })
+
+  it('严重度降低（danger → warning）不算升级，不重新提醒', () => {
+    const projectId = insertProject()
+    const milestoneId = insertMilestone(projectId, utcDay(-3))
+
+    syncReminders(projectId)
+    resolvePending(projectId)
+    /* 目标日期被往后改，风险从逾期降成临期 */
+    db.prepare('UPDATE milestones SET due_date = ? WHERE id = ?').run(utcDay(3), milestoneId)
+    syncReminders(projectId)
+
+    expect(pendingRows(projectId)).toEqual([])
+  })
+
+  it('条件解除后复发，仍会生成新的 pending', () => {
+    const projectId = insertProject()
+    const milestoneId = insertMilestone(projectId, utcDay(3))
+
+    syncReminders(projectId)
+    resolvePending(projectId)
+
+    /* 条件解除：里程碑完成 */
+    db.prepare("UPDATE milestones SET status = 'done' WHERE id = ?").run(milestoneId)
+    syncReminders(projectId)
+
+    /* 又改回进行中，条件复发 */
+    db.prepare("UPDATE milestones SET status = 'in_progress' WHERE id = ?").run(milestoneId)
+    syncReminders(projectId)
+
+    expect(pendingRows(projectId)).toEqual([
+      { type: 'milestone_due_soon', level: 'warning' },
+    ])
+  })
+})

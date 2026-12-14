@@ -128,6 +128,17 @@ export interface OverviewItem {
      前端只在副标题用它判「还是不是首次审查」，不参与完成率（铁律 1：
      审查次数是活动记录，不是业务进度） */
   review_count: number
+  /* 上一次定时审查触发的时间，UTC；从来没定时跑过是 null。
+     副标题「最近一次定时审查」取所有启用项目里最新的那一条，
+     按那个项目自己的时区展示 */
+  last_scheduled_at: string | null
+  /* 最新一条快照的采集结果：success / failed；没有快照是 null */
+  latest_snapshot_status: string | null
+  /* 最新一条报告的 AI 结论；没评估过是 null。
+     「判断」列的五档判定用它 */
+  latest_ai_status: string | null
+  /* 当前待处理提醒数，挂在「判断」列下方显示 */
+  pending_reminder_count: number
 }
 
 /* 「审查记录」卡片的一行：全部项目里最新的一份报告。

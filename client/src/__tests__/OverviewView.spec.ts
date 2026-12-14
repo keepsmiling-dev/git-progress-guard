@@ -176,6 +176,13 @@ function makeProject(overrides: Partial<OverviewItem> = {}): OverviewItem {
     last_review_at: '2026-10-16 08:13:50',
     latest_head: FULL_SHA,
     review_count: 2,
+    /* 默认没有定时记录：副标题走「暂无定时审查记录」那一支。
+       要测时间格式的用例自己塞 last_scheduled_at */
+    last_scheduled_at: null,
+    /* 判断列默认落在「正常」：启用、最新快照成功、最新结论推进中 */
+    latest_snapshot_status: 'success',
+    latest_ai_status: '推进中',
+    pending_reminder_count: 0,
     ...overrides,
   }
 }
@@ -485,7 +492,21 @@ describe('标题区副标题', () => {
     ])
 
     expect(wrapper.get('.page-subtitle').text()).toBe(
-      '3 个项目正在监控。最近一次定时审查：今天 09:02。',
+      '3 个项目正在监控。暂无定时审查记录。',
+    )
+  })
+
+  it('只统计启用中的项目，停用的不算进「正在监控」', async () => {
+    /* 表格仍列出全部项目（停用行带标签），但副标题说的是监控范围：
+       停用项目不再被定时审查，算进去会把数字说大 */
+    const { wrapper } = await mountLoaded([
+      makeProject({ id: 1 }),
+      makeProject({ id: 2, name: 'Moonlight API' }),
+      makeProject({ id: 3, name: '停用的仓库', enabled: 0 }),
+    ])
+
+    expect(wrapper.get('.page-subtitle').text()).toBe(
+      '2 个项目正在监控。暂无定时审查记录。',
     )
   })
 
@@ -495,7 +516,7 @@ describe('标题区副标题', () => {
     /* 这条同时锁住插值前面的那个空格：写成 {{ projects.length }}个项目
        会得到「0个项目正在监控」，断言会挂在这里 */
     expect(wrapper.get('.page-subtitle').text()).toBe(
-      '0 个项目正在监控。最近一次定时审查：今天 09:02。',
+      '0 个项目正在监控。暂无定时审查记录。',
     )
   })
 
@@ -504,21 +525,67 @@ describe('标题区副标题', () => {
     mockGetProjects.mockReturnValue(new Promise(() => {}))
     const { wrapper } = await mountOverview()
 
-    expect(wrapper.get('.page-subtitle').text()).toBe(
-      '正在加载项目...最近一次定时审查：今天 09:02。',
-    )
+    expect(wrapper.get('.page-subtitle').text()).toBe('正在加载项目...')
   })
 
   it('失败时显示「项目列表暂时不可用。」，不透传异常信息', async () => {
-    /* 故意给一个和界面文案完全不同的异常信息：断言里看不到它，
+    /* 故意给一个和界面内容完全不同的异常信息：断言里看不到它，
        才说明副标题走的是固定文案，而不是把 err.message 显出来
        （表格那边是显的，两边有意不一样） */
     mockGetProjects.mockRejectedValue(new Error('Failed to fetch'))
     const { wrapper } = await mountOverview()
     await flushPromises()
 
+    expect(wrapper.get('.page-subtitle').text()).toBe('项目列表暂时不可用。')
+  })
+
+  it('有定时记录时按那个项目自己的时区格式化', async () => {
+    /* 同一个 UTC 时刻：UTC 下是 03:04，东八区下是 11:04。
+       用项目自己的时区，不是浏览器时区，也不是页面选中项目的时区 */
+    const { wrapper } = await mountLoaded([
+      makeProject({ timezone: 'UTC', last_scheduled_at: '2026-01-02 03:04:05' }),
+      makeProject({
+        id: 2,
+        name: 'Moonlight API',
+        timezone: 'Asia/Shanghai',
+        /* 更早，不该被选中 */
+        last_scheduled_at: '2026-01-01 03:04:05',
+      }),
+    ])
+
     expect(wrapper.get('.page-subtitle').text()).toBe(
-      '项目列表暂时不可用。最近一次定时审查：今天 09:02。',
+      '2 个项目正在监控。最近一次定时审查：1月2日 03:04。',
+    )
+  })
+
+  it('多条定时记录取最新的一条，并跟着那条记录的时区', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({ id: 1, timezone: 'UTC', last_scheduled_at: '2026-01-02 03:04:05' }),
+      makeProject({
+        id: 2,
+        name: 'Moonlight API',
+        timezone: 'Asia/Shanghai',
+        last_scheduled_at: '2026-01-02 04:04:05',
+      }),
+    ])
+
+    /* 01-02 04:04 UTC 比 03:04 晚，东八区显示 12:04 */
+    expect(wrapper.get('.page-subtitle').text()).toBe(
+      '2 个项目正在监控。最近一次定时审查：1月2日 12:04。',
+    )
+  })
+
+  it('停用项目的定时记录不参与，等于没有记录', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({
+        enabled: 0,
+        last_scheduled_at: '2026-01-02 03:04:05',
+      }),
+    ])
+
+    /* 这个项目停用：副标题只数启用项目，所以是 0 */
+    expect(wrapper.get('.page-subtitle').text()).toBe(
+      '0 个项目正在监控。暂无定时审查记录。',
     )
   })
 
@@ -529,7 +596,7 @@ describe('标题区副标题', () => {
     const { wrapper } = await mountLoaded([makeProject({ review_count: 1 })])
 
     expect(wrapper.get('.page-subtitle').text()).toBe(
-      '1 个项目正在监控。最近一次定时审查：今天 09:02。 · 首次审查，暂无趋势',
+      '1 个项目正在监控。暂无定时审查记录。 · 首次审查，暂无趋势',
     )
     expect(wrapper.get('.page-subtitle-hint').text()).toBe('· 首次审查，暂无趋势')
   })
@@ -545,7 +612,7 @@ describe('标题区副标题', () => {
 
     expect(wrapper.find('.page-subtitle-hint').exists()).toBe(false)
     expect(wrapper.get('.page-subtitle').text()).toBe(
-      '1 个项目正在监控。最近一次定时审查：今天 09:02。',
+      '1 个项目正在监控。暂无定时审查记录。',
     )
   })
 
@@ -648,23 +715,100 @@ describe('项目卡片：字段映射', () => {
     expect(branch.element.children.length).toBe(0)
   })
 
-  it('enabled === 1 映射成「启用」，0 映射成「停用」', async () => {
+  it('启用、采集成功、结论推进中 → 正常', async () => {
+    const { wrapper } = await mountLoaded([makeProject()])
+    const judge = wrapper.get('.status')
+
+    expect(judge.text()).toBe('正常')
+    expect(judge.classes()).toContain('status--normal')
+  })
+
+  it('停用优先于其他状态，显示「已停用」', async () => {
     const { wrapper } = await mountLoaded([
-      makeProject({ id: 1, enabled: 1 }),
-      makeProject({ id: 2, name: '停用的仓库', enabled: 0 }),
+      makeProject({
+        id: 1,
+        enabled: 1,
+        latest_ai_status: '推进中',
+      }),
+      makeProject({
+        id: 2,
+        name: '停用的仓库',
+        enabled: 0,
+        /* 即使最新一条是失败快照，停用也先报停用：
+           项目不在监控里，后面几档都不谈 */
+        latest_snapshot_status: 'failed',
+      }),
     ])
     const judges = wrapper.findAll('.status')
 
-    expect(judges[0]?.text()).toBe('启用')
-    expect(judges[0]?.classes()).toContain('status--enabled')
-    expect(judges[1]?.text()).toBe('停用')
+    expect(judges[0]?.text()).toBe('正常')
+    expect(judges[1]?.text()).toBe('已停用')
     expect(judges[1]?.classes()).toContain('status--disabled')
   })
 
   it('enabled 只认 1，其它值（含 2）都算停用', async () => {
     const { wrapper } = await mountLoaded([makeProject({ enabled: 2 })])
 
-    expect(wrapper.find('.status').text()).toBe('停用')
+    expect(wrapper.find('.status').text()).toBe('已停用')
+  })
+
+  it('最新快照失败 → 采集失败，优先于 AI 结论', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({
+        latest_snapshot_status: 'failed',
+        /* 失败的那轮没有新结论，这里故意留着一个旧结论：
+           判断列仍然只报采集失败 */
+        latest_ai_status: '存在风险',
+      }),
+    ])
+    const judge = wrapper.get('.status')
+
+    expect(judge.text()).toBe('采集失败')
+    expect(judge.classes()).toContain('status--collect-failed')
+  })
+
+  it('采集成功但 AI 评估不可用 → AI 不可用', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({ latest_snapshot_status: 'success', latest_ai_status: '评估不可用' }),
+    ])
+    const judge = wrapper.get('.status')
+
+    expect(judge.text()).toBe('AI 不可用')
+    expect(judge.classes()).toContain('status--ai-unavailable')
+  })
+
+  it('结论「存在风险 / 停滞」→ 有风险', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({ id: 1, latest_ai_status: '存在风险' }),
+      makeProject({ id: 2, name: 'Moonlight API', latest_ai_status: '停滞' }),
+    ])
+    const judges = wrapper.findAll('.status')
+
+    expect(judges[0]?.text()).toBe('有风险')
+    expect(judges[1]?.text()).toBe('有风险')
+    expect(judges[0]?.classes()).toContain('status--risk')
+  })
+
+  it('没有快照 / 没有报告的新项目算「正常」，不是「采集失败」', async () => {
+    const { wrapper } = await mountLoaded([
+      makeProject({ latest_snapshot_status: null, latest_ai_status: null }),
+    ])
+
+    expect(wrapper.get('.status').text()).toBe('正常')
+  })
+
+  it('待处理提醒数挂在「判断」列下方，不新增列', async () => {
+    const { wrapper } = await mountLoaded([makeProject({ pending_reminder_count: 3 })])
+
+    /* 五列不变：提醒数在第二格（判断列）里 */
+    expect(wrapper.findAll('.project-table-row > div').length).toBe(5)
+    expect(wrapper.get('.project-reminder-count').text()).toBe('3 条待处理')
+  })
+
+  it('没有待处理提醒时不渲染那行小字', async () => {
+    const { wrapper } = await mountLoaded([makeProject({ pending_reminder_count: 0 })])
+
+    expect(wrapper.find('.project-reminder-count').exists()).toBe(false)
   })
 
   it('停用的项目挂「已停用」标签并整行降灰，启用的不挂', async () => {

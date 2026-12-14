@@ -18,11 +18,16 @@
 
       <!-- 第二行：副标题 -->
       <p class="page-subtitle">
-        <!-- 跟着项目表格走同一套三态判断 -->
+        <!-- 跟着项目表格走同一套三态判断。
+             最近一次定时审查的时间来自接口，没有记录时说「暂无定时审查记录」，
+             不再显示写死的「今天 09:02」 -->
         <template v-if="loading">正在加载项目...</template>
         <template v-else-if="error">项目列表暂时不可用。</template>
-        <template v-else>{{ projects.length }} 个项目正在监控。</template>最近一次定时审查：今天
-        09:02。<span v-if="isFirstReview" class="page-subtitle-hint"> · 首次审查，暂无趋势</span>
+        <template v-else
+          >{{ enabledProjectCount }} 个项目正在监控。{{ lastScheduledText }}<span
+            v-if="isFirstReview"
+            class="page-subtitle-hint"
+          > · 首次审查，暂无趋势</span></template>
       </p>
     </header>
 
@@ -88,10 +93,17 @@
                   </div>
                 </div>
                 <div>
-                  <span class="status" :class="`status--${judgeLevel(project.enabled)}`">
+                  <!-- 审查健康度五档：停用 / 采集失败 / AI 不可用 / 有风险 / 正常。
+                       文字和圆点颜色同时表达，不只靠颜色区分 -->
+                  <span class="status" :class="`status--${judgeLevel(project)}`">
                     <span class="status-dot"></span>
-                    {{ judgeText[judgeLevel(project.enabled)] }}
+                    {{ judgeText[judgeLevel(project)] }}
                   </span>
+                  <!-- 待处理提醒数挂在同一格下方，不新增第七列：
+                       移动端精简列按列号定位，多一格会整体错位 -->
+                  <div v-if="project.pending_reminder_count > 0" class="project-reminder-count">
+                    {{ project.pending_reminder_count }} 条待处理
+                  </div>
                 </div>
                 <!-- 后三列：有值时用行的主色，值是空的时候挂 .project-placeholder
                      换成次色——破折号跟真实数据一样黑的话，扫一眼分不出
@@ -441,6 +453,14 @@ onMounted(() => {
   void loadOverview()
 })
 
+/* 副标题的「X 个项目正在监控」只数启用中的项目：
+   停用的项目不在定时审查里，算进去会把数字说大。
+   项目表格本身仍列出全部项目（停用行带「已停用」标签），
+   两者口径不同是有意的——表格是清单，副标题说的是监控范围 */
+const enabledProjectCount = computed(
+  () => projects.value.filter((item) => item.enabled === 1).length,
+)
+
 /* 副标题末尾那句「首次审查，暂无趋势」显不显示。
 
    依据是**所有项目里最大的** review_count：只要还没有哪个项目做过第二次审查，
@@ -456,21 +476,32 @@ const isFirstReview = computed(
     projects.value.length > 0 && Math.max(...projects.value.map((item) => item.review_count)) <= 1,
 )
 
-/* 「判断」列的取值。enabled 是 SQLite 的 INTEGER 而不是布尔
-   （SQLite 没有布尔类型），只有 1 算启用。
-   两档暂时都用灰色圆点——真正的进度判断（按计划 / 采集失败）
-   要等审查接口，那时候再给这两档分色 */
-type JudgeLevel = 'enabled' | 'disabled'
+/* 「判断」列：审查健康度，不再是「有没有被监控」的两档。
+   五档之间互斥，优先级从上到下：
+   1. 停用——项目不在监控里，后面几档都不谈；
+   2. 采集失败——最新一条快照没采到东西，结论不可信；
+   3. AI 不可用——采集成功但评估失败；
+   4. 有风险——最新结论是「存在风险 / 停滞」；
+   5. 正常——其余（包括还没审查过的新项目）。
+   enabled 是 SQLite 的 INTEGER 而不是布尔，只有 1 算启用 */
+type JudgeLevel = 'disabled' | 'collect-failed' | 'ai-unavailable' | 'risk' | 'normal'
 
 /* 界面映射中文（CLAUDE.md 铁律 10）。
    键名同时用于 .status--<level> 的类名后缀 */
 const judgeText: Record<JudgeLevel, string> = {
-  enabled: '启用',
-  disabled: '停用',
+  disabled: '已停用',
+  'collect-failed': '采集失败',
+  'ai-unavailable': 'AI 不可用',
+  risk: '有风险',
+  normal: '正常',
 }
 
-function judgeLevel(enabled: number): JudgeLevel {
-  return enabled === 1 ? 'enabled' : 'disabled'
+function judgeLevel(item: OverviewItem): JudgeLevel {
+  if (item.enabled !== 1) return 'disabled'
+  if (item.latest_snapshot_status === 'failed') return 'collect-failed'
+  if (item.latest_ai_status === '评估不可用') return 'ai-unavailable'
+  if (item.latest_ai_status === '存在风险' || item.latest_ai_status === '停滞') return 'risk'
+  return 'normal'
 }
 
 /* ---------- 当前项目：项目表格的下游几张卡片共用 ---------- */
@@ -558,6 +589,28 @@ function formatReviewTime(at: Date, timeZone: string): string {
   const isToday = year === today.year && month === today.month && day === today.day
   return isToday ? clock : `${month}月${day}日 ${clock}`
 }
+
+/* 副标题里的「最近一次定时审查」：只取启用中、且有 last_scheduled_at 的项目，
+   按时间取最新的一条，按**那个项目自己的**时区格式化。
+   一条都没有时说「暂无定时审查记录」，不再显示写死的「今天 09:02」。
+
+   不用浏览器时区（铁律 9）：多个项目跨时区时，
+   套用页面某个项目的时区会把另一条时间算偏几个小时 */
+const lastScheduledText = computed(() => {
+  let latest: { at: Date; timezone: string } | null = null
+
+  for (const item of projects.value) {
+    if (item.enabled !== 1 || item.last_scheduled_at === null) continue
+    const at = parseUtc(item.last_scheduled_at)
+    if (at === null) continue
+    if (latest === null || at.getTime() > latest.at.getTime()) {
+      latest = { at, timezone: item.timezone || DEFAULT_TIMEZONE }
+    }
+  }
+
+  if (latest === null) return '暂无定时审查记录。'
+  return `最近一次定时审查：${formatReviewTime(latest.at, latest.timezone)}。`
+})
 
 /* 项目表格「最后审查」列：从来没审查过时是破折号，
    有的话按时间列同一套规则显示（今天给时刻，更早带日期）。
@@ -1474,6 +1527,15 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
   color: $color-text-secondary;
 }
 
+/* 「判断」列下方的「N 条待处理」。挂在同一格里而不是新增一列：
+   移动端精简列按列号定位（见文件末尾那一档） */
+.project-reminder-count {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 14px;
+  color: $color-text-secondary;
+}
+
 /* 圆点 + 文字标签：项目表的「判断」列（.status）和审查记录表的
    「采集」列（.collect）共用同一套几何，只有颜色后缀不同 */
 .status,
@@ -1496,11 +1558,19 @@ $review-table-columns: 1.4fr 1.3fr 0.8fr 0.9fr 1.6fr 0.8fr;
   color: $color-danger;
 }
 
-/* 「判断」列现在的两档：启用 / 停用。
-   都用次色——这两档还只是「这个仓库有没有被监控」，
-   不是进度判断，不该像上两条那样分红绿，
-   否则一眼看过去会以为绿色=进展顺利 */
-.status--enabled,
+/* 「判断」列五档：正常 / 有风险 / AI 不可用 / 采集失败 / 已停用。
+   颜色和文案同时表达，不只靠颜色（可访问性）。
+   采集失败复用上面那条 danger；已停用用次色——项目不在监控里，
+   不该被染成任何「健康」色 */
+.status--normal {
+  color: $color-success;
+}
+
+.status--ai-unavailable,
+.status--risk {
+  color: $color-warning;
+}
+
 .status--disabled {
   color: $color-text-secondary;
 }

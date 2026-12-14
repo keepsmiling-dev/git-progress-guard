@@ -92,6 +92,8 @@
                 />
                 <span class="field-suffix">天</span>
               </div>
+              <!-- 口径写清楚：后端按自然日做减法，不跳过周末 -->
+              <div class="field-hint">按自然日计算，不跳过周末</div>
             </div>
           </div>
 
