@@ -16,6 +16,14 @@ import { daysUntil, todayIn } from './time'
    5. 未提交变更过多：最近一条成功快照的 changed_files 超过 10 个。
    6. AI 评估不可用：最近一条 review 的 ai_status 是「评估不可用」。
 
+   FR-07 的单项开关（2026-12-11 加）按规则族过滤：
+   reminder_milestone_deadline_enabled / reminder_stale_task_enabled /
+   reminder_overdue_task_enabled / reminder_many_changes_enabled /
+   reminder_ai_failed_enabled，默认都是 1。规则四继续用
+   review_failed_reminder_enabled（语义就是「采集失败提醒」）。
+   关掉某条后不再生成对应风险；syncReminders 会把已有的 pending 行
+   按「风险不在 activeKeys 里就关闭」的既有机制自动关掉。
+
    规则四和规则六看的是系统自身的健康状态：采集或评估挂了，用户不该
    只从「没有新报告」里猜——提醒是系统唯一的主动呼救渠道。
 
@@ -83,6 +91,12 @@ interface ProjectReminderConfig {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 各规则族开关（FR-07）：1 生成、0 关闭。里程碑临期 / 逾期共用一个 */
+  reminder_milestone_deadline_enabled: number
+  reminder_stale_task_enabled: number
+  reminder_overdue_task_enabled: number
+  reminder_many_changes_enabled: number
+  reminder_ai_failed_enabled: number
   /* 非空说明是外部平台项目：采集失败那条提醒的文案要跟着换，
      否则用户会去检查一个根本不存在的本地仓库路径 */
   external_platform: string | null
@@ -214,7 +228,10 @@ function parseChangedFiles(raw: string | null): string[] {
    一次查齐，不在下面分几次读同一行 */
 const selectProjectConfig = db.prepare(`
   SELECT timezone, milestone_reminder_days, task_stale_days,
-         review_failed_reminder_enabled, external_platform
+         review_failed_reminder_enabled,
+         reminder_milestone_deadline_enabled, reminder_stale_task_enabled,
+         reminder_overdue_task_enabled, reminder_many_changes_enabled,
+         reminder_ai_failed_enabled, external_platform
   FROM projects WHERE id = ?
 `)
 
@@ -284,7 +301,13 @@ function computeRisks(projectId: number): ReminderRisk[] {
      正常情况下不会走到）。宁可按默认阈值提醒，也不让整个接口 500 */
   const reminderDays = config?.milestone_reminder_days ?? 7
   const staleDays = config?.task_stale_days ?? 5
+  /* 读不到配置行时按建表默认值兜底，全部规则保持开启（升级后行为不变） */
   const failedEnabled = config?.review_failed_reminder_enabled ?? 1
+  const milestoneDeadlineEnabled = config?.reminder_milestone_deadline_enabled ?? 1
+  const staleTaskEnabled = config?.reminder_stale_task_enabled ?? 1
+  const overdueTaskEnabled = config?.reminder_overdue_task_enabled ?? 1
+  const manyChangesEnabled = config?.reminder_many_changes_enabled ?? 1
+  const aiFailedEnabled = config?.reminder_ai_failed_enabled ?? 1
 
   const today = todayIn(config?.timezone ?? null)
 
@@ -303,7 +326,7 @@ function computeRisks(projectId: number): ReminderRisk[] {
      已逾期的差值是负数，同样 <= 阈值，所以照样报出来，只是降级前的
      那一档颜色和文案分开写（逾期是 danger，临期是 warning） */
   const dueMilestones: ReminderRisk[] = []
-  for (const milestone of pending) {
+  for (const milestone of milestoneDeadlineEnabled === 1 ? pending : []) {
     const days = daysUntil(today, milestone.due_date)
     if (days === null || days > reminderDays) continue
 
@@ -337,9 +360,8 @@ function computeRisks(projectId: number): ReminderRisk[] {
   /* 每条规则自己产出一个最多一条的数组，再摊平拼接：
      规则四、规则五、规则六依赖快照 / 报告，项目刚建（还没审查过）时
      latest / latestSuccess / latestReview 都是 undefined，这时都不触发，不是错误。
-     规则四还要看开关：用户在设置页关掉「审查失败提醒」后，
-     采集失败只是安静地记在快照里，不再出现在「需要处理」里。
-     规则六没有开关——评估挂了时报告页是空的，没有别的渠道能告诉用户 */
+     规则四到规则六都看各自的项目开关：关掉后只是安静地记在快照 / 报告里，
+     不再出现在「需要处理」里；已生成的 pending 行由 syncReminders 关闭 */
   const failedReview: ReminderRisk[] =
     failedEnabled === 1 && latest?.status === 'failed'
       ? [
@@ -364,7 +386,7 @@ function computeRisks(projectId: number): ReminderRisk[] {
      （Agent设计规范 2.4），扩一套前缀要同步白名单和规范，收益只有「更精确地
      指向报告」。报告本来就挂在快照上，快照 id 足以定位这次评估 */
   const aiEvaluationFailed: ReminderRisk[] =
-    latestReview?.ai_status === '评估不可用'
+    aiFailedEnabled === 1 && latestReview?.ai_status === '评估不可用'
       ? [
           {
             source_id: `snapshot:${latestReview.snapshot_id}` as const,
@@ -377,7 +399,7 @@ function computeRisks(projectId: number): ReminderRisk[] {
       : []
 
   const manyChanges: ReminderRisk[] =
-    latestSuccess && changedFiles.length > MANY_UNCOMMITTED_CHANGES
+    manyChangesEnabled === 1 && latestSuccess && changedFiles.length > MANY_UNCOMMITTED_CHANGES
       ? [
           {
             /* 变更数是照着最近一次成功快照算的，引用那条快照而不是「当前」 */
@@ -393,7 +415,7 @@ function computeRisks(projectId: number): ReminderRisk[] {
   /* 任务逾期（规则三）。daysUntil 返回 null（日期格式不对）或 >= 0
      （就是今天到期，归临期那一档，不算逾期）的都跳过 */
   const overdueTasks: ReminderRisk[] = []
-  for (const task of overdue) {
+  for (const task of overdueTaskEnabled === 1 ? overdue : []) {
     const days = daysUntil(today, task.due_date)
     if (days === null || days >= 0) continue
 
@@ -414,13 +436,15 @@ function computeRisks(projectId: number): ReminderRisk[] {
     ...dueMilestones,
     ...overdueTasks,
     ...failedReview,
-    ...stale.map((task) => ({
-      source_id: `task:${task.id}` as const,
-      type: 'stale_task' as const,
-      level: 'warning' as const,
-      title: '任务停滞',
-      message: `「${task.title}」已超过 ${staleDays} 天未推进。`,
-    })),
+    ...(staleTaskEnabled === 1
+      ? stale.map((task) => ({
+          source_id: `task:${task.id}` as const,
+          type: 'stale_task' as const,
+          level: 'warning' as const,
+          title: '任务停滞',
+          message: `「${task.title}」已超过 ${staleDays} 天未推进。`,
+        }))
+      : []),
     ...manyChanges,
     ...aiEvaluationFailed,
   ]

@@ -85,7 +85,11 @@ import Step1Connect from '@/components/AddProject/Step1Connect.vue'
 import Step2Plan from '@/components/AddProject/Step2Plan.vue'
 import Step3Review from '@/components/AddProject/Step3Review.vue'
 import Step4Done from '@/components/AddProject/Step4Done.vue'
-import { DEFAULT_BRANCH, type ProjectForm } from '@/components/AddProject/form'
+import {
+  DEFAULT_BRANCH,
+  DEFAULT_PROJECT_TIMEZONE,
+  type ProjectForm,
+} from '@/components/AddProject/form'
 import { useProjectStore } from '@/stores/project'
 // import type test from 'node:test';
 
@@ -112,6 +116,7 @@ function createEmptyForm(): ProjectForm {
     /* 默认分支走常量而不是再写一遍 'main'：Step1Connect 的分支下拉列表里
        也有它，两处是同一个值 */
     branch: DEFAULT_BRANCH,
+    timezone: DEFAULT_PROJECT_TIMEZONE,
     description: '',
   }
 }

@@ -1,4 +1,5 @@
 import type {
+  BranchCheckResult,
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
@@ -70,6 +71,11 @@ export class MockProvider implements IExternalProvider {
       recent_push: FIXED_NOW,
       private: false,
     }
+  }
+
+  /* 不请求远端，恒认分支存在——Mock 只用于打通链路和测试 */
+  async branchExists(_owner: string, _repo: string, _branch: string): Promise<BranchCheckResult> {
+    return { ok: true, exists: true }
   }
 
   async fetchPullRequests(_owner: string, _repo: string, limit: number): Promise<ExternalPR[]> {

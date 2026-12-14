@@ -39,6 +39,13 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 提醒规则单项开关（FR-07，2026-12-11 加）：0 / 1，默认 1。
+     里程碑临期 / 逾期共用一个开关；其余四类各自一个 */
+  reminder_milestone_deadline_enabled: number
+  reminder_stale_task_enabled: number
+  reminder_overdue_task_enabled: number
+  reminder_many_changes_enabled: number
+  reminder_ai_failed_enabled: number
   /* 历史保留天数（2026-12-08 加）。0 = 永久保留、不自动清理；
      新建项目默认 90。老项目升级后是 0，需要用户在设置页主动开启 */
   retention_days: number

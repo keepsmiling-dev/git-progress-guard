@@ -118,20 +118,10 @@
           </div>
 
           <ul v-else class="rules">
-            <li class="rule">
-              <span class="rule-label">里程碑临期</span>
-              <span class="rule-value">
-                提前 {{ project?.milestone_reminder_days ?? '—' }} 天
-              </span>
-            </li>
-            <li class="rule">
-              <span class="rule-label">任务未更新</span>
-              <span class="rule-value"> {{ project?.task_stale_days ?? '—' }} 个工作日 </span>
-            </li>
-            <li class="rule">
-              <span class="rule-label">审查失败</span>
-              <span class="rule-value" :class="{ 'rule-value--off': !reviewFailedEnabled }">
-                {{ reviewFailedEnabled ? '首次失败即提醒' : '已关闭' }}
+            <li v-for="rule in rules" :key="rule.label" class="rule">
+              <span class="rule-label">{{ rule.label }}</span>
+              <span class="rule-value" :class="{ 'rule-value--off': rule.off }">
+                {{ rule.value }}
               </span>
             </li>
           </ul>
@@ -176,8 +166,57 @@ const emit = defineEmits<{
   settings: []
 }>()
 
-/* review_failed_reminder_enabled 是 SQLite 的 0 / 1 整数，不是布尔 */
-const reviewFailedEnabled = computed(() => props.project?.review_failed_reminder_enabled === 1)
+/* 当前提醒规则卡片。每个开关是 SQLite 的 0 / 1 整数，只认 1 为开启；
+   项目没加载出来时按「已关闭」展示，避免空值被读成开启。
+   里程碑临期 / 逾期共用一个开关，文案上合并成一行 */
+interface RuleRow {
+  label: string
+  value: string
+  off: boolean
+}
+
+const rules = computed<RuleRow[]>(() => {
+  const item = props.project
+  const milestoneOn = item?.reminder_milestone_deadline_enabled === 1
+  const staleOn = item?.reminder_stale_task_enabled === 1
+  const overdueOn = item?.reminder_overdue_task_enabled === 1
+  const manyChangesOn = item?.reminder_many_changes_enabled === 1
+  const aiFailedOn = item?.reminder_ai_failed_enabled === 1
+  const reviewFailedOn = item?.review_failed_reminder_enabled === 1
+
+  return [
+    {
+      label: '里程碑临期 / 逾期',
+      value: milestoneOn ? `提前 ${item?.milestone_reminder_days ?? '—'} 天` : '已关闭',
+      off: !milestoneOn,
+    },
+    {
+      label: '任务未更新',
+      value: staleOn ? `${item?.task_stale_days ?? '—'} 个工作日` : '已关闭',
+      off: !staleOn,
+    },
+    {
+      label: '任务逾期',
+      value: overdueOn ? '目标日期过后提醒' : '已关闭',
+      off: !overdueOn,
+    },
+    {
+      label: '未提交变更',
+      value: manyChangesOn ? '超过 10 处变更' : '已关闭',
+      off: !manyChangesOn,
+    },
+    {
+      label: 'AI 评估不可用',
+      value: aiFailedOn ? '评估失败即提醒' : '已关闭',
+      off: !aiFailedOn,
+    },
+    {
+      label: '审查失败',
+      value: reviewFailedOn ? '首次失败即提醒' : '已关闭',
+      off: !reviewFailedOn,
+    },
+  ]
+})
 
 /* ---------- 勾选 ---------- */
 /* 用 Set 存 id：同一行只可能被选一次，批量接口按 id 处理。

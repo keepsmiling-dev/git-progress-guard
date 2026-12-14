@@ -20,13 +20,36 @@
         </header>
 
         <div class="card-body">
-          <ScheduleConfigFields
-            v-model:enabled="scheduleEnabled"
-            v-model:frequency="frequency"
-            v-model:time="runTime"
-            :custom="customCron"
-            :timezone="timezone"
-          />
+          <!-- 项目时区在这里可编辑；ScheduleConfigFields 只读展示同一个值，
+               避免同一字段在两处提交。保存时并入父级的 PUT 请求 -->
+          <div class="schedule-fields">
+            <div class="field">
+              <label class="field-label" for="settings-timezone">项目时区</label>
+              <input
+                id="settings-timezone"
+                v-model="timezone"
+                class="field-control"
+                type="text"
+                list="settings-timezone-options"
+                placeholder="Asia/Shanghai"
+                autocomplete="off"
+              />
+              <datalist id="settings-timezone-options">
+                <option v-for="zone in COMMON_TIMEZONES" :key="zone" :value="zone"></option>
+              </datalist>
+              <div class="field-hint" :class="{ 'field-hint--error': !timezoneValid }">
+                {{ timezoneValid ? formatTimezone(timezone.trim()) : '不是合法的 IANA 时区名' }}
+              </div>
+            </div>
+
+            <ScheduleConfigFields
+              v-model:enabled="scheduleEnabled"
+              v-model:frequency="frequency"
+              v-model:time="runTime"
+              :custom="customCron"
+              :timezone="timezone"
+            />
+          </div>
         </div>
       </section>
 
@@ -79,6 +102,48 @@
             </div>
             <van-switch v-model="reviewFailedReminder" />
           </div>
+
+          <!-- 提醒规则单项开关（FR-07）。每个开关只管对应规则，
+               关掉后下一次审查不再生成该提醒，已有待处理会被自动关闭 -->
+          <div class="field field--switch">
+            <div class="field-text">
+              <div class="field-label">里程碑临期 / 逾期</div>
+              <div class="field-hint">关掉后不再生成里程碑相关提醒</div>
+            </div>
+            <van-switch v-model="reminderMilestoneDeadline" />
+          </div>
+
+          <div class="field field--switch">
+            <div class="field-text">
+              <div class="field-label">任务停滞提醒</div>
+              <div class="field-hint">关掉后不再提示长时间未更新的进行中任务</div>
+            </div>
+            <van-switch v-model="reminderStaleTask" />
+          </div>
+
+          <div class="field field--switch">
+            <div class="field-text">
+              <div class="field-label">任务逾期提醒</div>
+              <div class="field-hint">关掉后不再提示超过目标日期的任务</div>
+            </div>
+            <van-switch v-model="reminderOverdueTask" />
+          </div>
+
+          <div class="field field--switch">
+            <div class="field-text">
+              <div class="field-label">未提交变更提醒</div>
+              <div class="field-hint">关掉后工作区变更再多也不生成提醒</div>
+            </div>
+            <van-switch v-model="reminderManyChanges" />
+          </div>
+
+          <div class="field field--switch">
+            <div class="field-text">
+              <div class="field-label">AI 评估不可用提醒</div>
+              <div class="field-hint">关掉后 AI 评估失败只记进审查历史</div>
+            </div>
+            <van-switch v-model="reminderAiFailed" />
+          </div>
         </div>
       </section>
     </div>
@@ -108,11 +173,7 @@
           <div class="field">
             <label class="field-label" for="settings-retention">保留期限</label>
             <select id="settings-retention" v-model.number="retentionDays" class="field-control">
-              <option
-                v-for="option in retentionOptions"
-                :key="option.value"
-                :value="option.value"
-              >
+              <option v-for="option in retentionOptions" :key="option.value" :value="option.value">
                 {{ option.label }}
               </option>
             </select>
@@ -145,13 +206,17 @@ import 'vant/es/switch/style/index'
 import AiDataScopeFields from '@/components/data-scope/AiDataScopeFields.vue'
 import ScheduleConfigFields from '@/components/schedule/ScheduleConfigFields.vue'
 import type { AiDataScope } from '@/api/dataScope'
-import type { FrequencyKey } from '@/utils/cron'
+import { COMMON_TIMEZONES, formatTimezone, isValidTimezone, type FrequencyKey } from '@/utils/cron'
 
 defineProps<{
-  /* 定时审查的只读配置：自定义 cron 与项目时区由页面加载后传下来 */
+  /* 定时审查的只读配置：自定义 cron 由页面加载后传下来 */
   customCron: string
-  timezone: string
 }>()
+
+/* 项目时区可编辑：父级持有真相，保存时并入现有 PUT */
+const timezone = defineModel<string>('timezone', { required: true })
+
+const timezoneValid = computed(() => isValidTimezone(timezone.value))
 
 /* 可编辑字段都走具名 v-model：父级持有真相（保存按钮在父级标题栏里），
    这里改的是同一份状态，不另存一份 */
@@ -163,6 +228,14 @@ const milestoneReminderDays = defineModel<number | string>('milestoneReminderDay
 })
 const taskStaleDays = defineModel<number | string>('taskStaleDays', { required: true })
 const reviewFailedReminder = defineModel<boolean>('reviewFailedReminder', { required: true })
+/* 提醒规则单项开关（FR-07）。boolean 进、父级保存时转 0 / 1 */
+const reminderMilestoneDeadline = defineModel<boolean>('reminderMilestoneDeadline', {
+  required: true,
+})
+const reminderStaleTask = defineModel<boolean>('reminderStaleTask', { required: true })
+const reminderOverdueTask = defineModel<boolean>('reminderOverdueTask', { required: true })
+const reminderManyChanges = defineModel<boolean>('reminderManyChanges', { required: true })
+const reminderAiFailed = defineModel<boolean>('reminderAiFailed', { required: true })
 const aiDataScope = defineModel<AiDataScope>('aiDataScope', { required: true })
 /* 历史保留天数：0 是「永久」；父级负责读写 projects.retention_days */
 const retentionDays = defineModel<number>('retentionDays', { required: true })
@@ -304,6 +377,14 @@ const retentionOptions = computed(() => {
   padding: 0;
 }
 
+/* 时区字段和 ScheduleConfigFields 共用一个直接子元素，
+   两者之间留 16px，和卡片内其他字段组的间距一致 */
+.schedule-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 /* AI 数据范围的字段同样在子组件里（components/data-scope/AiDataScopeFields）。
    理由同上：外层 .card-body > * 那层 16px 由组件自己的 spacing 给过，
    这里收掉，卡片外观和抽出去之前完全一致 */
@@ -359,6 +440,11 @@ const retentionOptions = computed(() => {
   font-size: 12px;
   /* 说明可能比较长，允许换行，不截断 */
   color: $color-text-secondary;
+
+  /* 时区非法时借用同一个提示位，只换颜色 */
+  &--error {
+    color: $color-danger;
+  }
 }
 
 /* ---------- 控件 ---------- */

@@ -32,6 +32,16 @@
                （审查历史列表）。项目 id 从地址里带过去，目标页面自己会再拉一遍数据。
                「删除项目」是这一页里唯一的破坏性操作，用红色区分；
                点开之后还要输入项目名才放行（见下面的 BaseDialog） -->
+          <!-- 编辑项目：名称 / 路径 / 分支 / 时区 / 说明。
+               外部项目不显示本地路径输入（见 ProjectEditModal） -->
+          <button
+            type="button"
+            class="btn btn--ghost"
+            :disabled="project === null"
+            @click="editDialogVisible = true"
+          >
+            编辑项目
+          </button>
           <button type="button" class="btn btn--ghost" @click="goPlan">编辑计划</button>
           <button type="button" class="btn btn--primary" @click="goReport">查看审查报告</button>
           <button
@@ -170,6 +180,15 @@
          确认按钮在名字对上之前一直禁用。
          外壳（遮罩、标题、底栏、手机端底部弹出）来自 BaseDialog，
          和其他页面的弹窗保持同一套 -->
+    <!-- 编辑项目。v-if 保证每次打开都是最新的一份表单，
+         项目被删 / 还没加载完时不会挂一个没有数据的弹窗 -->
+    <ProjectEditModal
+      v-if="project !== null"
+      v-model="editDialogVisible"
+      :project="project"
+      @saved="handleProjectSaved"
+    />
+
     <BaseDialog v-model="deleteDialogVisible" title="删除项目">
       <p class="delete-message">
         删除后，该项目的任务、里程碑、快照、审查报告、提醒和纠错记录都会一起删除，且无法恢复。
@@ -228,6 +247,7 @@ import GitTab from '@/components/DetailTabs/GitTab.vue'
 import ReportTab from '@/components/DetailTabs/ReportTab.vue'
 import { deleteProject, getProjects, updateProject, type Project } from '@/api/projects'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import ProjectEditModal from '@/components/project/ProjectEditModal.vue'
 import { showToast } from '@/utils/toast'
 import { getProjectStats, type ProjectStats } from '@/api/stats'
 import { getMilestones, type Milestone } from '@/api/milestones'
@@ -453,6 +473,26 @@ async function handleToggleEnabled(value: boolean | string | number): Promise<vo
   } finally {
     enabledUpdating.value = false
   }
+}
+
+/* ---------- 编辑项目 ---------- */
+/* 弹窗保存成功后，本页的 project 和 store 里的列表一起换：
+   侧栏、设置页读的是 store，只改本页的话离开再回来会看到旧值 */
+const editDialogVisible = ref(false)
+
+function handleProjectSaved(updated: Project): void {
+  const previous = project.value
+  const scheduleChanged =
+    previous !== null &&
+    (updated.branch !== previous.branch || updated.timezone !== previous.timezone)
+
+  project.value = updated
+  projectStore.updateProjectInList(updated)
+
+  showToast({
+    message: scheduleChanged ? '已保存，定时计划已按新配置生效' : '项目信息已保存',
+    className: 'detail-toast',
+  })
 }
 
 /* ---------- 删除项目 ---------- */

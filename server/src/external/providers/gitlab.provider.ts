@@ -1,5 +1,6 @@
 import { fetchJson, type ApiResult } from '../http'
 import type {
+  BranchCheckResult,
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
@@ -118,6 +119,26 @@ export class GitlabProvider implements IExternalProvider {
          和 private 归到一起，不能算公开仓库 */
       private: payload.visibility === 'private' || payload.visibility === 'internal',
     }
+  }
+
+  /* GET /projects/:id/repository/branches/:branch：存在回 200，
+     不存在回 404。项目路径整串编码（见 checkRepo），分支名单独编码 */
+  async branchExists(owner: string, repo: string, branch: string): Promise<BranchCheckResult> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+    const cleanBranch = branch.trim()
+
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo) || !cleanBranch) {
+      return { ok: false, error: '仓库或分支参数不合法', status: 400 }
+    }
+
+    const projectPath = encodeURIComponent(`${cleanOwner}/${cleanRepo}`)
+    const result = await this.get(
+      `/projects/${projectPath}/repository/branches/${encodeURIComponent(cleanBranch)}`,
+    )
+    if (result.ok) return { ok: true, exists: true }
+    if (result.status === 404) return { ok: true, exists: false }
+    return { ok: false, error: result.error, status: result.status }
   }
 
   /* 拉最近 limit 个 MR：GET /projects/:id/merge_requests。

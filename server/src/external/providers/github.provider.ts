@@ -1,5 +1,6 @@
 import { fetchJson, type ApiResult } from '../http'
 import type {
+  BranchCheckResult,
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
@@ -116,6 +117,28 @@ export class GithubProvider implements IExternalProvider {
       recent_push: toIsoOrNull(payload.pushed_at),
       private: payload.private === true,
     }
+  }
+
+  /* GET /repos/{owner}/{repo}/branches/{branch}：分支存在回 200，
+     不存在回 404。分支名含 `/` 时必须整段编码（feature/x → feature%2Fx），
+     否则请求会打到另一个路由。404 也可能是 Token 失去仓库权限，
+     平台不区分这两种情况，调用方按「分支不存在」提示 */
+  async branchExists(owner: string, repo: string, branch: string): Promise<BranchCheckResult> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+    const cleanBranch = branch.trim()
+
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo) || !cleanBranch) {
+      return { ok: false, error: '仓库或分支参数不合法', status: 400 }
+    }
+
+    const result = await this.get(
+      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
+        `/branches/${encodeURIComponent(cleanBranch)}`,
+    )
+    if (result.ok) return { ok: true, exists: true }
+    if (result.status === 404) return { ok: true, exists: false }
+    return { ok: false, error: result.error, status: result.status }
   }
 
   /* 拉最近 limit 个 PR：GET /repos/{owner}/{repo}/pulls，

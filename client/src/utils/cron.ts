@@ -20,6 +20,36 @@ export type FrequencyKey = FrequencyValue | 'custom'
    的兜底值保持一致 */
 export const DEFAULT_CRON_EXPRESSION = '0 9 * * 1-5'
 
+/* 项目时区的默认值，和 projects.timezone 的建表默认值一致。
+   添加项目、编辑项目、设置页三处共用，不各自写 'Asia/Shanghai' */
+export const DEFAULT_TIMEZONE = 'Asia/Shanghai'
+
+/* 常用时区下拉的候选。用户仍然可以手填其他 IANA 时区名，
+   这里只是省去记名字的成本；不引入第三方时区库 */
+export const COMMON_TIMEZONES = [
+  'Asia/Shanghai',
+  'Asia/Tokyo',
+  'Asia/Singapore',
+  'Europe/London',
+  'Europe/Berlin',
+  'America/New_York',
+  'America/Los_Angeles',
+  'UTC',
+] as const
+
+/* 用 Intl 预校验 IANA 时区名：非法值（如 Asia/Shanghia）会抛 RangeError。
+   和后端 server/src/routes/projects.ts 的 isValidTimezone 同一口径 */
+export function isValidTimezone(value: string): boolean {
+  const zone = value.trim()
+  if (!zone) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    return true
+  } catch {
+    return false
+  }
+}
+
 /* 拆出来的日期部分。frequency 一定是 FREQUENCIES 里的一档，
    拆不出来的形状由调用方按「自定义」处理 */
 export interface ParsedCron {
@@ -131,8 +161,8 @@ export function formatTimezone(zone: string): string {
     const [, sign, hours = '00', minutes = '00'] = match
     return `${zone} · UTC${sign}${hours.padStart(2, '0')}:${minutes}`
   } catch {
-    /* 时区名非法时 Intl 直接抛 RangeError。原样显示，
-       不把整页拖垮——这一项本来也不允许在界面上修改 */
+    /* 时区名非法时 Intl 直接抛 RangeError。原样显示，不把整页拖垮。
+       保存前由 isValidTimezone 拦下，这里只负责展示 */
     return zone
   }
 }

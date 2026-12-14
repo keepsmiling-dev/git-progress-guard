@@ -136,6 +136,11 @@ describe('全新初始化', () => {
       milestone_reminder_days: number
       task_stale_days: number
       review_failed_reminder_enabled: number
+      reminder_milestone_deadline_enabled: number
+      reminder_stale_task_enabled: number
+      reminder_overdue_task_enabled: number
+      reminder_many_changes_enabled: number
+      reminder_ai_failed_enabled: number
       external_platform: string | null
       repo_owner: string | null
       repo_name: string | null
@@ -152,6 +157,12 @@ describe('全新初始化', () => {
     expect(row.milestone_reminder_days).toBe(7)
     expect(row.task_stale_days).toBe(5)
     expect(row.review_failed_reminder_enabled).toBe(1)
+    /* 提醒规则单项开关默认全开，升级不改变现有行为 */
+    expect(row.reminder_milestone_deadline_enabled).toBe(1)
+    expect(row.reminder_stale_task_enabled).toBe(1)
+    expect(row.reminder_overdue_task_enabled).toBe(1)
+    expect(row.reminder_many_changes_enabled).toBe(1)
+    expect(row.reminder_ai_failed_enabled).toBe(1)
     expect(row.external_platform).toBeNull()
     expect(row.repo_owner).toBeNull()
     expect(row.repo_name).toBeNull()
@@ -350,6 +361,11 @@ describe('老库迁移', () => {
         'milestone_reminder_days',
         'task_stale_days',
         'review_failed_reminder_enabled',
+        'reminder_milestone_deadline_enabled',
+        'reminder_stale_task_enabled',
+        'reminder_overdue_task_enabled',
+        'reminder_many_changes_enabled',
+        'reminder_ai_failed_enabled',
         'external_platform',
         'repo_owner',
         'repo_name',

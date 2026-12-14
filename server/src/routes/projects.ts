@@ -6,6 +6,7 @@ import { db } from '../db'
 import type { Platform } from '../external/types'
 import { getProvider } from '../external/providers/factory'
 import { getGitDashboardData } from '../git/collector'
+import { checkRepo, type CheckResult } from '../git/repoCheck'
 import { initScheduler, isProjectReviewing, removeScheduledProject } from '../jobs/scheduler'
 import { decryptToken } from '../utils/crypto'
 import { toSnapshotResponse } from '../utils/response'
@@ -30,6 +31,13 @@ export interface Project {
   milestone_reminder_days: number
   task_stale_days: number
   review_failed_reminder_enabled: number
+  /* 提醒规则单项开关（FR-07，2026-12-11 加）：1 生成、0 关闭，默认 1。
+     里程碑临期 / 逾期共用一个开关（同一规则族） */
+  reminder_milestone_deadline_enabled: number
+  reminder_stale_task_enabled: number
+  reminder_overdue_task_enabled: number
+  reminder_many_changes_enabled: number
+  reminder_ai_failed_enabled: number
   /* 历史保留天数（2026-12-08 加）。0 = 永久保留；新建项目默认 90。
      老库升级时补列默认 0，不会静默删历史；见 db.ts 的迁移注释 */
   retention_days: number
@@ -55,6 +63,9 @@ const router = Router()
 // sql预编译语句对象
 const selectAll = db.prepare('SELECT * FROM projects ORDER BY id ASC')
 const selectById = db.prepare('SELECT * FROM projects WHERE id = ?')
+/* 路径唯一性预检：UPDATE 撞唯一索引也能拦住，但那要等执行到 SQL。
+   先查一次能给出更干净的 400，而且不必先跑 git 检查 */
+const selectIdByRepoPath = db.prepare('SELECT id FROM projects WHERE repo_path = ?')
 /* 只删 projects 这一行：milestones / tasks / snapshots / reviews /
    corrections / reminders / project_integrations 都是 ON DELETE CASCADE
    （见 db.ts 建表），连接上已开 foreign_keys，级联由 SQLite 完成 */
@@ -126,6 +137,12 @@ router.post('/', (req, res) => {
      toNullableText 把空串和只有空白的都归到 null，所以 ?? 两边一起兜住 */
   const branch = toNullableText(body.branch) ?? 'main'
   const timezone = toNullableText(body.timezone) ?? 'Asia/Shanghai'
+  /* 时区名最终交给 node-cron，非法值只会在调度器里报错并跳过这个项目。
+     和 PUT 同一道校验，拦在落库之前 */
+  if (!isValidTimezone(timezone)) {
+    badRequest(res, 'timezone 不是合法的 IANA 时区名', 'timezone')
+    return
+  }
   const description = toNullableText(body.description)
 
   /* 外部托管平台的绑定（FR-13）。三个字段要么都给、要么都不给：
@@ -464,7 +481,15 @@ function isRetentionDays(value: unknown): value is number {
    enabled 也在里面：调度器只注册 `enabled = 1 AND auto_review_enabled = 1`
    的项目（jobs/scheduler.ts 的 selectScheduledProjects），停用后重载一次
    就会把这个项目从调度器里摘掉，重新启用时再挂回去。 */
-const SCHEDULE_COLUMNS = ['enabled', 'auto_review_enabled', 'cron_expression', 'timezone'] as const
+const SCHEDULE_COLUMNS = [
+  'enabled',
+  'auto_review_enabled',
+  'cron_expression',
+  'timezone',
+  /* 仓库路径变了也要重载：下一次定时审查必须去读新路径。
+     任务里读的是库里的最新行，重载是双保险，也让日志能说明配置已生效 */
+  'repo_path',
+] as const
 
 /* AI 数据范围（FR-10）。api_mode 用英文枚举存（铁律 10），界面映射中文；
    四个 share_* 是 0 / 1，和 auto_review_enabled 同一套校验 */
@@ -476,8 +501,18 @@ const DATA_SCOPE_COLUMNS = [
   'share_remote_status',
 ] as const
 
+/* 提醒规则单项开关（FR-07）。全是 0 / 1，默认 1；改它们不影响调度器，
+   下一次审查同步提醒时按新开关过滤（utils/reminders.ts 的 computeRisks） */
+const REMINDER_SWITCH_COLUMNS = [
+  'reminder_milestone_deadline_enabled',
+  'reminder_stale_task_enabled',
+  'reminder_overdue_task_enabled',
+  'reminder_many_changes_enabled',
+  'reminder_ai_failed_enabled',
+] as const
+
 // PUT /api/projects/:id
-router.put('/:id', (req, res) => {
+router.put('/:id', async (req, res) => {
   const id = parseId(req.params.id)
   if (id === null) {
     res.status(404).json({ error: '项目不存在' })
@@ -516,6 +551,43 @@ router.put('/:id', (req, res) => {
       badRequest(res, 'repo_path 不能为空', 'repo_path')
       return
     }
+
+    /* 路径真的变了才做检查：只改名字时重复校验一遍原路径，
+       会在仓库临时不可读时挡住一次本来合理的保存。
+       外部项目的 repo_path 是 owner/repo 绑定标识，不按本地路径检查 */
+    if (existing.external_platform === null && repoPath !== existing.repo_path) {
+      const conflict = selectIdByRepoPath.get(repoPath) as { id: number } | undefined
+      if (conflict && conflict.id !== id) {
+        badRequest(res, 'repoPath 已存在', 'repo_path')
+        return
+      }
+
+      /* 和 POST /api/projects/check 复用同一套检查：路径存在、是工作区、
+         观察分支在新仓库里也存在。本地项目分支不可改，用 existing.branch
+         去核对——否则换到一个没有该分支的仓库，定时采集直接失败 */
+      let result: CheckResult
+      try {
+        result = await checkRepo(repoPath, existing.branch)
+      } catch (err) {
+        console.error('PUT /api/projects/:id repo check failed:', err)
+        res.status(500).json({ error: '检查仓库失败' })
+        return
+      }
+
+      if (!result.pathAccessible) {
+        badRequest(res, `路径不存在或无法访问：${repoPath}`, 'repo_path')
+        return
+      }
+      if (!result.isGitRepo) {
+        badRequest(res, `不是有效的 Git 仓库：${repoPath}`, 'repo_path')
+        return
+      }
+      if (!result.branchExists) {
+        badRequest(res, `新路径下不存在观察分支 ${existing.branch}，请确认仓库和分支`, 'repo_path')
+        return
+      }
+    }
+
     patch.repo_path = repoPath
   }
 
@@ -528,6 +600,81 @@ router.put('/:id', (req, res) => {
       badRequest(res, 'branch 不能为空', 'branch')
       return
     }
+    /* 本地项目的分支不允许改：旧快照属于原分支，新快照换一个分支后
+       两次之间的 diff 会把「另一套代码树」当成大面积删除 / 新增，
+       AI 会据此误判进度；而且本地采集只读，不能 checkout 到新分支
+       （铁律 5）。外部平台走 API 拉 PR，与本地工作区无关，允许修改 */
+    if (existing.external_platform === null && branch !== existing.branch) {
+      badRequest(res, '本地项目不支持修改观察分支，请新建项目。', 'branch')
+      return
+    }
+
+    /* 外部平台允许改分支，但必须先确认远端真的有这个分支。
+       否则保存成功后，下一次审查拉 PR 时才会失败，用户以为配置没问题。
+       和 /pr-trends 一样从账号级授权里取 Token，不解密到响应 /
+       日志（铁律 8） */
+    if (existing.external_platform !== null && branch !== existing.branch) {
+      const platform = existing.external_platform
+      if (!isExternalPlatform(platform)) {
+        badRequest(res, `不支持的外部平台：${platform}`, 'platform')
+        return
+      }
+
+      const owner = existing.repo_owner?.trim() ?? ''
+      const repo = existing.repo_name?.trim() ?? ''
+      if (!owner || !repo) {
+        badRequest(res, '外部仓库绑定信息不完整，请重新添加项目', 'repo_path')
+        return
+      }
+
+      const credential = selectCredentialToken.get(platform) as CredentialTokenRow | undefined
+      if (!credential) {
+        badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+        return
+      }
+
+      let accessToken: string
+      try {
+        accessToken = decryptToken(credential.access_token_encrypted)
+      } catch (err) {
+        /* 原因只写日志：错误信息里可能带密文片段（同 check-remote） */
+        console.error(
+          'PUT /api/projects/:id failed to decrypt credential:',
+          err instanceof Error ? err.message : err,
+        )
+        res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
+        return
+      }
+
+      try {
+        const provider = getProvider(platform, accessToken)
+        const check = await provider.branchExists(owner, repo, branch)
+        if (!check.ok) {
+          /* status 0 是超时 / 网络失败（http.ts 的统一口径），
+             401 / 403 是授权问题，其余保留协议原因 */
+          const message =
+            check.status === 0
+              ? '校验远端分支失败，请检查网络'
+              : check.status === 401 || check.status === 403
+                ? '校验远端分支失败，请检查平台授权'
+                : `校验远端分支失败：${check.error}`
+          badRequest(res, message, 'branch')
+          return
+        }
+        if (!check.exists) {
+          badRequest(res, '该分支在远端不存在，请检查', 'branch')
+          return
+        }
+      } catch (err) {
+        console.error(
+          'PUT /api/projects/:id remote branch check failed:',
+          err instanceof Error ? err.message : err,
+        )
+        res.status(500).json({ error: '校验远端分支失败，请稍后重试' })
+        return
+      }
+    }
+
     patch.branch = branch
   }
 
@@ -620,6 +767,18 @@ router.put('/:id', (req, res) => {
     patch.review_failed_reminder_enabled = enabled
   }
 
+  /* 提醒规则单项开关。和上面的采集失败开关同一套校验；关掉后
+     下一次同步不再生成该规则的风险，已有的 pending 行会被自动关闭 */
+  for (const column of REMINDER_SWITCH_COLUMNS) {
+    const value = body[column]
+    if (value === undefined) continue
+    if (value !== 0 && value !== 1) {
+      badRequest(res, `${column} 只能是 0 或 1`, column)
+      return
+    }
+    patch[column] = value
+  }
+
   /* 历史保留天数（2026-12-08）。0 表示永久保留、不自动清理；
      其余为正整数，上限 3650。清理任务每天读一次这个值，
      改完不用重载任何定时器 */
@@ -686,9 +845,9 @@ router.put('/:id', (req, res) => {
     return
   }
 
-  /* 定时配置变了才重载。重载会先停掉所有旧任务再按库里的最新配置注册：
-     只改名字却重启一遍定时器，会在日志里留下一次毫无意义的注册记录，
-     也平白多一次「旧任务刚停、新任务还没注册」的窗口 */
+  /* 定时配置或仓库路径变了才重载。重载会先停掉所有旧任务再按库里的
+     最新配置注册：只改名字却重启一遍定时器，会在日志里留下一次毫无意义
+     的注册记录，也平白多一次「旧任务刚停、新任务还没注册」的窗口 */
   const scheduleChanged = SCHEDULE_COLUMNS.some(
     (column) => patch[column] !== undefined && patch[column] !== existing[column],
   )
@@ -705,7 +864,8 @@ router.put('/:id', (req, res) => {
           `enabled=${updated.enabled}, ` +
           `auto_review_enabled=${updated.auto_review_enabled}, ` +
           `cron_expression=${updated.cron_expression ?? 'NULL'}, ` +
-          `timezone=${updated.timezone}，调度器已重载`,
+          `timezone=${updated.timezone}, ` +
+          `repo_path=${updated.repo_path}，调度器已重载`,
       )
     } catch (err) {
       console.error('[Projects] 调度器重载失败，重启后端后配置才会生效:', err)

@@ -102,11 +102,21 @@ export interface RepoInfo {
 
 export type RepoCheckResult = ({ ok: true } & RepoInfo) | { ok: false; error: string }
 
+/* 远端分支是否存在（修改外部项目的观察分支前调用）。
+   ok = false 表示「没查成」——网络、超时、授权、响应格式；
+   ok = true 且 exists = false 才是「远端确实没有这个分支」。
+   两者必须分开：前者要提示检查网络 / 授权，后者要提示分支写错了。 */
+export type BranchCheckResult =
+  { ok: true; exists: boolean } | { ok: false; error: string; status: number }
+
 export interface IExternalProvider {
   // 返回详细结果而不是简单的 boolean
   testConnection(): Promise<ConnectionResult>
   // 探一次仓库：存在吗、有权限吗、默认分支是什么（不落库）
   checkRepo(owner: string, repo: string): Promise<RepoCheckResult>
+  /* 检查远端分支是否存在。修改外部项目的观察分支前必须调用，
+     避免保存一个远端不存在的分支，让后续审查直接失败。 */
+  branchExists(owner: string, repo: string, branch: string): Promise<BranchCheckResult>
   /* 拉最近 limit 个 PR（按更新时间倒序）。owner / repo 是仓库坐标，
      适配器不接受「自己记住仓库」的构造方式：同一个 Token 下的项目可以有
      任意多个仓库，把仓库绑进实例会让「一次审查一个仓库」这件事说不清。

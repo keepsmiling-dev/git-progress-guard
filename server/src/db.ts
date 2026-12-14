@@ -104,6 +104,20 @@ function applySchema(db: Database.Database): void {
     milestone_reminder_days INTEGER NOT NULL DEFAULT 7,
     task_stale_days INTEGER NOT NULL DEFAULT 5,
     review_failed_reminder_enabled INTEGER NOT NULL DEFAULT 1,
+    /* 提醒规则单项开关（2026-12-11 加，FR-07）。1 = 生成该规则提醒，
+       0 = 不生成。全部默认 1，老库补列也默认 1，升级不改变现有行为。
+       规则族划分：
+       - reminder_milestone_deadline_enabled：里程碑临期 + 逾期（同一规则族）
+       - reminder_stale_task_enabled：任务停滞
+       - reminder_overdue_task_enabled：任务逾期
+       - reminder_many_changes_enabled：未提交变更过多
+       - reminder_ai_failed_enabled：AI 评估不可用
+       review_failed_reminder_enabled 仍然只控制采集失败（语义不变） */
+    reminder_milestone_deadline_enabled INTEGER NOT NULL DEFAULT 1,
+    reminder_stale_task_enabled INTEGER NOT NULL DEFAULT 1,
+    reminder_overdue_task_enabled INTEGER NOT NULL DEFAULT 1,
+    reminder_many_changes_enabled INTEGER NOT NULL DEFAULT 1,
+    reminder_ai_failed_enabled INTEGER NOT NULL DEFAULT 1,
     /* 历史清理保留天数（2026-12-08 加）。0 表示永久保留、不自动清理；
        新建项目默认 90 天。老库由 projectColumnMigrations 补列，默认 0——
        升级不能静默删掉用户的历史。清理只删 snapshots，reviews / corrections
@@ -552,6 +566,13 @@ function migrateColumns(db: Database.Database): void {
       name: 'review_failed_reminder_enabled',
       definition: 'INTEGER NOT NULL DEFAULT 1',
     },
+    /* 提醒规则单项开关，2026-12-11 加（FR-07）。默认 1，老库升级后
+       所有规则照旧生成；关闭由用户在设置页显式操作 */
+    { name: 'reminder_milestone_deadline_enabled', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'reminder_stale_task_enabled', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'reminder_overdue_task_enabled', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'reminder_many_changes_enabled', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'reminder_ai_failed_enabled', definition: 'INTEGER NOT NULL DEFAULT 1' },
     /* 历史保留天数，2026-12-08 加。这里给老库补列时默认 0（永久保留），
        和上面 CREATE TABLE 的 DEFAULT 90 故意不同：
        CREATE 只作用于新库 / 新表；老库升级时 ALTER 补出来的默认值会写进

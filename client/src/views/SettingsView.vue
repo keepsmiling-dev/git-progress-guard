@@ -78,10 +78,15 @@
       v-model:frequency="frequency"
       v-model:run-time="runTime"
       :custom-cron="customCron"
-      :timezone="timezone"
+      v-model:timezone="timezone"
       v-model:milestone-reminder-days="milestoneReminderDays"
       v-model:task-stale-days="taskStaleDays"
       v-model:review-failed-reminder="reviewFailedReminder"
+      v-model:reminder-milestone-deadline="reminderMilestoneDeadline"
+      v-model:reminder-stale-task="reminderStaleTask"
+      v-model:reminder-overdue-task="reminderOverdueTask"
+      v-model:reminder-many-changes="reminderManyChanges"
+      v-model:reminder-ai-failed="reminderAiFailed"
       v-model:retention-days="retentionDays"
       v-model:ai-data-scope="aiDataScope"
     />
@@ -106,7 +111,13 @@ import {
 import GeneralSettingsTab from '@/components/settings/GeneralSettingsTab.vue'
 import PlatformSettingsTab from '@/components/settings/PlatformSettingsTab.vue'
 import { useProjectStore } from '@/stores/project'
-import { buildCron, toFormState, type FrequencyKey } from '@/utils/cron'
+import {
+  buildCron,
+  DEFAULT_TIMEZONE,
+  isValidTimezone,
+  toFormState,
+  type FrequencyKey,
+} from '@/utils/cron'
 
 /* ---------- Tab ---------- */
 /* Tab 名用英文标识符存、中文放 label，界面只展示 label
@@ -201,6 +212,12 @@ function applyExpression(value: string | null): void {
 const milestoneReminderDays = ref<number | string>(7)
 const taskStaleDays = ref<number | string>(5)
 const reviewFailedReminder = ref(true)
+/* 提醒规则单项开关（FR-07）。库里是 0 / 1，界面用 boolean */
+const reminderMilestoneDeadline = ref(true)
+const reminderStaleTask = ref(true)
+const reminderOverdueTask = ref(true)
+const reminderManyChanges = ref(true)
+const reminderAiFailed = ref(true)
 /* 历史保留天数：0 = 永久。老项目升级后是 0，新项目后端写 90 */
 const retentionDays = ref<number>(0)
 
@@ -240,7 +257,8 @@ async function load(): Promise<void> {
     }
 
     projectName.value = found.name
-    timezone.value = found.timezone
+    /* 时区列理论上有默认值；读不到时退回默认，不让输入框空着 */
+    timezone.value = found.timezone || DEFAULT_TIMEZONE
     /* 0 / 1 → boolean。只认 1，其余（0、NULL）都当关 */
     scheduleEnabled.value = found.auto_review_enabled === 1
     applyExpression(found.cron_expression)
@@ -249,6 +267,11 @@ async function load(): Promise<void> {
     milestoneReminderDays.value = found.milestone_reminder_days ?? 7
     taskStaleDays.value = found.task_stale_days ?? 5
     reviewFailedReminder.value = found.review_failed_reminder_enabled !== 0
+    reminderMilestoneDeadline.value = found.reminder_milestone_deadline_enabled !== 0
+    reminderStaleTask.value = found.reminder_stale_task_enabled !== 0
+    reminderOverdueTask.value = found.reminder_overdue_task_enabled !== 0
+    reminderManyChanges.value = found.reminder_many_changes_enabled !== 0
+    reminderAiFailed.value = found.reminder_ai_failed_enabled !== 0
     /* 老项目是 0（永久），新项目是 90；读不到时也按 0 兜底，
        不能默认成 90——那等于替用户开启清理 */
     retentionDays.value = found.retention_days ?? 0
@@ -288,16 +311,29 @@ async function handleSave(): Promise<void> {
     return
   }
 
+  const timezoneValue = timezone.value.trim()
+  if (!isValidTimezone(timezoneValue)) {
+    saveError.value = '项目时区不是合法的 IANA 时区名'
+    return
+  }
+
+  const previousTimezone = timezone.value
   saving.value = true
   try {
     /* 只发改动的两栏。后端收到定时字段会重载调度器，
-       下一次触发就用新的 cron */
+       下一次触发就用新的 cron / 时区 */
     const updated = await updateProject(projectId.value, {
       auto_review_enabled: scheduleEnabled.value ? 1 : 0,
       cron_expression: expression,
+      timezone: timezoneValue,
       milestone_reminder_days: milestoneDays,
       task_stale_days: staleDays,
       review_failed_reminder_enabled: reviewFailedReminder.value ? 1 : 0,
+      reminder_milestone_deadline_enabled: reminderMilestoneDeadline.value ? 1 : 0,
+      reminder_stale_task_enabled: reminderStaleTask.value ? 1 : 0,
+      reminder_overdue_task_enabled: reminderOverdueTask.value ? 1 : 0,
+      reminder_many_changes_enabled: reminderManyChanges.value ? 1 : 0,
+      reminder_ai_failed_enabled: reminderAiFailed.value ? 1 : 0,
       retention_days: retentionDays.value,
       /* 数据范围和其余项目配置一次提交：两次请求会出现
          「前一半存了、后一半失败」的半保存状态 */
@@ -308,12 +344,20 @@ async function handleSave(): Promise<void> {
        避免界面上显示的和库里存的不一致 */
     scheduleEnabled.value = updated.auto_review_enabled === 1
     applyExpression(updated.cron_expression)
+    timezone.value = updated.timezone || DEFAULT_TIMEZONE
     milestoneReminderDays.value = updated.milestone_reminder_days ?? 7
     taskStaleDays.value = updated.task_stale_days ?? 5
     reviewFailedReminder.value = updated.review_failed_reminder_enabled !== 0
+    reminderMilestoneDeadline.value = updated.reminder_milestone_deadline_enabled !== 0
+    reminderStaleTask.value = updated.reminder_stale_task_enabled !== 0
+    reminderOverdueTask.value = updated.reminder_overdue_task_enabled !== 0
+    reminderManyChanges.value = updated.reminder_many_changes_enabled !== 0
+    reminderAiFailed.value = updated.reminder_ai_failed_enabled !== 0
     retentionDays.value = updated.retention_days ?? 0
     aiDataScope.value = toAiDataScope(updated)
-    saveMessage.value = '已保存'
+    /* 时区变了，后端已重载调度器；提示里说清楚，避免用户以为要重启 */
+    saveMessage.value =
+      previousTimezone.trim() !== updated.timezone ? '已保存，定时计划已按新配置生效' : '已保存'
   } catch (err) {
     saveError.value = err instanceof Error ? err.message : String(err)
   } finally {

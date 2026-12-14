@@ -1,5 +1,6 @@
 import { fetchJson, type ApiResult } from '../http'
 import type {
+  BranchCheckResult,
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
@@ -129,6 +130,26 @@ export class GiteeProvider implements IExternalProvider {
       /* Gitee 的 private 字段可能是布尔或 0/1，只认明确的 true */
       private: payload.private === true,
     }
+  }
+
+  /* GET /repos/{owner}/{repo}/branches/{branch}：存在回 200，
+     不存在回 404。仓库两段分别编码（见 checkRepo），分支名整段编码 */
+  async branchExists(owner: string, repo: string, branch: string): Promise<BranchCheckResult> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+    const cleanBranch = branch.trim()
+
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo) || !cleanBranch) {
+      return { ok: false, error: '仓库或分支参数不合法', status: 400 }
+    }
+
+    const result = await this.get(
+      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
+        `/branches/${encodeURIComponent(cleanBranch)}`,
+    )
+    if (result.ok) return { ok: true, exists: true }
+    if (result.status === 404) return { ok: true, exists: false }
+    return { ok: false, error: result.error, status: result.status }
   }
 
   /* 拉最近 limit 个 PR：GET /repos/{owner}/{repo}/pulls，

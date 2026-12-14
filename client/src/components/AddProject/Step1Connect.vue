@@ -196,6 +196,32 @@
           </select>
         </div>
 
+        <!-- 项目时区：共用。用 input + datalist 而不是纯 select：
+             常用时区可以直接选，也允许手填其他 IANA 时区名。
+             保存前用 Intl 校验，非法值钉在下面的提示位里 -->
+        <div class="field">
+          <label class="field-label" for="project-timezone"
+            >项目时区<span class="field-required">*</span></label
+          >
+          <input
+            id="project-timezone"
+            v-model="form.timezone"
+            class="field-control"
+            type="text"
+            list="project-timezone-options"
+            placeholder="Asia/Shanghai"
+            autocomplete="off"
+            :disabled="locked"
+          />
+          <datalist id="project-timezone-options">
+            <option v-for="zone in COMMON_TIMEZONES" :key="zone" :value="zone"></option>
+          </datalist>
+          <!-- 提示位同时兼错误位：合法时显示 UTC 偏移，非法时变红 -->
+          <p class="field-hint" :class="{ 'field-hint--error': errors.timezone }" role="alert">
+            {{ errors.timezone || timezoneHint }}
+          </p>
+        </div>
+
         <!-- 说明：共用 -->
         <div class="field">
           <label class="field-label" for="description">说明</label>
@@ -301,6 +327,7 @@ import { getCredentials, type PlatformCredential } from '@/api/settings'
 import { browseFolder } from '@/api/system'
 import NoteTip from '@/components/common/NoteTip.vue'
 import { useProjectStore } from '@/stores/project'
+import { COMMON_TIMEZONES, formatTimezone, isValidTimezone } from '@/utils/cron'
 import { DEFAULT_BRANCH, type ProjectForm } from './form'
 
 const props = defineProps<{
@@ -665,6 +692,7 @@ function switchSourceType(next: SourceType): void {
     repoPath: '',
     repoOwner: '',
     repoName: '',
+    timezone: '',
     platform: '',
   }
   submitError.value = ''
@@ -692,6 +720,7 @@ interface FormErrors {
   repoPath: string
   repoOwner: string
   repoName: string
+  timezone: string
   platform: string
 }
 
@@ -700,8 +729,25 @@ const errors = ref<FormErrors>({
   repoPath: '',
   repoOwner: '',
   repoName: '',
+  timezone: '',
   platform: '',
 })
+
+/* 时区提示：合法时显示 UTC 偏移，非法时留空（错误文案由 errors.timezone 接管） */
+const timezoneHint = computed(() =>
+  isValidTimezone(form.value.timezone)
+    ? formatTimezone(form.value.timezone.trim())
+    : '请输入合法的 IANA 时区名，如 Asia/Shanghai',
+)
+
+/* 用户重新输入时清掉上一次的时区错误：提示位立刻回到偏移展示，
+   而不是一直红着等下一次提交 */
+watch(
+  () => form.value.timezone,
+  () => {
+    if (errors.value.timezone) errors.value.timezone = ''
+  },
+)
 
 /* 逐项校验，返回每个字段的提示文案。纯函数：不改 state，
    也不读 errors——「无错就清空」是下面那句整体赋值顺手做完的，
@@ -720,6 +766,8 @@ function validate(): FormErrors {
     repoPath: isExternal || !repoPathMissing ? '' : '本地仓库路径必填',
     repoOwner: isExternal && !form.value.repoOwner.trim() ? '仓库所有者必填' : '',
     repoName: isExternal && !form.value.repoName.trim() ? '仓库名必填' : '',
+    /* 空值也走这一条：提交前必须有一个合法时区 */
+    timezone: isValidTimezone(form.value.timezone) ? '' : '项目时区不是合法的 IANA 时区名',
     /* 列表本身为空时下拉是禁用的，用户没法选；这里仍然给一句话，
        避免点「下一步」时只看到下拉在灰着、不知道该去哪儿授权。
        读取中不报「尚未授权」——那时还不知道有没有，按钮也已经灰着了 */
@@ -859,6 +907,10 @@ function applySubmitError(err: unknown): string {
     errors.value.name = err.message
     return err.message
   }
+  if (err instanceof ApiError && err.field === 'timezone') {
+    errors.value.timezone = err.message
+    return err.message
+  }
   if (err instanceof ApiError && err.field === 'repoPath') {
     /* 本地模式把它钉到路径输入框下面；外部模式没有这个输入框，
        底部提示和 Toast 是唯一能显示它的地方 */
@@ -890,6 +942,7 @@ async function saveLocalProject(): Promise<void> {
       name: form.value.name.trim(),
       repoPath: form.value.repoPath.trim(),
       branch: form.value.branch,
+      timezone: form.value.timezone.trim(),
       /* 空说明传 undefined 而不是空串：少传一个字段更贴近「用户没填」，
          后端两种情况都存 NULL，但这里不替它做转换 */
       description: form.value.description.trim() || undefined,
@@ -921,6 +974,7 @@ async function saveExternalProject(): Promise<void> {
          external_platform 区分（见 server/src/routes/projects.ts） */
       repoPath: `${repoOwner}/${repoName}`,
       branch: form.value.branch,
+      timezone: form.value.timezone.trim(),
       description: form.value.description.trim() || undefined,
       platform: platform.value,
       repoOwner,
@@ -1499,6 +1553,11 @@ $check-dot-gap: 6px;
   color: $color-text-secondary;
   white-space: nowrap;
   overflow: hidden;
+
+  /* 时区校验失败时借用同一个提示位，只换颜色 */
+  &--error {
+    color: $color-danger;
+  }
 }
 
 /* 整句做成按钮：点哪儿都能跳设置页，而不是只有后半句是链接。
