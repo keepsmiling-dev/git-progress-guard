@@ -9,6 +9,7 @@ import type {
   RepoCheckResult,
 } from '../types'
 import {
+  buildExternalRepoUrl,
   ensurePRInvariants,
   isRecord,
   isRepoPathSegment,
@@ -122,7 +123,7 @@ export class GithubProvider implements IExternalProvider {
       html_url:
         typeof payload.html_url === 'string'
           ? payload.html_url
-          : `https://github.com/${cleanOwner}/${cleanRepo}`,
+          : buildExternalRepoUrl('github', cleanOwner, cleanRepo),
       default_branch: defaultBranch,
       recent_push: toIsoOrNull(payload.pushed_at),
       private: payload.private === true,

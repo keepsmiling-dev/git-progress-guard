@@ -254,11 +254,7 @@
             正在读取仓库分支...
           </p>
           <p v-else-if="sourceType === 'local' && localBranchesError" class="field-hint">
-            <button
-              type="button"
-              class="field-link field-link--muted"
-              @click="loadLocalBranches"
-            >
+            <button type="button" class="field-link field-link--muted" @click="loadLocalBranches">
               {{ localBranchesError }}，点击重试
             </button>
           </p>
@@ -416,6 +412,7 @@ import NoteTip from '@/components/common/NoteTip.vue'
 import PlatformAuthModal from '@/components/settings/PlatformAuthModal.vue'
 import { PLATFORM_OPTIONS, platformLabel } from '@/components/settings/platformOptions'
 import { COMMON_TIMEZONES, formatTimezone, isValidTimezone } from '@/utils/cron'
+import { buildExternalRepoUrl } from '@/utils/externalRepo'
 import { DEFAULT_BRANCH, type ProjectForm } from './form'
 
 const props = defineProps<{
@@ -964,13 +961,15 @@ async function loadLocalBranches(): Promise<boolean> {
 
       if (!result.pathAccessible) {
         localBranches.value = []
-        localBranchesError.value = '路径不存在或无法访问'
+        localBranchesError.value = '路径无效：路径不存在或无法访问'
+        errors.value.repoPath = '路径无效：路径不存在或无法访问'
         loadedBranchPath = ''
         return false
       }
       if (!result.isGitRepo) {
         localBranches.value = []
-        localBranchesError.value = '该路径不是有效的 Git 仓库'
+        localBranchesError.value = '路径无效：不是有效的 Git 仓库'
+        errors.value.repoPath = '路径无效：不是有效的 Git 仓库'
         loadedBranchPath = ''
         return false
       }
@@ -1082,15 +1081,21 @@ const errors = ref<FormErrors>({
   platform: '',
 })
 
+/* 后端返回规范化路径时静默同步输入框，不触发下面的「路径变了」复位
+   （否则会把已选分支 / 已加载分支列表一起清掉） */
+let syncingNormalizedPath = false
+
 /* 本地仓库路径一变，旧的分支列表和选中分支全部作废。flush: 'sync'
    让 handleBrowse 赋值后能立刻接着 loadLocalBranches，不被异步 watch 回滚 */
 watch(
   () => form.value.repoPath,
   () => {
+    if (syncingNormalizedPath) return
     if (sourceType.value !== 'local' || locked.value) return
     resetLocalBranches()
     form.value.branch = ''
     errors.value.branch = ''
+    errors.value.repoPath = ''
   },
   { flush: 'sync', immediate: true },
 )
@@ -1342,6 +1347,14 @@ async function saveLocalProject(): Promise<void> {
       description: form.value.description.trim() || undefined,
     })
 
+    /* 回执展示后端规范化后的路径（如统一后的分隔符），不显示用户手写的
+       原始写法；用标记跳过路径 watch，避免清掉已选分支 */
+    if (project.repo_path) {
+      syncingNormalizedPath = true
+      form.value.repoPath = project.repo_path
+      syncingNormalizedPath = false
+    }
+
     scheduleAdvance(project.id)
   } catch (err) {
     applySubmitError(err)
@@ -1363,10 +1376,10 @@ async function saveExternalProject(): Promise<void> {
   try {
     const project = await createProject({
       name: form.value.name.trim(),
-      /* repo_path 对外部项目只是唯一标识，不是本地路径：
-         采集永远拿它当目录去读时就错了，所以外部项目要靠
-         external_platform 区分（见 server/src/routes/projects.ts） */
-      repoPath: `${repoOwner}/${repoName}`,
+      /* 外部项目的 repo_path 是带平台的完整仓库链接，后端也会按
+         platform + owner + repo 重新生成；仍按同一工具函数传入，保证两边一致 */
+      repoPath:
+        buildExternalRepoUrl(platform.value, repoOwner, repoName) || `${repoOwner}/${repoName}`,
       branch: form.value.branch,
       timezone: form.value.timezone.trim(),
       description: form.value.description.trim() || undefined,
@@ -1376,8 +1389,11 @@ async function saveExternalProject(): Promise<void> {
     })
 
     /* 第 4 步的成功回执读的是 form.repoPath。外部模式没有这个输入框，
-       这里补上，回执上才不会显示一片空白 */
-    form.value.repoPath = `${repoOwner}/${repoName}`
+       这里用后端落库后的完整仓库链接补上 */
+    form.value.repoPath =
+      project.repo_path ||
+      buildExternalRepoUrl(platform.value, repoOwner, repoName) ||
+      `${repoOwner}/${repoName}`
 
     scheduleAdvance(project.id)
   } catch (err) {
@@ -1840,8 +1856,12 @@ async function runCheck(): Promise<boolean> {
   if (cached && cached.path === repoPath && cached.branch === branch) {
     resetCheck()
     applyCheckResult(cached.result)
-    if (cached.result.pathAccessible && cached.result.isGitRepo && !cached.result.branchExists) {
-      errors.value.branch = '所选分支在仓库中不存在'
+    if (!cached.result.pathAccessible) {
+      errors.value.repoPath = '路径无效：路径不存在或无法访问'
+    } else if (!cached.result.isGitRepo) {
+      errors.value.repoPath = '路径无效：不是有效的 Git 仓库'
+    } else if (!cached.result.branchExists) {
+      errors.value.branch = '分支不存在：所选分支在仓库中不存在'
     }
     return checkError.value === ''
   }
@@ -1855,13 +1875,24 @@ async function runCheck(): Promise<boolean> {
       branch,
     })
     applyCheckResult(result)
-    /* 分支不存在时既在右侧卡片标红，也把红字钉到分支下拉下面。
-       提交前校验通过才允许建项目（铁律：不能保存不存在的观察分支） */
-    if (result.pathAccessible && result.isGitRepo && !result.branchExists) {
-      errors.value.branch = '所选分支在仓库中不存在'
+    /* 三类失败分别钉到对应字段：路径无效 / 分支不存在。提交前校验通过才允许
+       建项目（铁律：不能保存不存在的观察分支） */
+    if (!result.pathAccessible) {
+      errors.value.repoPath = '路径无效：路径不存在或无法访问'
+    } else if (!result.isGitRepo) {
+      errors.value.repoPath = '路径无效：不是有效的 Git 仓库'
+    } else if (!result.branchExists) {
+      errors.value.branch = '分支不存在：所选分支在仓库中不存在'
     }
     return checkError.value === ''
   } catch (err) {
+    /* 语法无效的路径（C:foo、相对路径）后端回 400 + field: repoPath，
+       钉到路径输入框下面而不是只留在右侧卡片里 */
+    if (err instanceof ApiError && err.field === 'repoPath') {
+      errors.value.repoPath = err.message
+      checkError.value = err.message
+      return false
+    }
     /* 不是 Error 的兜底（比如 fetch 内部抛了个普通对象）：
        直接取 .message 会渲染出 "undefined" 给用户看 */
     checkError.value = err instanceof Error && err.message ? err.message : '连接检查失败'

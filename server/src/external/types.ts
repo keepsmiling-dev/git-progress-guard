@@ -103,8 +103,7 @@ export interface RepoInfo {
 /* auth_failed 只在远端明确回 401 / 403 时带上，前端据此提示「授权已失效」
    并引导重新授权；404 仍按原有的「仓库不存在或 Token 无效」归并，不改语义 */
 export type RepoCheckResult =
-  | ({ ok: true } & RepoInfo)
-  | { ok: false; error: string; auth_failed?: boolean }
+  ({ ok: true } & RepoInfo) | { ok: false; error: string; auth_failed?: boolean }
 
 /* 远端分支是否存在（修改外部项目的观察分支前调用）。
    ok = false 表示「没查成」——网络、超时、授权、响应格式；
@@ -117,8 +116,7 @@ export type BranchCheckResult =
    ok = false 表示没读到（网络、超时、授权、响应格式），调用方要报错并允许重试，
    不能退回到一份写死的候选列表。 */
 export type BranchListResult =
-  | { ok: true; branches: string[] }
-  | { ok: false; error: string; status: number }
+  { ok: true; branches: string[] } | { ok: false; error: string; status: number }
 
 export interface IExternalProvider {
   // 返回详细结果而不是简单的 boolean
@@ -164,7 +162,8 @@ export type StoredPullRequest = Omit<ExternalPR, 'source'>
 
 export interface ExternalSnapshotData {
   platform: Platform
-  /* owner/repo，用添加项目时保存的写法 */
+  /* owner/repo，用添加项目时保存的写法（PR 逻辑继续使用 projects 的
+     repo_owner / repo_name，不依赖 repo_path 反解析） */
   repo: string
   /* 本次拉取的时刻，UTC ISO 8601 */
   fetched_at: string

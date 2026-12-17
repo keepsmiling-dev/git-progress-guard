@@ -1,9 +1,40 @@
 import { describe, expect, it } from 'vitest'
 import type { ExternalPR } from './types'
-import { aggregateCiStatus, ensurePRInvariants } from './utils'
+import {
+  aggregateCiStatus,
+  buildExternalRepoUrl,
+  ensurePRInvariants,
+  externalRepoKey,
+} from './utils'
 import { MockProvider } from './providers/mock.provider'
 
 /* 外部接入层的规则测试（FR-13）。只测纯函数和 Mock 适配器，不发请求。 */
+
+describe('buildExternalRepoUrl', () => {
+  it('按平台生成标准仓库链接', () => {
+    expect(buildExternalRepoUrl('github', 'octo', 'repo')).toBe('https://github.com/octo/repo')
+    expect(buildExternalRepoUrl('gitee', 'octo', 'repo')).toBe('https://gitee.com/octo/repo')
+    expect(buildExternalRepoUrl('gitlab', 'octo', 'repo')).toBe('https://gitlab.com/octo/repo')
+  })
+
+  it('去掉 owner / repo 两侧空白', () => {
+    expect(buildExternalRepoUrl('github', ' octo ', ' repo ')).toBe('https://github.com/octo/repo')
+  })
+})
+
+describe('externalRepoKey', () => {
+  it('平台 + owner + repo 大小写不敏感', () => {
+    expect(externalRepoKey('GitHub', 'Octo', 'Repo')).toBe(
+      externalRepoKey('github', 'octo', 'repo'),
+    )
+  })
+
+  it('不同平台同名仓库不冲突', () => {
+    expect(externalRepoKey('github', 'octo', 'repo')).not.toBe(
+      externalRepoKey('gitee', 'octo', 'repo'),
+    )
+  })
+})
 
 describe('aggregateCiStatus', () => {
   it('包含 failed 时返回 failed，优先级最高', () => {

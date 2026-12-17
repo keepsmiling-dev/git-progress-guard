@@ -72,8 +72,9 @@ export interface Project {
 /* name 和 repoPath 必填。branch / timezone 省略时后端补默认值。
 
    外部托管平台多带三个字段，后端据此在同一行里写入绑定：
-   platform + repoOwner + repoName 必须一起给。这时 repoPath 传
-   `${owner}/${repo}`，只作唯一标识，不是本地路径 */
+   platform + repoOwner + repoName 必须一起给。这时 repoPath 由后端按
+   平台生成完整仓库链接（https://github.com/owner/repo 等），前端传的
+   repoPath 不参与落库；本地项目的 repoPath 由后端规范化为绝对路径并校验 */
 export interface CreateProjectInput {
   name: string
   repoPath: string
@@ -265,6 +266,9 @@ export interface CheckRepoInput {
    一一对应的这四个字段（说明见 server/src/routes/check.ts 顶部）。
    前端照抄，同样不转名字 */
 export interface CheckRepoResult {
+  /* 后端规范化后的本地路径（path.resolve 结果），便于前端识别同一路径；
+     老 Mock / 兼容场景可能没有这个字段 */
+  normalizedPath?: string
   pathAccessible: boolean
   isGitRepo: boolean
   branchExists: boolean

@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { checkRepo, isBranchName } from '../git/repoCheck'
 import { badRequest, toRequiredText } from '../utils/http'
+import { normalizeLocalRepoPath } from '../utils/repoPath'
 
 /* 连接检查：保存项目之前先回答「这个路径 + 这个分支能不能用」。
    和 review 的区别是它什么都不落库——检查失败不该在快照表里留痕，
@@ -33,6 +34,15 @@ router.post('/check', async (req, res) => {
     return
   }
 
+  /* 路径检查与创建 / 编辑共用同一套规范化：斜杠、尾部斜杠不同视为同一路径。
+     语法上就不是绝对路径（C:foo、相对路径）属于请求不成立，直接 400；
+     路径存在性与 Git 仓库校验仍交给 checkRepo，用 200 + 各项布尔值回给前端 */
+  const normalized = normalizeLocalRepoPath(repoPath)
+  if (!normalized.ok) {
+    badRequest(res, `路径无效：${normalized.error}`, 'repoPath')
+    return
+  }
+
   const branch = toRequiredText(body.branch)
   if (!branch) {
     badRequest(res, 'branch 为必填项', 'branch')
@@ -44,7 +54,7 @@ router.post('/check', async (req, res) => {
   }
 
   try {
-    res.json(await checkRepo(repoPath, branch))
+    res.json(await checkRepo(normalized.path, branch))
   } catch (err) {
     /* runGit 本身不抛（失败都走返回值），走这里的是 spawn 同步抛出的极端情况
        （比如参数里混进了 NUL 字节）。不 catch 的话 async 处理函数里的

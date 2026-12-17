@@ -1,6 +1,9 @@
 import Database from 'better-sqlite3'
 import path from 'node:path'
 import fs from 'node:fs'
+import { isPlatform } from './external/types'
+import { buildExternalRepoUrl } from './external/utils'
+import { localRepoPathKey, normalizeLocalRepoPath } from './utils/repoPath'
 
 /* 数据库固定放 server/data.db，用本文件的位置定位，不用 process.cwd()。
    cwd 是「在哪儿敲的命令」，不是「代码在哪儿」：在仓库根目录跑
@@ -80,9 +83,13 @@ export function initDb(target: string | Database.Database = defaultDbPath): Data
   applySchema(db)
   migrateLegacyReminders(db)
   migrateColumns(db)
+  /* 路径迁移依赖 migrateColumns 补出来的 external_platform / repo_owner /
+     repo_name 三列，必须放在补列之后；外部项目唯一索引又依赖迁移结果 */
+  migrateProjectRepoPaths(db)
   /* 索引依赖 migrateColumns 补出来的列（reviews.parent_review_id /
      corrections.review_id），必须放在补列之后 */
   applyIndexes(db)
+  applyProjectRepoIndexes(db)
 
   return db
 }
@@ -761,6 +768,140 @@ function migrateColumns(db: Database.Database): void {
     if (snapshotColumns.has(column.name)) continue
     db.exec(`ALTER TABLE snapshots ADD COLUMN ${column.name} ${column.definition}`)
     console.log(`[DB] snapshots 表补列：${column.name}`)
+  }
+}
+
+/* projects.repo_path 的数据迁移（2026-12-17）。
+
+   历史数据里本地路径可能混着正斜杠 / 反斜杠 / 尾部斜杠，外部项目则把
+   repo_path 存成 owner/repo。这里每次启动时做一次幂等整理：
+   - 本地项目：能规范化的批量换成 path.resolve 的结果；C:foo、相对路径
+     这类无法识别的脏数据保持原值并打日志，不自动猜；
+   - 外部项目：按 external_platform + repo_owner + repo_name 生成完整
+     仓库链接；绑定列缺失或平台未知的同样跳过并打日志。
+   目标路径与其他项目冲突时也跳过——repo_path 有 UNIQUE 约束，硬改会让
+   启动失败，或者把另一个项目的唯一标识覆盖掉。
+   只改 projects.repo_path，不动关联的项目绑定、快照、报告等数据。 */
+interface ProjectRepoPathRow {
+  id: number
+  repo_path: string
+  external_platform: string | null
+  repo_owner: string | null
+  repo_name: string | null
+}
+
+function migrateProjectRepoPaths(db: Database.Database): void {
+  const rows = db
+    .prepare(
+      'SELECT id, repo_path, external_platform, repo_owner, repo_name FROM projects ORDER BY id ASC',
+    )
+    .all() as ProjectRepoPathRow[]
+  if (rows.length === 0) return
+
+  interface PlannedRow {
+    row: ProjectRepoPathRow
+    target: string | null
+    key: string
+    error: string | null
+  }
+
+  const planned: PlannedRow[] = rows.map((row) => {
+    if (row.external_platform !== null) {
+      const owner = row.repo_owner?.trim() ?? ''
+      const repo = row.repo_name?.trim() ?? ''
+      if (!isPlatform(row.external_platform) || !owner || !repo) {
+        return {
+          row,
+          target: null,
+          key: `external:${row.repo_path.toLowerCase()}`,
+          error: '外部仓库绑定信息不完整或平台未知',
+        }
+      }
+      const target = buildExternalRepoUrl(row.external_platform, owner, repo)
+      return {
+        row,
+        target,
+        key: `external:${target.toLowerCase()}`,
+        error: null,
+      }
+    }
+
+    const normalized = normalizeLocalRepoPath(row.repo_path)
+    if (!normalized.ok) {
+      return {
+        row,
+        target: null,
+        key: `local:${localRepoPathKey(row.repo_path)}`,
+        error: normalized.error,
+      }
+    }
+    return {
+      row,
+      target: normalized.path,
+      key: `local:${localRepoPathKey(normalized.path)}`,
+      error: null,
+    }
+  })
+
+  /* 不改的行（已经规范 / 脏数据跳过）先占据自己的路径与比较键，
+     后面要改的行若撞上它们就跳过，避免 UNIQUE 冲突或两个项目归一成同一个 */
+  const occupiedExact = new Set<string>()
+  const occupiedKeys = new Set<string>()
+  for (const item of planned) {
+    if (item.target !== null && item.target !== item.row.repo_path) continue
+    occupiedExact.add(item.row.repo_path)
+    occupiedKeys.add(item.key)
+  }
+
+  const update = db.prepare('UPDATE projects SET repo_path = ? WHERE id = ?')
+  const pending: { id: number; target: string; key: string }[] = []
+
+  for (const item of planned) {
+    if (item.target === null) {
+      console.warn(
+        `[DB] 项目 ${item.row.id} 的 repo_path 无法自动规范化，已保持原值：${item.row.repo_path}（${item.error ?? '未知原因'}）`,
+      )
+      continue
+    }
+    if (item.target === item.row.repo_path) continue
+    if (occupiedExact.has(item.target) || occupiedKeys.has(item.key)) {
+      console.warn(
+        `[DB] 项目 ${item.row.id} 的 repo_path 规范化后与其他项目冲突，已保持原值：${item.row.repo_path} → ${item.target}`,
+      )
+      continue
+    }
+    occupiedExact.add(item.target)
+    occupiedKeys.add(item.key)
+    pending.push({ id: item.row.id, target: item.target, key: item.key })
+  }
+
+  if (pending.length === 0) return
+
+  db.transaction(() => {
+    for (const item of pending) {
+      update.run(item.target, item.id)
+    }
+  })()
+  console.log(`[DB] projects.repo_path 已规范化 ${pending.length} 行`)
+}
+
+/* 外部项目唯一性：平台 + owner + repo（大小写不敏感）。repo_path 的 UNIQUE
+   约束是整串精确比较，盖不住「同一平台同一仓库大小写不同」或「不同平台
+   同名仓库」这两类情况；这个部分唯一索引只约束外部项目，本地路径继续走
+   repo_path UNIQUE。老库里若已有重复外部仓库，索引建不起来——记日志跳过，
+   不因为历史脏数据把整个启动流程打死，接口层仍会按三列查重 */
+function applyProjectRepoIndexes(db: Database.Database): void {
+  try {
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_external_unique
+        ON projects (external_platform, lower(repo_owner), lower(repo_name))
+        WHERE external_platform IS NOT NULL
+    `)
+  } catch (err) {
+    console.warn(
+      '[DB] 外部项目唯一索引创建失败（可能存在重复仓库），已跳过：',
+      err instanceof Error ? err.message : String(err),
+    )
   }
 }
 

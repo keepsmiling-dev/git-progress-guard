@@ -2,16 +2,15 @@ import { Router } from 'express'
 import cron from 'node-cron'
 import { db } from '../db'
 import type { Platform } from '../external/types'
+import { buildExternalRepoUrl } from '../external/utils'
 import { getProvider } from '../external/providers/factory'
 import { getGitDashboardData, listLocalBranches } from '../git/collector'
 import { checkRepo, type CheckResult } from '../git/repoCheck'
 import { initScheduler, isProjectReviewing, removeScheduledProject } from '../jobs/scheduler'
-import {
-  loadPlatformCredential,
-  sendCredentialDecryptFailed,
-} from '../utils/credentials'
+import { loadPlatformCredential, sendCredentialDecryptFailed } from '../utils/credentials'
 import { toSnapshotResponse } from '../utils/response'
 import { getLatestSnapshot } from '../utils/snapshots'
+import { localRepoPathKey, normalizeLocalRepoPath } from '../utils/repoPath'
 import { dateIn, todayIn } from '../utils/time'
 import { badRequest, parseId, requireProject, toNullableText, toRequiredText } from '../utils/http'
 
@@ -68,9 +67,57 @@ const router = Router()
 // sql预编译语句对象
 const selectAll = db.prepare('SELECT * FROM projects ORDER BY id ASC')
 const selectById = db.prepare('SELECT * FROM projects WHERE id = ?')
-/* 路径唯一性预检：UPDATE 撞唯一索引也能拦住，但那要等执行到 SQL。
-   先查一次能给出更干净的 400，而且不必先跑 git 检查 */
-const selectIdByRepoPath = db.prepare('SELECT id FROM projects WHERE repo_path = ?')
+/* 本地路径唯一性预检：UPDATE 撞唯一索引也能拦住，但那要等执行到 SQL。
+   先查一次能给出更干净的 400，而且不必先跑 git 检查。
+   规范化后仍可能存在 Windows 大小写差异（SQLite UNIQUE 按字节比较），
+   所以取全部本地项目在应用层按 localRepoPathKey 比较 */
+const selectLocalRepoPaths = db.prepare(
+  'SELECT id, repo_path FROM projects WHERE external_platform IS NULL',
+)
+/* 外部项目按平台 + owner + repo 查重，大小写不敏感，与唯一索引同口径 */
+const selectIdByExternalRepo = db.prepare(`
+  SELECT id FROM projects
+  WHERE external_platform = ?
+    AND lower(repo_owner) = lower(?)
+    AND lower(repo_name) = lower(?)
+`)
+const selectExternalProjects = db.prepare(
+  'SELECT id, external_platform, repo_owner, repo_name FROM projects WHERE external_platform IS NOT NULL',
+)
+
+function findLocalRepoPathConflict(
+  repoPath: string,
+  excludeId?: number,
+): { id: number; repo_path: string } | undefined {
+  const key = localRepoPathKey(repoPath)
+  const rows = selectLocalRepoPaths.all() as { id: number; repo_path: string }[]
+  return rows.find((row) => row.id !== excludeId && localRepoPathKey(row.repo_path) === key)
+}
+
+/* 外部仓库查重：SQL 索引查不到时再兜一层应用层比较，兼容老库里大小写 /
+   空白写法不一致的绑定列。返回值仅用于给出 400，不用于写库 */
+function findExternalRepoConflict(
+  platform: string,
+  owner: string,
+  repo: string,
+  excludeId?: number,
+): { id: number } | undefined {
+  const indexed = selectIdByExternalRepo.get(platform, owner, repo) as { id: number } | undefined
+  if (indexed && indexed.id !== excludeId) return indexed
+  const rows = selectExternalProjects.all() as {
+    id: number
+    external_platform: string
+    repo_owner: string | null
+    repo_name: string | null
+  }[]
+  return rows.find(
+    (row) =>
+      row.id !== excludeId &&
+      row.external_platform.toLowerCase() === platform.toLowerCase() &&
+      (row.repo_owner ?? '').trim().toLowerCase() === owner.trim().toLowerCase() &&
+      (row.repo_name ?? '').trim().toLowerCase() === repo.trim().toLowerCase(),
+  )
+}
 /* 只删 projects 这一行：milestones / tasks / snapshots / reviews /
    corrections / reminders / project_integrations 都是 ON DELETE CASCADE
    （见 db.ts 建表），连接上已开 foreign_keys，级联由 SQLite 完成 */
@@ -116,19 +163,19 @@ router.get('/', (_req, res) => {
 })
 
 // POST /api/projects
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>
 
   // 判断类型正确并去空赋值
   const name = toRequiredText(body.name)
-  const repoPath = toRequiredText(body.repoPath)
+  const repoPathRaw = toRequiredText(body.repoPath)
 
   // 安全判断
   if (!name) {
     badRequest(res, 'name 为必填项', 'name')
     return
   }
-  if (!repoPath) {
+  if (!repoPathRaw) {
     badRequest(res, 'repoPath 为必填项', 'repoPath')
     return
   }
@@ -153,15 +200,17 @@ router.post('/', (req, res) => {
      绑不上仓库的项目，而重试又会撞上 repo_path 唯一约束。
      不写 project_integrations：那张表是按项目存 Token 的旧模型，
      2026-11-16 起已被账号级的 platform_credentials 取代 */
-  const platform = toNullableText(body.platform)
+  const platformInput = toNullableText(body.platform)
+  let externalPlatform: Platform | null = null
   let repoOwner: string | null = null
   let repoName: string | null = null
 
-  if (platform) {
-    if (!isExternalPlatform(platform)) {
+  if (platformInput) {
+    if (!isExternalPlatform(platformInput)) {
       badRequest(res, `platform 只支持 ${EXTERNAL_PLATFORMS.join(' / ')}`, 'platform')
       return
     }
+    externalPlatform = platformInput
 
     repoOwner = toRequiredText(body.repo_owner) ?? toRequiredText(body.repoOwner)
     if (!repoOwner) {
@@ -177,8 +226,8 @@ router.post('/', (req, res) => {
 
     /* 和 check-remote 同一道前置条件：没授权，这个项目存下来也拉不到
        任何数据。前端已经限定只能选已授权平台，这里是后端的兜底 */
-    if (!selectCredentialToken.get(platform)) {
-      badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+    if (!selectCredentialToken.get(externalPlatform)) {
+      badRequest(res, `尚未配置 ${externalPlatform} 授权，请先在设置页添加`, 'platform')
       return
     }
   } else if (
@@ -191,6 +240,53 @@ router.post('/', (req, res) => {
     return
   }
 
+  /* repo_path 的口径按接入方式分开：
+     - 外部项目由服务端按平台 + owner + repo 生成完整仓库链接，不信任调用方
+       传来的 repoPath，避免同一仓库因手拼写法不同绕过唯一性；
+     - 本地项目必须能规范化为绝对路径，且目录存在、是 Git 工作区、观察分支存在。
+       不可访问 / 不存在的路径明确回 400「路径无效」，而不是静默保存一条坏配置 */
+  let repoPath: string
+  if (externalPlatform) {
+    if (findExternalRepoConflict(externalPlatform, repoOwner!, repoName!)) {
+      badRequest(res, '该仓库已添加过', 'repoPath')
+      return
+    }
+    repoPath = buildExternalRepoUrl(externalPlatform, repoOwner!, repoName!)
+  } else {
+    const normalized = normalizeLocalRepoPath(repoPathRaw)
+    if (!normalized.ok) {
+      badRequest(res, `路径无效：${normalized.error}`, 'repoPath')
+      return
+    }
+    repoPath = normalized.path
+
+    if (findLocalRepoPathConflict(repoPath)) {
+      badRequest(res, '重复路径：该仓库路径已被其他项目使用', 'repoPath')
+      return
+    }
+
+    let result: CheckResult
+    try {
+      result = await checkRepo(repoPath, branch)
+    } catch (err) {
+      console.error('POST /api/projects repo check failed:', err)
+      res.status(500).json({ error: '检查仓库失败' })
+      return
+    }
+    if (!result.pathAccessible) {
+      badRequest(res, `路径无效：路径不存在或无法访问：${repoPath}`, 'repoPath')
+      return
+    }
+    if (!result.isGitRepo) {
+      badRequest(res, `路径无效：不是有效的 Git 仓库：${repoPath}`, 'repoPath')
+      return
+    }
+    if (!result.branchExists) {
+      badRequest(res, `分支不存在：仓库中不存在观察分支 ${branch}`, 'branch')
+      return
+    }
+  }
+
   try {
     const info = insertProject.run({
       name,
@@ -198,7 +294,7 @@ router.post('/', (req, res) => {
       branch,
       timezone,
       description,
-      platform,
+      platform: externalPlatform,
       repoOwner,
       repoName,
       retentionDays: DEFAULT_RETENTION_DAYS,
@@ -207,10 +303,9 @@ router.post('/', (req, res) => {
     res.status(201).json(project)
   } catch (err) {
     if (isUniqueViolation(err)) {
-      /* 外部项目的 repo_path 是 owner/repo，说「repoPath 已存在」
-         用户看不出指的是哪个仓库；field 仍报 repoPath，
-         前端按这个字段名分派 */
-      badRequest(res, platform ? '该仓库已添加过' : 'repoPath 已存在', 'repoPath')
+      /* 外部项目的 repo_path 是完整仓库链接，说「repoPath 已存在」
+         用户看不出指的是哪个仓库；field 仍报 repoPath，前端按字段名分派 */
+      badRequest(res, externalPlatform ? '该仓库已添加过' : '重复路径：该路径已存在', 'repoPath')
       return
     }
     console.error('POST /api/projects failed:', err)
@@ -622,49 +717,73 @@ router.put('/:id', async (req, res) => {
      CreateProjectInput 时不会静默改不到路径 */
   const repoPathInput = body.repo_path ?? body.repoPath
   if (repoPathInput !== undefined) {
-    const repoPath = toRequiredText(repoPathInput)
-    if (!repoPath) {
+    const repoPathRaw = toRequiredText(repoPathInput)
+    if (!repoPathRaw) {
       badRequest(res, 'repo_path 不能为空', 'repo_path')
       return
     }
 
-    /* 路径真的变了才做检查：只改名字时重复校验一遍原路径，
-       会在仓库临时不可读时挡住一次本来合理的保存。
-       外部项目的 repo_path 是 owner/repo 绑定标识，不按本地路径检查 */
-    if (existing.external_platform === null && repoPath !== existing.repo_path) {
-      const conflict = selectIdByRepoPath.get(repoPath) as { id: number } | undefined
-      if (conflict && conflict.id !== id) {
-        badRequest(res, 'repoPath 已存在', 'repo_path')
+    if (existing.external_platform !== null) {
+      /* 外部项目的 repo_path 由绑定三列唯一决定，不能改成本地路径或任意
+         URL；编辑弹窗里也不提供修改入口，这里按库里的绑定重新生成标准链接 */
+      const platform = existing.external_platform
+      const owner = existing.repo_owner?.trim() ?? ''
+      const repo = existing.repo_name?.trim() ?? ''
+      if (!isExternalPlatform(platform) || !owner || !repo) {
+        badRequest(res, '外部仓库绑定信息不完整，请重新添加项目', 'repo_path')
         return
+      }
+      patch.repo_path = buildExternalRepoUrl(platform, owner, repo)
+    } else {
+      const normalized = normalizeLocalRepoPath(repoPathRaw)
+      if (!normalized.ok) {
+        badRequest(res, `路径无效：${normalized.error}`, 'repo_path')
+        return
+      }
+      const repoPath = normalized.path
+
+      /* 路径真的变了才做检查：只改名字时重复校验一遍原路径，
+         会在仓库临时不可读时挡住一次本来合理的保存。
+         斜杠 / 尾部斜杠不同的同一路径规范化后相等，不算变更 */
+      if (repoPath !== existing.repo_path) {
+        const conflict = findLocalRepoPathConflict(repoPath, id)
+        if (conflict) {
+          badRequest(res, '重复路径：该仓库路径已被其他项目使用', 'repo_path')
+          return
+        }
+
+        /* 和 POST /api/projects/check 复用同一套检查：路径存在、是工作区、
+           观察分支在新仓库里也存在。本地项目分支不可改，用 existing.branch
+           去核对——否则换到一个没有该分支的仓库，定时采集直接失败 */
+        let result: CheckResult
+        try {
+          result = await checkRepo(repoPath, existing.branch)
+        } catch (err) {
+          console.error('PUT /api/projects/:id repo check failed:', err)
+          res.status(500).json({ error: '检查仓库失败' })
+          return
+        }
+
+        if (!result.pathAccessible) {
+          badRequest(res, `路径无效：路径不存在或无法访问：${repoPath}`, 'repo_path')
+          return
+        }
+        if (!result.isGitRepo) {
+          badRequest(res, `路径无效：不是有效的 Git 仓库：${repoPath}`, 'repo_path')
+          return
+        }
+        if (!result.branchExists) {
+          badRequest(
+            res,
+            `分支不存在：新路径下不存在观察分支 ${existing.branch}，请确认仓库和分支`,
+            'repo_path',
+          )
+          return
+        }
       }
 
-      /* 和 POST /api/projects/check 复用同一套检查：路径存在、是工作区、
-         观察分支在新仓库里也存在。本地项目分支不可改，用 existing.branch
-         去核对——否则换到一个没有该分支的仓库，定时采集直接失败 */
-      let result: CheckResult
-      try {
-        result = await checkRepo(repoPath, existing.branch)
-      } catch (err) {
-        console.error('PUT /api/projects/:id repo check failed:', err)
-        res.status(500).json({ error: '检查仓库失败' })
-        return
-      }
-
-      if (!result.pathAccessible) {
-        badRequest(res, `路径不存在或无法访问：${repoPath}`, 'repo_path')
-        return
-      }
-      if (!result.isGitRepo) {
-        badRequest(res, `不是有效的 Git 仓库：${repoPath}`, 'repo_path')
-        return
-      }
-      if (!result.branchExists) {
-        badRequest(res, `新路径下不存在观察分支 ${existing.branch}，请确认仓库和分支`, 'repo_path')
-        return
-      }
+      patch.repo_path = repoPath
     }
-
-    patch.repo_path = repoPath
   }
 
   /* branch / timezone 有默认值，但那是 INSERT 时的事。更新时给空串
@@ -916,7 +1035,7 @@ router.put('/:id', async (req, res) => {
     updated = selectById.get(id) as Project
   } catch (err) {
     if (isUniqueViolation(err)) {
-      badRequest(res, 'repo_path 已存在', 'repo_path')
+      badRequest(res, '重复路径：该仓库路径已被其他项目使用', 'repo_path')
       return
     }
     console.error('PUT /api/projects/:id failed:', err)

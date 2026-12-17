@@ -9,6 +9,7 @@ import type {
   RepoCheckResult,
 } from '../types'
 import {
+  buildExternalRepoUrl,
   ensurePRInvariants,
   isRecord,
   isRepoPathSegment,
@@ -121,7 +122,7 @@ export class GitlabProvider implements IExternalProvider {
       html_url:
         typeof payload.web_url === 'string'
           ? payload.web_url
-          : `https://gitlab.com/${cleanOwner}/${cleanRepo}`,
+          : buildExternalRepoUrl('gitlab', cleanOwner, cleanRepo),
       default_branch: defaultBranch,
       recent_push: toIsoOrNull(payload.last_activity_at),
       /* visibility 三档：public / internal / private。
@@ -162,9 +163,7 @@ export class GitlabProvider implements IExternalProvider {
     }
 
     const projectPath = encodeURIComponent(`${cleanOwner}/${cleanRepo}`)
-    const result = await this.get(
-      `/projects/${projectPath}/repository/branches?per_page=100`,
-    )
+    const result = await this.get(`/projects/${projectPath}/repository/branches?per_page=100`)
     if (!result.ok) {
       if (result.status === 401 || result.status === 404) {
         return { ok: false, error: '仓库不存在或 Token 无效', status: result.status }

@@ -24,12 +24,7 @@
             :disabled="reviewing"
             @click="handleReview"
           >
-            <VanLoading
-              v-if="reviewing"
-              class="btn-loading"
-              size="14"
-              color="currentColor"
-            />
+            <VanLoading v-if="reviewing" class="btn-loading" size="14" color="currentColor" />
             {{ reviewing ? '审查中...' : '立即审查' }}
           </button>
         </div>
@@ -470,6 +465,7 @@ import ScheduleConfigModal from '@/components/schedule/ScheduleConfigModal.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 import { useProjectStore } from '@/stores/project'
 import { splitCommitLine } from '@/utils/commitLine'
+import { buildExternalRepoUrl } from '@/utils/externalRepo'
 import { describeCron, DEFAULT_TIMEZONE, isValidTimezone } from '@/utils/cron'
 import {
   clockText,
@@ -555,13 +551,19 @@ const externalRepoPath = computed(() => {
   return externalSnapshot.value?.external_data?.repo ?? ''
 })
 
-/* 仓库地址。三个平台都是「https://<host>/<owner>/<repo>」，
-   没有平台元信息或仓库坐标时返回空串，模板据此退回纯文本，
-   不拼一个点进去 404 的链接 */
+/* 仓库地址走统一的 URL 构造工具，不在页面里手拼域名；项目行绑定信息
+   不全时退回快照里记的 platform + repo 再拼。仍拼不出完整坐标时返回空串，
+   模板据此退回纯文本，不拼一个点进去 404 的链接 */
 const externalRepoUrl = computed(() => {
-  const meta = externalPlatformMeta.value
-  if (meta === null || externalRepoPath.value === '') return ''
-  return `https://${meta.host}/${externalRepoPath.value}`
+  const project = currentProject.value
+  if (project?.external_platform && project.repo_owner && project.repo_name) {
+    return buildExternalRepoUrl(project.external_platform, project.repo_owner, project.repo_name)
+  }
+  const snapshot = externalSnapshot.value?.external_data
+  if (!snapshot) return ''
+  const [owner, repo] = snapshot.repo.split('/')
+  if (!owner || !repo) return ''
+  return buildExternalRepoUrl(snapshot.platform, owner, repo)
 })
 
 const externalRepoLabel = computed(() => {
@@ -1427,8 +1429,7 @@ async function loadPrTrends(id: number): Promise<void> {
     }
     /* 其余错误（平台限流、网络等）展示后端给的原因；没有 message 时
        才退回通用文案 */
-    prTrendError.value =
-      err instanceof Error && err.message ? err.message : '拉取 PR 数据失败'
+    prTrendError.value = err instanceof Error && err.message ? err.message : '拉取 PR 数据失败'
   } finally {
     if (projectId.value === id) prTrendLoading.value = false
   }

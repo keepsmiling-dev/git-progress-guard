@@ -9,6 +9,7 @@ import type {
   RepoCheckResult,
 } from '../types'
 import {
+  buildExternalRepoUrl,
   ensurePRInvariants,
   isRecord,
   isRepoPathSegment,
@@ -134,7 +135,7 @@ export class GiteeProvider implements IExternalProvider {
       html_url:
         typeof payload.html_url === 'string'
           ? payload.html_url
-          : `https://gitee.com/${cleanOwner}/${cleanRepo}`,
+          : buildExternalRepoUrl('gitee', cleanOwner, cleanRepo),
       default_branch: defaultBranch,
       recent_push: toIsoOrNull(payload.pushed_at),
       /* Gitee 的 private 字段可能是布尔或 0/1，只认明确的 true */

@@ -71,7 +71,7 @@ export interface ProjectRef {
   name: string
   repo_path: string
   timezone: string | null
-  /* 非 null 表示外部平台项目：repo_path 存的是 owner/repo，不是本地路径，
+  /* 非 null 表示外部平台项目：repo_path 存的是平台仓库完整链接，不是本地路径，
      请求时现跑 git 的接口必须据此拒绝，不能拿它去 -C */
   external_platform: string | null
 }

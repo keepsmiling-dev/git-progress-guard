@@ -170,15 +170,11 @@
 import { computed, ref, watch } from 'vue'
 import { showConfirmDialog } from 'vant'
 import 'vant/es/dialog/style/index'
-import {
-  updateProject,
-  checkProjectRepo,
-  getProjectBranches,
-  type Project,
-} from '@/api/projects'
+import { updateProject, checkProjectRepo, getProjectBranches, type Project } from '@/api/projects'
 import { ApiError } from '@/api/error'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { COMMON_TIMEZONES, formatTimezone, isValidTimezone, DEFAULT_TIMEZONE } from '@/utils/cron'
+import { externalRepoUrlOf } from '@/utils/externalRepo'
 
 const props = defineProps<{
   /* 当前项目。父级用 v-if 控制挂载，每次打开都是一份新的表单 */
@@ -195,22 +191,9 @@ const visible = defineModel<boolean>('modelValue', { required: true })
 const isExternal = computed(() => props.project.external_platform !== null)
 
 /* 外部仓库在平台上的页面地址。GitLab 目前只接了 gitlab.com 的 API，
-   自建实例没有配置入口，所以按官方域名拼。平台未知或 owner/repo
+   自建实例没有配置入口，所以按官方域名拼；Platform 未知或 owner/repo
    不全时返回空串，模板回退显示 repo_path */
-const EXTERNAL_REPO_HOSTS: Record<string, string> = {
-  github: 'https://github.com',
-  gitlab: 'https://gitlab.com',
-  gitee: 'https://gitee.com',
-}
-
-const externalRepoUrl = computed(() => {
-  const platform = props.project.external_platform
-  const owner = props.project.repo_owner?.trim()
-  const repo = props.project.repo_name?.trim()
-  if (!platform || !owner || !repo) return ''
-  const host = EXTERNAL_REPO_HOSTS[platform]
-  return host ? `${host}/${owner}/${repo}` : ''
-})
+const externalRepoUrl = computed(() => externalRepoUrlOf(props.project))
 
 interface EditForm {
   name: string
@@ -288,8 +271,7 @@ function loadBranches(): Promise<void> {
     } catch (err) {
       if (seq !== branchLoadSeq) return
       branchOptions.value = []
-      branchesError.value =
-        err instanceof Error && err.message ? err.message : '读取远端分支失败'
+      branchesError.value = err instanceof Error && err.message ? err.message : '读取远端分支失败'
     } finally {
       if (seq === branchLoadSeq) {
         branchesLoading.value = false
@@ -375,6 +357,15 @@ function close(): void {
   visible.value = false
 }
 
+/* 前端判断「路径是否真的变了」的宽松比较：斜杠方向、重复 / 尾部斜杠
+   不同但指向同一路径时不算变更，不弹二次确认，也不多发一次检查请求。
+   后端落库前仍会用 path.resolve 做权威规范化 */
+function isSameLocalPath(a: string, b: string): boolean {
+  const normalize = (value: string): string =>
+    value.trim().replace(/\\/g, '/').replace(/\/+$/g, '').toLowerCase()
+  return normalize(a) === normalize(b)
+}
+
 /* 修改本地仓库路径的二次确认。返回 true 才继续保存。
    Vant 的确认框在用户点取消时 reject，这里统一吞掉当成「不修改」 */
 async function confirmRepoPathChange(): Promise<boolean> {
@@ -404,7 +395,7 @@ async function handleSave(): Promise<void> {
   const repoPath = form.value.repoPath.trim()
   const branch = form.value.branch.trim()
   const timezone = form.value.timezone.trim()
-  const repoPathChanged = !isExternal.value && repoPath !== props.project.repo_path
+  const repoPathChanged = !isExternal.value && !isSameLocalPath(repoPath, props.project.repo_path)
   const branchChanged = branch !== props.project.branch
 
   /* 路径变更可能让历史快照失去可比性，必须先让用户明确确认。
@@ -437,14 +428,18 @@ async function handleSave(): Promise<void> {
     try {
       const result = await checkProjectRepo({ repoPath, branch })
       if (!result.pathAccessible || !result.isGitRepo) {
-        errors.value.repoPath = '路径不存在或不是有效的 Git 仓库'
+        errors.value.repoPath = '路径无效：路径不存在或不是有效的 Git 仓库'
         return
       }
       if (!result.branchExists) {
-        errors.value.branch = '该分支在仓库中不存在'
+        errors.value.branch = '分支不存在：该分支在仓库中不存在'
         return
       }
     } catch (err) {
+      if (err instanceof ApiError && (err.field === 'repo_path' || err.field === 'repoPath')) {
+        errors.value.repoPath = err.message
+        return
+      }
       generalError.value = err instanceof Error && err.message ? err.message : '仓库连接检查失败'
       return
     } finally {
@@ -459,8 +454,8 @@ async function handleSave(): Promise<void> {
     timezone,
     description: form.value.description.trim(),
   }
-  /* 外部项目的 repo_path 是 owner/repo 绑定标识，页面上只读显示，
-     不随保存提交；本地项目仍然允许改路径 */
+  /* 外部项目的 repo_path 是平台仓库完整链接（由平台 + owner + repo 决定），
+     页面上只读显示，不随保存提交；本地项目仍然允许改路径 */
   if (!isExternal.value) {
     patch.repo_path = repoPath
   }

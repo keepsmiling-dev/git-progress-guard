@@ -340,6 +340,46 @@ function createLegacySchema(instance: Database.Database): void {
   `)
 }
 
+describe('projects.repo_path 数据迁移', () => {
+  it('本地路径批量规范化、外部项目转完整仓库链接，脏数据保持原值且幂等', () => {
+    const fresh = freshDb()
+    const dir = path.resolve(os.tmpdir(), 'gpg-db-path-migration')
+    const forwardDirty = `${dir.replace(/\\/g, '/')}//`
+
+    const localId = insertProject(fresh, '本地项目', forwardDirty)
+    const dirtyLocalId = insertProject(fresh, '脏路径项目', 'C:relative-repo')
+    const externalId = insertProject(fresh, '外部项目', 'Owner/Repo')
+    fresh
+      .prepare(
+        "UPDATE projects SET external_platform = 'github', repo_owner = 'Owner', repo_name = 'Repo' WHERE id = ?",
+      )
+      .run(externalId)
+
+    const conflictDirtyId = insertProject(fresh, '冲突路径项目', `${dir.replace(/\\/g, '/')}//dup`)
+    insertProject(fresh, '标准路径项目', path.resolve(dir, 'dup'))
+
+    initDb(fresh)
+
+    const read = (id: number): string =>
+      (
+        fresh.prepare('SELECT repo_path FROM projects WHERE id = ?').get(id) as {
+          repo_path: string
+        }
+      ).repo_path
+
+    expect(read(localId)).toBe(dir)
+    expect(read(externalId)).toBe('https://github.com/Owner/Repo')
+    expect(read(dirtyLocalId)).toBe('C:relative-repo')
+    expect(read(conflictDirtyId)).toBe(`${dir.replace(/\\/g, '/')}//dup`)
+
+    // 再跑一次初始化不产生变化（幂等）
+    initDb(fresh)
+    expect(read(localId)).toBe(dir)
+    expect(read(externalId)).toBe('https://github.com/Owner/Repo')
+    expect(read(dirtyLocalId)).toBe('C:relative-repo')
+  })
+})
+
 describe('老库迁移', () => {
   it('补齐缺列、保留老数据，且只补一次', () => {
     /* ':memory:' 每条连接都是独立数据库，所以老结构必须先建在

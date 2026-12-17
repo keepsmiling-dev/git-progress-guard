@@ -65,9 +65,16 @@
         <template v-else-if="projectError">{{ projectError }}</template>
         <template v-else-if="project === null">项目不存在。</template>
         <template v-else-if="project.external_platform !== null"
-          >外部仓库 {{ project.external_platform }} {{ project.repo_owner }}/{{
-            project.repo_name
-          }}
+          >外部仓库
+          <a
+            v-if="externalRepoUrl"
+            class="repo-link"
+            :href="externalRepoUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            >{{ externalRepoUrl }}</a
+          >
+          <span v-else>{{ project.repo_path }}</span>
           · 观察分支 {{ project.branch }} · 最近审查 {{ lastReviewText }}</template
         >
         <template v-else
@@ -261,6 +268,7 @@ import { getTasks, type Task } from '@/api/tasks'
 import { getSnapshots, type Snapshot } from '@/api/snapshots'
 import { getProjectReviews, getReviewBySnapshot, type Review } from '@/api/reviews'
 import { useProjectStore } from '@/stores/project'
+import { externalRepoUrlOf } from '@/utils/externalRepo'
 
 /* ---------- 当前项目 ---------- */
 /* 地址是 /projects/:id（见 router/index.ts），项目 id 从路由取。
@@ -645,6 +653,14 @@ function formatMoment(date: Date, timeZone: string | undefined): string {
 }
 
 /* ---------- 标题区 ---------- */
+/* 外部项目的完整仓库链接，详情页副标题里可点击跳转；绑定信息不全时
+   退回 repo_path（迁移后的完整链接），返回空串则模板显示原文 */
+const externalRepoUrl = computed(() => {
+  const current = project.value
+  if (current === null || current.external_platform === null) return ''
+  return externalRepoUrlOf(current)
+})
+
 /* 副标题里的「最近审查」。取**最近一条快照**，不论采集成败——
    它回答的是「上一次审查发生在什么时候」，那次采到没采到是另一回事
    （Git 审查页的「上次成功审查」要的是后者，两处口径不同是有意的）。
@@ -885,6 +901,16 @@ const snapshotNotice = computed(() => {
     margin: 0;
     font-size: 13px;
     color: $color-text-secondary;
+  }
+
+  .repo-link {
+    color: $color-primary;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+
+    &:hover {
+      text-decoration: underline;
+    }
   }
 }
 

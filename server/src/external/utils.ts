@@ -1,4 +1,4 @@
-import type { ExternalPR, PullRequestTrendItem } from './types'
+import type { ExternalPR, Platform, PullRequestTrendItem } from './types'
 
 /* 外部接入层的公共工具（FR-13）。
 
@@ -7,6 +7,27 @@ import type { ExternalPR, PullRequestTrendItem } from './types'
    三个文件里，迟早有一个漏掉，而漏掉的表现是 AI 拿到一条自相矛盾的证据。 */
 
 export type CiStatus = ExternalPR['ci_status']
+
+/* 外部仓库的标准 Web 地址。projects.repo_path 对外部项目存的就是这个
+   完整链接，前端展示、迁移和 Provider 的兜底 html_url 都走这里，不再各处
+   手拼域名。平台枚举由调用方保证合法——这里按 Platform 收窄，不会拼出
+   一个未知域名的链接 */
+const EXTERNAL_REPO_ORIGINS: Record<Platform, string> = {
+  github: 'https://github.com',
+  gitee: 'https://gitee.com',
+  gitlab: 'https://gitlab.com',
+}
+
+export function buildExternalRepoUrl(platform: Platform, owner: string, repo: string): string {
+  return `${EXTERNAL_REPO_ORIGINS[platform]}/${owner.trim()}/${repo.trim()}`
+}
+
+/* 外部仓库唯一性比较键：平台 + owner + repo，owner / repo 大小写不敏感。
+   GitHub / GitLab / Gitee 的命名空间和仓库名都不区分大小写，同一仓库写成
+   Octo/Repo 和 octo/repo 是同一个；不同平台则各自独立 */
+export function externalRepoKey(platform: string, owner: string, repo: string): string {
+  return `${platform.trim().toLowerCase()}:${owner.trim().toLowerCase()}/${repo.trim().toLowerCase()}`
+}
 
 /**
  * 把一个 PR / MR 的多条检查结果聚合成一个状态，取最差：

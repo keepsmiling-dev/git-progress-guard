@@ -10,6 +10,9 @@ import { listLocalBranches, runGit } from './collector'
    分支名打错了只要改输入框。合成一个 false 的话，界面只能说「不可用」，
    用户得自己猜是哪一步。 */
 export interface CheckResult {
+  /* 规范化后的本地仓库路径（path.resolve 的结果），供调用方落库 / 回显，
+     保证前端输入的正斜杠、尾部斜杠最终都收口成同一种写法 */
+  normalizedPath: string
   pathAccessible: boolean
   isGitRepo: boolean
   branchExists: boolean
@@ -33,6 +36,7 @@ export function isBranchName(value: string): boolean {
 
 export async function checkRepo(repoPath: string, branch: string): Promise<CheckResult> {
   const result: CheckResult = {
+    normalizedPath: repoPath,
     pathAccessible: false,
     isGitRepo: false,
     branchExists: false,
