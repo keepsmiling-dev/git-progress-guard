@@ -11,6 +11,7 @@ import ScheduleConfigModal from '@/components/schedule/ScheduleConfigModal.vue'
 vi.mock('@/api/projects', () => ({
   getProjects: vi.fn<typeof getProjects>(),
   updateProject: vi.fn<typeof updateProject>(),
+  checkRemoteRepo: vi.fn<(...args: unknown[]) => unknown>(),
 }))
 
 const mockShowToast = vi.fn<(...args: unknown[]) => void>()

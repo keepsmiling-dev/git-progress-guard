@@ -12,6 +12,7 @@ import type { UserProfile } from '@/api/user'
    这里只关心菜单图标，仓库列表给空即可 */
 vi.mock('@/api/projects', () => ({
   getProjects: vi.fn<() => Promise<Project[]>>().mockResolvedValue([]),
+  checkRemoteRepo: vi.fn<(...args: unknown[]) => unknown>(),
 }))
 
 /* 侧栏挂载时 user store 也会拉一次当前用户资料，同样挡掉，

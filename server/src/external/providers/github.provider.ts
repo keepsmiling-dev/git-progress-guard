@@ -92,9 +92,17 @@ export class GithubProvider implements IExternalProvider {
          的无权限访问也回 404，不泄露仓库是否存在，这里顺着这个语义。
          其余状态码保留协议原因（403 多为限流、5xx 是远端故障） */
       if (result.status === 401 || result.status === 404) {
-        return { ok: false, error: '仓库不存在或 Token 无效' }
+        return {
+          ok: false,
+          error: '仓库不存在或 Token 无效',
+          ...(result.status === 401 ? { auth_failed: true } : {}),
+        }
       }
-      return { ok: false, error: result.error }
+      return {
+        ok: false,
+        error: result.error,
+        ...(result.status === 403 ? { auth_failed: true } : {}),
+      }
     }
 
     if (!isRecord(result.data)) {

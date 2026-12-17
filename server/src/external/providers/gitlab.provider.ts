@@ -86,9 +86,17 @@ export class GitlabProvider implements IExternalProvider {
     const result = await this.get(`/projects/${projectPath}`)
     if (!result.ok) {
       if (result.status === 401 || result.status === 404) {
-        return { ok: false, error: '仓库不存在或 Token 无效' }
+        return {
+          ok: false,
+          error: '仓库不存在或 Token 无效',
+          ...(result.status === 401 ? { auth_failed: true } : {}),
+        }
       }
-      return { ok: false, error: result.error }
+      return {
+        ok: false,
+        error: result.error,
+        ...(result.status === 403 ? { auth_failed: true } : {}),
+      }
     }
 
     if (!isRecord(result.data)) {

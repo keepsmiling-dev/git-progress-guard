@@ -24,6 +24,7 @@ import OverviewView from '@/views/OverviewView.vue'
 vi.mock('@/api/projects', () => ({
   getProjectsOverview: vi.fn<typeof getProjectsOverview>(),
   getProjects: vi.fn<typeof getProjects>().mockResolvedValue([]),
+  checkRemoteRepo: vi.fn<(...args: unknown[]) => unknown>(),
 }))
 
 /* 热力图同理：onMounted 里会调一次 getHeatmap */

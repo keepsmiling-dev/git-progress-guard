@@ -316,6 +316,8 @@ export interface CheckRemoteSuccess {
 export interface CheckRemoteFailure {
   ok: false
   error: string
+  /* 远端明确回 401 / 403 时为 true，前端据此引导重新授权 */
+  auth_failed?: boolean
 }
 
 export type CheckRemoteResult = CheckRemoteSuccess | CheckRemoteFailure

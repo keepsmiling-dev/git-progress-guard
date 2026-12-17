@@ -58,12 +58,23 @@
 
         <!-- 已授权平台：仅外部托管平台。选项来自设置页的全局授权
              （GET /api/settings/credentials），没授权就没得选。
-             列表为空时下拉禁用，下面换成「去设置页」的入口而不是校验错误——
-             这不是用户填错了，是还没配 Token -->
+             空状态给出明确提示和「立即授权」入口；已有平台时右上角保留
+             低调的「管理/添加授权」，都会弹窗完成授权而不跳走丢表单 -->
         <div v-if="sourceType === 'external'" class="field">
-          <label class="field-label" for="platform"
-            >已授权平台<span class="field-required">*</span></label
-          >
+          <div class="field-label-row">
+            <label class="field-label" for="platform"
+              >已授权平台<span class="field-required">*</span></label
+            >
+            <button
+              v-if="!platformsLoading && !platformsError && authorizedPlatforms.length > 0"
+              type="button"
+              class="field-link field-link--muted platform-manage-link"
+              :disabled="locked"
+              @click="openAuthModal()"
+            >
+              管理/添加授权
+            </button>
+          </div>
           <select
             id="platform"
             v-model="platform"
@@ -75,9 +86,6 @@
               {{ item.label }}
             </option>
           </select>
-          <!-- 读取中 / 读取失败 / 一条授权都没有 / 校验错误共用这一行 16px 的提示位，
-               几者切换时高度不变。空状态整句做成 button：需求要求「点击这段文字」
-               跳转，只给后半句加链接的话，点前半句会没反应 -->
           <p v-if="platformsLoading" class="field-hint">正在读取已授权平台...</p>
           <p v-else-if="platformsError" class="field-hint">
             <button
@@ -88,12 +96,53 @@
               授权列表加载失败，点击重试
             </button>
           </p>
-          <p v-else-if="authorizedPlatforms.length === 0" class="field-hint">
-            <button type="button" class="field-link field-link--muted" @click="goSettings">
-              尚未授权？去设置页面配置 Token -&gt;
+          <div v-else-if="authorizedPlatforms.length === 0" class="auth-empty">
+            <p class="auth-empty-text">尚未授权任何外部平台，请先授权后再检测仓库</p>
+            <button
+              type="button"
+              class="field-button field-button--primary auth-empty-button"
+              :disabled="locked"
+              @click="openAuthModal()"
+            >
+              立即授权
             </button>
-          </p>
+          </div>
           <p v-else class="field-error" role="alert">{{ errors.platform }}</p>
+
+          <!-- 授权成功后明确告诉用户连的是哪个账号 -->
+          <p
+            v-if="
+              !platformsLoading &&
+              !platformsError &&
+              authorizedPlatforms.length > 0 &&
+              !errors.platform &&
+              selectedAccount
+            "
+            class="field-hint"
+          >
+            已连接账号：{{ selectedAccount }}
+          </p>
+
+          <!-- 保存的 Token 解不开 / 远端 401/403：在授权选择区直接给重新授权入口 -->
+          <div
+            v-if="!platformsLoading && !platformsError && expiredCredentialPlatforms.length > 0"
+            class="auth-alert"
+            role="alert"
+          >
+            <p class="auth-alert-text">平台授权已失效，请重新授权</p>
+            <div class="auth-alert-actions">
+              <button
+                v-for="expiredPlatform in expiredCredentialPlatforms"
+                :key="expiredPlatform"
+                type="button"
+                class="auth-alert-button"
+                :disabled="locked"
+                @click="openAuthModal(expiredPlatform, true)"
+              >
+                重新授权 {{ platformLabel(expiredPlatform) }}
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- 本地仓库路径：仅本地仓库 -->
@@ -172,7 +221,7 @@
             <button
               type="button"
               class="field-button field-button--primary"
-              :disabled="locked || isChecking"
+              :disabled="locked || isChecking || selectedPlatformExpired"
               @click="handleCheckRepo"
             >
               {{ isChecking ? '检测中...' : '检测仓库' }}
@@ -309,7 +358,17 @@
               <span class="check-dot"></span>{{ item.text }}
             </span>
           </div>
-          <p class="check-detail">{{ item.detail }}</p>
+          <div class="check-detail-row">
+            <p class="check-detail">{{ item.detail }}</p>
+            <button
+              v-if="item.action"
+              type="button"
+              class="check-action"
+              @click="item.action?.onClick()"
+            >
+              {{ item.action.label }}
+            </button>
+          </div>
         </li>
       </ul>
 
@@ -325,12 +384,20 @@
         >{{ noteText }}</NoteTip
       >
     </section>
+
+    <!-- 授权弹窗挂在过渡组件根节点内部（popup 是 fixed 定位，不占排版空间）。
+         保存成功后只刷新授权列表并选中新平台，不改动已填写的表单字段 -->
+    <PlatformAuthModal
+      v-model:show="authModalVisible"
+      :preset-platform="authModalPlatform"
+      :lock-platform="authModalLock"
+      @saved="handleAuthSaved"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 /* Toast 的样式按需引入。外观覆盖在文件末尾那段非 scoped 的 style 里
    （Toast 是 teleport 到 body 上的，scoped 选择器够不着它） */
@@ -343,10 +410,11 @@ import {
   type CheckRemoteSuccess,
   type CheckRepoResult,
 } from '@/api/projects'
-import { getCredentials, type PlatformCredential } from '@/api/settings'
+import { getCredentials, type PlatformCredential, type PlatformId } from '@/api/settings'
 import { browseFolder } from '@/api/system'
 import NoteTip from '@/components/common/NoteTip.vue'
-import { useProjectStore } from '@/stores/project'
+import PlatformAuthModal from '@/components/settings/PlatformAuthModal.vue'
+import { PLATFORM_OPTIONS, platformLabel } from '@/components/settings/platformOptions'
 import { COMMON_TIMEZONES, formatTimezone, isValidTimezone } from '@/utils/cron'
 import { DEFAULT_BRANCH, type ProjectForm } from './form'
 
@@ -399,12 +467,24 @@ const platform = ref('')
 /* 挂载时拉一次。不缓存进 store：用户可能刚在设置页增删过授权，
    进这个页面就该看到最新的那几项 */
 const authorizedPlatforms = ref<PlatformOption[]>([])
+/* 密文解不开（换过 ENCRYPTION_KEY / 密文损坏）的平台不走下拉，但单独记下来，
+   在授权选择区给「重新授权」入口，不当成从来没授权过 */
+const invalidCredentials = ref<PlatformCredential[]>([])
+/* 远端 401/403 或后端回 CREDENTIAL_DECRYPT_FAILED 时记下失效平台 */
+const authExpiredPlatform = ref('')
+/* 刚通过弹窗授权的账号名，保证刷新列表偶发失败时页面仍能显示「已连接账号」 */
+const lastConnectedAccount = ref<{ platform: string; username: string } | null>(null)
 /* 初始为 true：列表还没回来之前，下拉框不能显示成「暂未授权任何平台」，
    那会让用户以为要去配置一遍 */
 const platformsLoading = ref(true)
 /* 拉取失败的原因。和「空列表」分开存：「还没配 Token」和
    「后端连不上」要用户做的事完全不同 */
 const platformsError = ref('')
+
+/* 授权弹窗状态。presetPlatform 为空表示新增授权，非空 + lock 表示重新授权 */
+const authModalVisible = ref(false)
+const authModalPlatform = ref<PlatformId | null>(null)
+const authModalLock = ref(false)
 
 /* label 形如 "GITHUB (paddie)"。账号名允许为空（设置页没填），
    这时候只显示平台名，不拼一个 "(null)" 出来 */
@@ -422,9 +502,10 @@ async function loadAuthorizedPlatforms(): Promise<void> {
   platformsLoading.value = true
   platformsError.value = ''
   try {
-    /* 只列出凭据仍可解密的平台：密文失效的平台选不了，
-       应该先去设置页重新保存 Token */
-    authorizedPlatforms.value = (await getCredentials())
+    const credentials = await getCredentials()
+    /* 解不开的凭据单独留给失效提示，可用的才进下拉 */
+    invalidCredentials.value = credentials.filter((credential) => credential.is_valid === false)
+    authorizedPlatforms.value = credentials
       .filter((credential) => credential.is_valid !== false)
       .map(toPlatformOption)
 
@@ -439,6 +520,7 @@ async function loadAuthorizedPlatforms(): Promise<void> {
   } catch (err) {
     /* 拉不到就当作没有授权，失败原因单独存一份给下面那行提示用 */
     authorizedPlatforms.value = []
+    invalidCredentials.value = []
     platformsError.value = err instanceof Error && err.message ? err.message : '加载已授权平台失败'
   } finally {
     platformsLoading.value = false
@@ -448,6 +530,78 @@ async function loadAuthorizedPlatforms(): Promise<void> {
 onMounted(() => {
   void loadAuthorizedPlatforms()
 })
+
+const selectedPlatformOption = computed(() =>
+  authorizedPlatforms.value.find((option) => option.value === platform.value),
+)
+
+/* 选中平台是否已失效：列表拉回来就是坏的，或检测时远端 401/403 / 解密失败 */
+const selectedPlatformExpired = computed(() => {
+  if (!platform.value) return false
+  if (authExpiredPlatform.value === platform.value) return true
+  return invalidCredentials.value.some((credential) => credential.platform === platform.value)
+})
+
+/* 所有需要显示「重新授权」的平台：设置页列表里解不开的 + 运行时检测出失效的 */
+const expiredCredentialPlatforms = computed(() => {
+  const platforms: string[] = []
+  for (const credential of invalidCredentials.value) {
+    if (!platforms.includes(credential.platform)) platforms.push(credential.platform)
+  }
+  if (authExpiredPlatform.value && !platforms.includes(authExpiredPlatform.value)) {
+    platforms.push(authExpiredPlatform.value)
+  }
+  return platforms
+})
+
+/* 「已连接账号：xxx」里的账号名：优先取授权列表，其次取刚授权成功带回来的 */
+const selectedAccount = computed(() => {
+  if (!platform.value) return ''
+  if (selectedPlatformOption.value?.account) return selectedPlatformOption.value.account
+  if (lastConnectedAccount.value?.platform === platform.value) {
+    return lastConnectedAccount.value.username
+  }
+  return ''
+})
+
+/* 打开授权弹窗。preset + lock 用于「重新授权」；否则默认选第一个还没授权的平台 */
+function openAuthModal(preset?: string, lock = false): void {
+  if (locked.value) return
+
+  const presetOption = PLATFORM_OPTIONS.find((option) => option.value === preset)
+  if (presetOption) {
+    authModalPlatform.value = presetOption.value
+    authModalLock.value = lock
+  } else {
+    const firstFree = PLATFORM_OPTIONS.find(
+      (option) => !authorizedPlatforms.value.some((item) => item.value === option.value),
+    )
+    const current = PLATFORM_OPTIONS.find((option) => option.value === platform.value)
+    authModalPlatform.value = firstFree?.value ?? current?.value ?? 'github'
+    authModalLock.value = false
+  }
+  authModalVisible.value = true
+}
+
+/* 弹窗保存并验证成功：刷新列表、自动选中刚授权的平台、清掉失效状态。
+   只改平台和检查状态，项目名称 / Owner / Repo / 时区 / 说明等表单字段原样保留 */
+async function handleAuthSaved(payload: { platform: PlatformId; username: string }): Promise<void> {
+  const authedPlatform = payload.platform
+  authModalVisible.value = false
+  lastConnectedAccount.value = { platform: authedPlatform, username: payload.username }
+  if (authExpiredPlatform.value === authedPlatform) {
+    authExpiredPlatform.value = ''
+  }
+  errors.value.platform = ''
+  submitError.value = ''
+  /* 旧的检测失败结论（可能是授权失效导致的）作废，重新允许检测仓库 */
+  resetExternalCheck()
+
+  await loadAuthorizedPlatforms()
+  if (authorizedPlatforms.value.some((option) => option.value === authedPlatform)) {
+    platform.value = authedPlatform
+  }
+}
 
 /* 下拉框的空值文案跟着状态走：读取中 / 失败 / 没有授权 / 请选择 */
 const platformPlaceholder = computed(() => {
@@ -484,6 +638,19 @@ function resetExternalCheck(): void {
   remoteError.value = ''
   /* 卡片底部那块红色说明是这次检测的结论，一起清掉 */
   checkError.value = ''
+}
+
+const AUTH_EXPIRED_MESSAGE = '平台授权已失效，请重新授权'
+
+/* 标记当前平台授权失效：授权选择区和连接检查区都显示明确提示，
+   并禁用「检测仓库」直到重新授权成功 */
+function markAuthExpired(platformId: string): void {
+  if (!platformId) return
+  authExpiredPlatform.value = platformId
+  remoteResult.value = null
+  remoteError.value = AUTH_EXPIRED_MESSAGE
+  checkError.value = AUTH_EXPIRED_MESSAGE
+  if (!locked.value) form.value.branch = ''
 }
 
 /* ---------- 浏览本地文件夹 ---------- */
@@ -569,6 +736,7 @@ watch(
    平台被清空（切接入方式）时也什么都不做 */
 watch(platform, (value) => {
   if (!value) return
+  if (errors.value.platform) errors.value.platform = ''
 
   const selected = authorizedPlatforms.value.find((option) => option.value === value)
   if (!selected?.account) return
@@ -631,6 +799,9 @@ async function handleCheckRepo(): Promise<void> {
     if (seq !== checkSeq) return
 
     if (result.ok) {
+      if (authExpiredPlatform.value === platform.value) {
+        authExpiredPlatform.value = ''
+      }
       remoteResult.value = result
       /* 分支用远端真实的默认分支；可选列表也只用后端带回的真实分支。
          旧后端没带 branches 时至少保留已确认的默认分支，不摆假候选 */
@@ -644,6 +815,9 @@ async function handleCheckRepo(): Promise<void> {
         form.value.name = form.value.repoName.trim()
         autoFillingName = false
       }
+    } else if (result.auth_failed) {
+      /* 远端明确回 401 / 403：不是普通失败，按授权失效引导重新授权 */
+      markAuthExpired(platform.value)
     } else {
       /* 后端说不行就是不行，原样展示它的原因（如「仓库不存在或 Token 无效」）。
          绝不在失败时摆出「存在」或任何绿色结论 */
@@ -655,6 +829,19 @@ async function handleCheckRepo(): Promise<void> {
     }
   } catch (err) {
     if (seq !== checkSeq) return
+
+    /* 保存的 Token 解不开（422 + CREDENTIAL_DECRYPT_FAILED）或远端
+       401/403：按授权失效处理，不显示成普通检测失败 */
+    const isAuthFailure =
+      err instanceof ApiError &&
+      (err.code === 'CREDENTIAL_DECRYPT_FAILED' ||
+        err.status === 401 ||
+        err.status === 403 ||
+        (err.status === 400 && err.field === 'platform'))
+    if (isAuthFailure) {
+      markAuthExpired(platform.value)
+      return
+    }
 
     /* 请求本身失败（后端没起、500、网络断了）：同样是检测失败，
        不能静默吞掉，否则用户点完什么都没有 */
@@ -685,23 +872,6 @@ watch(
   },
   { flush: 'sync' },
 )
-
-const router = useRouter()
-const projectStore = useProjectStore()
-
-/* 设置页挂在 /projects/:id/settings 下，必须带一个 id。
-   添加项目时还没有新项目，借用侧栏记住的「上次在哪个项目」；
-   一个项目都没有时它停在占位值 1，设置页会自己显示加载失败，但路由本身是通的。
-
-   ?tab=platform 让设置页直接停在「平台集成」那一屏，而不是默认的常规设置——
-   用户是被那句「去设置页面配置 Token」带过来的，落到别处还得自己找 Tab */
-function goSettings(): void {
-  void router.push({
-    name: 'settings',
-    params: { id: projectStore.currentProjectId },
-    query: { tab: 'platform' },
-  })
-}
 
 /* 切换接入方式：清掉两种来源各自的临时数据，别把本地路径带进
    Owner / Repo 输入框。项目名保留——它是两种方式共用的字段，清掉反而
@@ -995,10 +1165,12 @@ function validate(): FormErrors {
           : platformsError.value
             ? '授权列表加载失败，请检查后端服务'
             : authorizedPlatforms.value.length === 0
-              ? '尚未授权任何平台，请先去设置页配置 Token'
-              : platform.value
-                ? ''
-                : '请选择已授权平台',
+              ? '尚未授权任何外部平台，请先授权后再检测仓库'
+              : selectedPlatformExpired.value
+                ? '平台授权已失效，请重新授权'
+                : platform.value
+                  ? ''
+                  : '请选择已授权平台',
   }
 }
 
@@ -1061,9 +1233,11 @@ const externalBlockReason = computed(() => {
     return '授权列表加载失败，请检查后端服务或前往设置页重试'
   }
   if (authorizedPlatforms.value.length === 0) {
-    return '尚未授权任何平台，请先前往设置页配置 Token'
+    return '尚未授权任何外部平台，请先授权后再检测仓库'
   }
+  if (selectedPlatformExpired.value) return '平台授权已失效，请重新授权'
   if (!platform.value) return '请选择已授权平台'
+  if (!selectedPlatformOption.value) return '所选平台未授权，请重新授权'
   if (!form.value.repoOwner.trim() || !form.value.repoName.trim()) {
     return '请填写完整的 Owner 和 Repo'
   }
@@ -1423,6 +1597,8 @@ interface CheckRow {
   statusClass: string
   text: string
   detail: string
+  /* 行内操作提示（外部模式：去授权 / 重新授权） */
+  action?: { label: string; onClick: () => void }
 }
 
 /* 状态文字：查过之后才分通过 / 没通过，没查过一律「未检测」，
@@ -1443,35 +1619,72 @@ function detailOf(item: CheckItemConfig): string {
   return '未检测'
 }
 
-/* 外部模式的三项状态，顺序和 EXTERNAL_CHECK_ITEMS 一一对应。
-   「平台已授权」必须认选中的那个平台——以前只看列表里有没有任何授权，
-   选了 GitHub 但只授权了 GitLab 也会亮绿，是假结论。
-   仓库和远端都跟着这一次真实检测走：成功才绿，失败就红。 */
-function externalStatuses(): CheckStatus[] {
-  const selectedAuthorized =
-    platform.value !== '' &&
-    authorizedPlatforms.value.some((option) => option.value === platform.value)
+/* 外部模式第一项「平台已授权」的完整展示状态（文案 + 详情 + 操作提示）。
+   未选择平台 / 平台未授权 / 授权失效都要说清楚，而不是笼统的「未检测」 */
+const platformCheck = computed<{
+  status: CheckStatus
+  text: string
+  detail: string
+  action?: { label: string; onClick: () => void }
+}>(() => {
+  if (platformsLoading.value) {
+    return { status: 'idle', text: '未检测', detail: '正在读取授权信息' }
+  }
 
-  const repoStatus: CheckStatus = isChecking.value
-    ? 'checking'
-    : remoteResult.value
-      ? 'pass'
-      : remoteError.value
-        ? 'fail'
-        : 'idle'
+  if (platformsError.value) {
+    return {
+      status: 'idle',
+      text: '未选择平台',
+      detail: '授权列表加载失败，请重试',
+      action: { label: '去授权', onClick: () => openAuthModal() },
+    }
+  }
 
-  return [
-    platformsLoading.value
-      ? 'idle'
-      : !platform.value
-        ? 'idle'
-        : selectedAuthorized
-          ? 'pass'
-          : 'fail',
-    repoStatus,
-    repoStatus,
-  ]
-}
+  if (!platform.value) {
+    const firstExpired = invalidCredentials.value[0]?.platform
+    if (firstExpired) {
+      return {
+        status: 'idle',
+        text: '未选择平台',
+        detail: '平台授权已失效，请重新授权',
+        action: { label: '重新授权', onClick: () => openAuthModal(firstExpired, true) },
+      }
+    }
+    return {
+      status: 'idle',
+      text: '未选择平台',
+      detail:
+        authorizedPlatforms.value.length === 0
+          ? '尚未授权任何外部平台'
+          : '请选择已授权平台，或去授权',
+      action: { label: '去授权', onClick: () => openAuthModal() },
+    }
+  }
+
+  if (selectedPlatformExpired.value) {
+    return {
+      status: 'fail',
+      text: '平台未授权',
+      detail: '平台授权已失效，请重新授权',
+      action: { label: '重新授权', onClick: () => openAuthModal(platform.value, true) },
+    }
+  }
+
+  if (selectedPlatformOption.value) {
+    return {
+      status: 'pass',
+      text: '已授权',
+      detail: selectedPlatformOption.value.label,
+    }
+  }
+
+  return {
+    status: 'fail',
+    text: '平台未授权',
+    detail: '所选平台未授权',
+    action: { label: '去授权', onClick: () => openAuthModal(platform.value, true) },
+  }
+})
 
 /* 最近推送时间。后端给的是 UTC ISO（带 Z），添加项目时还没有「项目时区」
    可依，先按浏览器本地时区显示；项目建出来之后再按项目时区展示 */
@@ -1517,19 +1730,41 @@ function externalDetailOf(item: CheckItemConfig, status: CheckStatus): string {
 
 const checkItems = computed<CheckRow[]>(() => {
   if (sourceType.value === 'external') {
-    const statuses = externalStatuses()
-    return EXTERNAL_CHECK_ITEMS.map((item, index) => {
-      /* statuses 是按同一份配置的顺序生成的，这里再兜一次默认值，
-         避免将来两边顺序错位时渲染出 undefined */
-      const status = statuses[index] ?? 'idle'
+    const first = platformCheck.value
+    const repoStatus: CheckStatus = isChecking.value
+      ? 'checking'
+      : remoteResult.value
+        ? 'pass'
+        : remoteError.value
+          ? 'fail'
+          : 'idle'
 
-      return {
-        label: item.label,
-        statusClass: status === 'idle' ? '' : `check-status--${status}`,
-        text: textOf(item, status),
-        detail: externalDetailOf(item, status),
-      }
-    })
+    const [platformItem, repoItem, remoteItem] = EXTERNAL_CHECK_ITEMS as [
+      CheckItemConfig,
+      CheckItemConfig,
+      CheckItemConfig,
+    ]
+    return [
+      {
+        label: platformItem.label,
+        statusClass: first.status === 'idle' ? '' : `check-status--${first.status}`,
+        text: first.text,
+        detail: first.detail,
+        ...(first.action ? { action: first.action } : {}),
+      },
+      {
+        label: repoItem.label,
+        statusClass: repoStatus === 'idle' ? '' : `check-status--${repoStatus}`,
+        text: textOf(repoItem, repoStatus),
+        detail: externalDetailOf(repoItem, repoStatus),
+      },
+      {
+        label: remoteItem.label,
+        statusClass: repoStatus === 'idle' ? '' : `check-status--${repoStatus}`,
+        text: textOf(remoteItem, repoStatus),
+        detail: externalDetailOf(remoteItem, repoStatus),
+      },
+    ]
   }
 
   return LOCAL_CHECK_ITEMS.map((item) => {
@@ -1740,6 +1975,89 @@ $check-dot-gap: 6px;
 .field-label {
   font-size: 13px;
   color: $color-text-primary;
+}
+
+/* 标签和右侧的文字入口同一行 */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.platform-manage-link {
+  font-size: 12px;
+}
+
+/* 授权选择区的空状态：一句明确提示 + 「立即授权」按钮 */
+.auth-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: $color-bg-sidebar;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+}
+
+.auth-empty-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: $color-text-secondary;
+}
+
+.auth-empty-button {
+  height: 32px;
+}
+
+/* 授权失效提示：红底细边，和普通字段校验错误区分开 */
+.auth-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  background: $color-danger-light;
+  border: 1px solid rgba($color-danger, 0.4);
+  border-radius: 6px;
+}
+
+.auth-alert-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: $color-danger;
+}
+
+.auth-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.auth-alert-button {
+  padding: 0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: $color-danger;
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid $color-danger;
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    color: $color-text-disabled;
+    cursor: not-allowed;
+  }
 }
 
 /* 必填星号。label 里星号前不写空格，间距全靠这条 margin——
@@ -1999,7 +2317,8 @@ $check-dot-gap: 6px;
   flex-direction: column;
   gap: 4px;
   padding: 12px 16px;
-  height: 60px;
+  /* 第一项带「去授权 / 重新授权」操作时内容会略高，用 min-height 而不是固定高度 */
+  min-height: 60px;
 
   /* 分割线只画在「有上一项」的项上：第一项没有，最后一项下面也不会有，
      不用再写 :last-child 去抵消 */
@@ -2067,6 +2386,36 @@ $check-dot-gap: 6px;
   margin: 0;
   font-size: 12px;
   color: $color-text-secondary;
+}
+
+/* 详情和行内操作同一行：详情可收缩，操作不换行 */
+.check-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+
+  .check-detail {
+    min-width: 0;
+  }
+}
+
+.check-action {
+  flex: 0 0 auto;
+  padding: 0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: $color-primary;
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid $color-primary;
+    outline-offset: 2px;
+  }
 }
 
 /* 卡片最底部的说明：浅灰底的提示框 + 左侧一条竖线。
@@ -2163,6 +2512,23 @@ $check-dot-gap: 6px;
      --primary 也带这个基类，两条不用分别写 */
   .field-button {
     height: 44px;
+  }
+
+  /* 移动端授权区的按钮 / 文字入口按触控下限放大，提示框允许换行 */
+  .auth-empty {
+    flex-wrap: wrap;
+  }
+
+  .auth-empty-button {
+    height: 44px;
+  }
+
+  .platform-manage-link,
+  .auth-alert-button,
+  .check-action {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 }
 </style>

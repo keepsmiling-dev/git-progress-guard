@@ -21,6 +21,7 @@ vi.mock('@/api/projects', () => ({
   createProject: vi
     .fn<(data: CreateProjectInput) => Promise<Partial<Project>>>()
     .mockResolvedValue({ id: 7, name: '测试项目' }),
+  checkRemoteRepo: vi.fn<(...args: unknown[]) => unknown>(),
 }))
 
 /* 第 2 步提交时要用的接口。id 给不同的值，好认出
