@@ -128,3 +128,37 @@ export function daysUntil(today: string, dueDate: string): number | null {
   )
   return Math.round((due - now) / 86_400_000)
 }
+
+/* 项目时区里某一天的 00:00:00 对应的 UTC 文本，和库里 created_at 同格式。
+   报告导出按日期范围筛选时，用户选的起止日期是项目时区的自然日（铁律 9），
+   不能直接拿去和 UTC 的 created_at 比字符串。
+
+   日期先严格校验（2026-02-31 这类会被 Date 自动进位成 3 月 3 日），
+   非法日期返回 null 交给调用方回 400；时区非法时 zonedParts 已兜底成 UTC。
+   迭代两次以覆盖夏令时切换日：先按当前猜测求时区偏移，再回推修正 */
+export function localDateStartUtc(timezone: string | null, date: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  if (!match) return null
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const localAsUtc = Date.UTC(year, month - 1, day)
+  const check = new Date(localAsUtc)
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null
+  }
+
+  let epoch = localAsUtc
+  for (let i = 0; i < 2; i++) {
+    const parts = zonedParts(timezone, new Date(epoch), true)
+    const asUtc = Date.parse(`${parts.date}T${parts.time}Z`)
+    if (Number.isNaN(asUtc)) break
+    epoch = localAsUtc - (asUtc - epoch)
+  }
+  return new Date(epoch).toISOString().slice(0, 19).replace('T', ' ')
+}

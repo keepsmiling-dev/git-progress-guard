@@ -96,5 +96,20 @@ export function decryptToken(hash: string): string {
     decipher.final(),
   ])
 
-  return decrypted.toString('utf8')
+  /* CTR 没有完整性校验：ENCRYPTION_KEY 换了或密文被改过时，解密不会抛错，
+     只会还原出一段乱码（含 U+FFFD 或控制字符），再拿去请求远端只会得到
+     一个误导性的 401。平台 Token 都是可打印 ASCII（无空白），这里按这个
+     口径校验；解不出合法 Token 说明密文和当前密钥不匹配，明确报错让
+     调用方提示用户重新保存授权 */
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(decrypted)
+  } catch {
+    throw new Error('[crypto] 密文无法用当前 ENCRYPTION_KEY 解密，请重新保存授权')
+  }
+  if (!/^[\x21-\x7e]+$/.test(text)) {
+    throw new Error('[crypto] 密文无法用当前 ENCRYPTION_KEY 解密，请重新保存授权')
+  }
+
+  return text
 }

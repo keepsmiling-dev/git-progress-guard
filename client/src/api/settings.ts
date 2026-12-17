@@ -21,6 +21,9 @@ export interface PlatformCredential {
   account_name: string | null
   created_at: string
   updated_at: string
+  /* 密文当前能不能用 ENCRYPTION_KEY 解开。false 表示密钥换过或密文损坏，
+     需要用户重新保存 Token；列表里只标记，不抛错 */
+  is_valid: boolean
 }
 
 /* 请求体：access_token 必填，保存前由后端加密。

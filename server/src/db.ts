@@ -130,8 +130,8 @@ function applySchema(db: Database.Database): void {
     retention_days INTEGER NOT NULL DEFAULT 90,
     /* AI 数据范围配置（FR-10，2026-11-19 加）。设置页「AI 数据范围」
        卡片和报告页「数据设置」弹窗读写这五列。
-       目前只保存配置，Agent 的 buildEvidencePack 还没读取它们——
-       FR-10 真正接入时再按开关裁剪 pack，界面已标注这一点。
+       buildEvidencePack 按 share_plan / share_git_meta 裁剪；代码内容 /
+       远端状态本期未接入、界面禁用，保存时归一化为 0（决策记录 2026-12-07）。
        四个 share_* 是 0 / 1（SQLite 没有布尔类型），默认值和当前
        pack 的实际行为一致：计划 + Git 元数据发，代码内容 / 远端不发 */
     ai_api_mode TEXT NOT NULL DEFAULT 'api_key',

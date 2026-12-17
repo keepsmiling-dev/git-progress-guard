@@ -1,6 +1,7 @@
 import { fetchJson, type ApiResult } from '../http'
 import type {
   BranchCheckResult,
+  BranchListResult,
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
@@ -11,6 +12,7 @@ import {
   ensurePRInvariants,
   isRecord,
   isRepoPathSegment,
+  parseBranchNames,
   parsePullRequestTrendItems,
   pullRequestStatus,
   toIsoOrNull,
@@ -139,6 +141,34 @@ export class GitlabProvider implements IExternalProvider {
     if (result.ok) return { ok: true, exists: true }
     if (result.status === 404) return { ok: true, exists: false }
     return { ok: false, error: result.error, status: result.status }
+  }
+
+  /* GET /projects/:id/repository/branches?per_page=100：远端分支列表。
+     项目路径整串编码（同 checkRepo），只取第一页（最多 100 个） */
+  async listBranches(owner: string, repo: string): Promise<BranchListResult> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo)) {
+      return { ok: false, error: '仓库参数不合法', status: 400 }
+    }
+
+    const projectPath = encodeURIComponent(`${cleanOwner}/${cleanRepo}`)
+    const result = await this.get(
+      `/projects/${projectPath}/repository/branches?per_page=100`,
+    )
+    if (!result.ok) {
+      if (result.status === 401 || result.status === 404) {
+        return { ok: false, error: '仓库不存在或 Token 无效', status: result.status }
+      }
+      return { ok: false, error: result.error, status: result.status }
+    }
+
+    const branches = parseBranchNames(result.data)
+    if (branches === null) {
+      return { ok: false, error: '响应格式不正确：分支列表不合法', status: result.status }
+    }
+    return { ok: true, branches }
   }
 
   /* 拉最近 limit 个 MR：GET /projects/:id/merge_requests。

@@ -90,9 +90,46 @@
       v-model:reminder-ai-failed="reminderAiFailed"
       v-model:retention-days="retentionDays"
       v-model:ai-data-scope="aiDataScope"
+      @export-reviews="openExportDialog"
     />
 
     <PlatformSettingsTab v-show="activeTab === 'platform'" />
+
+    <!-- 周期报告导出（FR-11）：起止日期按项目时区自然日解释，默认最近 30 天 -->
+    <BaseDialog v-model="exportDialogVisible" title="导出审查记录">
+      <div class="export-field">
+        <label class="export-label" for="export-from">开始日期</label>
+        <input id="export-from" v-model="exportFrom" class="export-control" type="date" />
+      </div>
+      <div class="export-field">
+        <label class="export-label" for="export-to">结束日期</label>
+        <input id="export-to" v-model="exportTo" class="export-control" type="date" />
+      </div>
+      <p class="export-hint">
+        按项目时区（{{ exportTimezone }}）的自然日计算，起止两天都包含；导出为 Markdown 文件。
+      </p>
+      <p v-if="exportRangeError" class="export-error" role="alert">{{ exportRangeError }}</p>
+      <p v-else-if="exportError" class="export-error" role="alert">{{ exportError }}</p>
+
+      <template #footer>
+        <button
+          type="button"
+          class="export-btn"
+          :disabled="exportLoading"
+          @click="exportDialogVisible = false"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          class="export-btn export-btn--primary"
+          :disabled="exportLoading || exportRangeError !== ''"
+          @click="handleExportReviews"
+        >
+          {{ exportLoading ? '导出中…' : '导出' }}
+        </button>
+      </template>
+    </BaseDialog>
   </div>
 </template>
 
@@ -103,12 +140,14 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getProjects, updateProject } from '@/api/projects'
+import { exportProjectReviews } from '@/api/reviews'
 import {
   DEFAULT_AI_DATA_SCOPE,
   toAiDataScope,
   toAiDataScopePatch,
   type AiDataScope,
 } from '@/api/dataScope'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import GeneralSettingsTab from '@/components/settings/GeneralSettingsTab.vue'
 import PlatformSettingsTab from '@/components/settings/PlatformSettingsTab.vue'
 import { useProjectStore } from '@/stores/project'
@@ -119,6 +158,7 @@ import {
   toFormState,
   type FrequencyKey,
 } from '@/utils/cron'
+import { defaultExportRange } from '@/utils/exportRange'
 
 /* ---------- Tab ---------- */
 /* Tab 名用英文标识符存、中文放 label，界面只展示 label
@@ -361,6 +401,9 @@ async function handleSave(): Promise<void> {
     reminderAiFailed.value = updated.reminder_ai_failed_enabled !== 0
     retentionDays.value = updated.retention_days ?? 0
     aiDataScope.value = toAiDataScope(updated)
+    /* 同步 store 里的项目行：顶栏、审查历史、Git 审查页都从 store 取时区。
+       不更新的话刚改完时区这些地方还会按旧项目对象显示旧时区 */
+    projectStore.updateProjectInList(updated)
     /* 时区变了，后端已重载调度器；提示里说清楚，避免用户以为要重启 */
     saveMessage.value =
       previousTimezone.trim() !== updated.timezone ? '已保存，定时计划已按新配置生效' : '已保存'
@@ -368,6 +411,68 @@ async function handleSave(): Promise<void> {
     saveError.value = err instanceof Error ? err.message : String(err)
   } finally {
     saving.value = false
+  }
+}
+
+/* ---------- 周期报告导出（FR-11） ---------- */
+const exportDialogVisible = ref(false)
+const exportFrom = ref('')
+const exportTo = ref('')
+const exportLoading = ref(false)
+const exportError = ref('')
+
+const exportTimezone = computed(() => {
+  const value = timezone.value.trim()
+  return value !== '' && isValidTimezone(value) ? value : DEFAULT_TIMEZONE
+})
+
+const exportRangeError = computed(() => {
+  const from = exportFrom.value.trim()
+  const to = exportTo.value.trim()
+
+  if (from === '' || to === '') return '请选择开始日期和结束日期'
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    return '日期格式不正确'
+  }
+  if (from > to) return '开始日期不能晚于结束日期'
+  return ''
+})
+
+/* 默认最近 30 天（含项目时区的今天），日期加减与浏览器/服务端时区无关 */
+function openExportDialog(): void {
+  const range = defaultExportRange(exportTimezone.value)
+  exportFrom.value = range.from
+  exportTo.value = range.to
+  exportError.value = ''
+  exportDialogVisible.value = true
+}
+
+async function handleExportReviews(): Promise<void> {
+  if (exportLoading.value) return
+  exportError.value = ''
+
+  const from = exportFrom.value.trim()
+  const to = exportTo.value.trim()
+  /* 区间非法时按钮已禁用；这里再挡一次，绝不发出会导出全量的请求 */
+  if (exportRangeError.value !== '') return
+
+  exportLoading.value = true
+  try {
+    const text = await exportProjectReviews(projectId.value, from, to)
+    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `reviews-${projectId.value}-${from}-${to}.md`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    exportDialogVisible.value = false
+  } catch (err) {
+    exportError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    exportLoading.value = false
   }
 }
 
@@ -525,6 +630,75 @@ watch(projectId, () => void load(), { immediate: true })
       height: 2px;
       background: $color-primary;
     }
+  }
+}
+
+/* ---------- 周期导出弹窗 ---------- */
+.export-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.export-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: $color-text-primary;
+}
+
+.export-control {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-family: inherit;
+  color: $color-text-primary;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+  outline: none;
+
+  &:focus {
+    border-color: $color-primary;
+  }
+}
+
+.export-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: $color-text-secondary;
+}
+
+.export-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: $color-danger;
+}
+
+.export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  color: $color-text-primary;
+  background: $color-bg-page;
+  border: 1px solid $color-border;
+  border-radius: 6px;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+
+  &--primary {
+    color: #fff;
+    background: $color-primary;
+    border-color: $color-primary;
   }
 }
 </style>

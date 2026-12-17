@@ -228,8 +228,8 @@
           </header>
           <div class="card-body">
             <!-- 四种状态互斥，按「加载 → 失败 → 空 → 列表」排优先级，同其他卡片。
-                 数据来自 GET /api/projects/:id/reminders 的 pending：待处理提醒
-                 每次现算、不落表；这里不展示已处理列表。 -->
+                 数据来自 GET /api/projects/:id/reminders 的 pending：提醒持久化在
+                 reminders 表（待处理与已处理同一张表）；这里不展示已处理列表。 -->
             <div v-if="remindersLoading" class="project-state">加载中...</div>
             <div v-else-if="remindersError" class="project-state project-state--error">
               {{ remindersError }}
@@ -374,6 +374,15 @@
         </div>
       </div>
     </section>
+
+    <!-- ---------- 审查结果弹窗（和 Git 审查页共用） ---------- -->
+    <ReviewResultModal
+      v-model:show="reviewResultVisible"
+      :project-id="projectId"
+      :timezone="projectTimezone"
+      :snapshot="reviewResultSnapshot"
+      :before-leave="refreshAll"
+    />
   </div>
 </template>
 
@@ -387,9 +396,10 @@ import { getHeatmap, type HeatmapProject } from '@/api/heatmap'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { getProjectsOverview, type OverviewItem, type RecentReview } from '@/api/projects'
 import { getReminders, type Reminder } from '@/api/reminders'
-import { runReview } from '@/api/snapshots'
+import { runReview, type Snapshot } from '@/api/snapshots'
 import { getTasks, type Task } from '@/api/tasks'
 import NoteTip from '@/components/common/NoteTip.vue'
+import ReviewResultModal from '@/components/review/ReviewResultModal.vue'
 import { useProjectStore } from '@/stores/project'
 
 const router = useRouter()
@@ -1003,6 +1013,9 @@ async function refreshAll(): Promise<void> {
 /* 和 GitView 的「立即审查」同一个套路：采一遍仓库、落一条快照、触发 AI 评估，
    整条链路几秒。在途时按钮禁用 + 全屏遮断点击，避免连点产生多条快照 */
 const reviewing = ref(false)
+/* 审查结果弹窗：和 Git 审查页共用同一个组件，展示本次审查的核心结论 */
+const reviewResultVisible = ref(false)
+const reviewResultSnapshot = ref<Snapshot | null>(null)
 
 async function handleReview(): Promise<void> {
   if (reviewing.value) return
@@ -1023,6 +1036,8 @@ async function handleReview(): Promise<void> {
        （见 api/snapshots.ts）。失败的那条也要出现在审查记录里，所以照常重取 */
     const snapshot = await runReview(projectId.value)
     result = snapshot.status === 'success' ? '审查完成' : '审查完成，但仓库采集失败'
+    reviewResultSnapshot.value = snapshot
+    reviewResultVisible.value = true
     /* 快照、提醒、完成率、热力图都会变，整页重取——复用「刷新数据」那条路 */
     await refreshAll()
   } catch (err) {

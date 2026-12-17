@@ -4,7 +4,8 @@ import { defineComponent } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { mount, flushPromises } from '@vue/test-utils'
 import { getDiff, getSnapshots, runReview, type Snapshot } from '@/api/snapshots'
-import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
+import { getProjectReviews, getReviewBySnapshot, reevaluateProject, type ReviewListItem } from '@/api/reviews'
+import { getCommitTrend, type CommitTrend } from '@/api/trends'
 import { ApiError } from '@/api/error'
 import GitView from '@/views/GitView.vue'
 
@@ -19,6 +20,12 @@ vi.mock('@/api/snapshots', () => ({
 
 vi.mock('@/api/reviews', () => ({
   getProjectReviews: vi.fn<typeof getProjectReviews>(),
+  getReviewBySnapshot: vi.fn<typeof getReviewBySnapshot>(),
+  reevaluateProject: vi.fn<typeof reevaluateProject>(),
+}))
+
+vi.mock('@/api/trends', () => ({
+  getCommitTrend: vi.fn<typeof getCommitTrend>(),
 }))
 
 /* Vant 的两个 Toast 换掉、其余照旧（模板里要用真的 Icon 组件）。
@@ -49,13 +56,17 @@ vi.mock('@/utils/toast', () => ({
 
 const mockGetSnapshots = vi.mocked(getSnapshots)
 const mockGetProjectReviews = vi.mocked(getProjectReviews)
+const mockGetCommitTrend = vi.mocked(getCommitTrend)
 const mockRunReview = vi.mocked(runReview)
+
+const EMPTY_TREND: CommitTrend = { days: 14, dates: [], counts: [] }
 
 /* 默认一条快照、一份报告都没有：够把页面渲染起来，
    需要数据的用例自己传 */
 async function mountGit(data: { snapshots?: Snapshot[]; reviews?: ReviewListItem[] } = {}) {
   mockGetSnapshots.mockResolvedValue(data.snapshots ?? [])
   mockGetProjectReviews.mockResolvedValue(data.reviews ?? [])
+  mockGetCommitTrend.mockResolvedValue(EMPTY_TREND)
 
   /* 页面从地址的 /projects/:id 取项目，没有路由时 useRoute 拿不到参数。
      报告详情那条路由是给审查历史里的评估链接解析 href 用的 */
@@ -125,7 +136,7 @@ describe('立即审查：409 定时任务在跑', () => {
     await flushPromises()
 
     expect(vantMocks.showToast).toHaveBeenCalledWith(
-      expect.objectContaining({ message: '定时审查正在后台进行，请稍候刷新查看' }),
+      expect.objectContaining({ message: '定时审查正在进行中，请稍后再试' }),
     )
     /* 说明区那行红字是给真错误留的，409 不该落到这里 */
     expect(wrapper.find('.note-line--danger').exists()).toBe(false)

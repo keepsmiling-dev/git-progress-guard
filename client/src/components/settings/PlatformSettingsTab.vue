@@ -44,12 +44,20 @@
               <span class="credential-account">{{ item.account_name || '账号未验证' }}</span>
             </div>
 
-            <span v-if="item.account_name" class="credential-badge">已授权</span>
+            <!-- 凭据解不开时优先显示失效标记：哪怕账号名还在，这份密文
+                 也已经不能用了，必须重新保存 Token -->
+            <span
+              v-if="item.is_valid === false"
+              class="credential-badge credential-badge--invalid"
+            >
+              凭据已失效，请重新保存
+            </span>
+            <span v-else-if="item.account_name" class="credential-badge">已授权</span>
             <span v-else class="credential-badge credential-badge--muted">未授权</span>
 
             <div class="credential-actions">
               <button type="button" class="text-button" @click="startReauthCredential(item)">
-                重新授权
+                重新授权 / 更新 Token
               </button>
               <button
                 type="button"
@@ -538,6 +546,13 @@ select.field-control {
     color: $color-text-secondary;
     background: $color-bg-sidebar;
     border-color: $color-border;
+  }
+
+  /* 密文无法用当前 ENCRYPTION_KEY 解密：红标提示重新保存 Token */
+  &--invalid {
+    color: $color-danger;
+    background: $color-danger-light;
+    border-color: rgba($color-danger, 0.4);
   }
 }
 

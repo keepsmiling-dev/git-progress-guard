@@ -272,6 +272,10 @@ export interface CheckRepoResult {
      目前只在提示框里做兜底用
      （见 components/AddProject/Step1Connect.vue 的 applyCheckResult） */
   errors: string[]
+  /* 仓库真实本地分支（refs/heads/），添加项目页下拉只展示这些 */
+  branches: string[]
+  /* 当前 HEAD 指向的分支；detached HEAD 或空仓库时为 null */
+  currentBranch: string | null
 }
 
 /* 建项目之前先问一句「这个路径和分支能不能用」。它不落库、不改任何记录，
@@ -305,6 +309,8 @@ export interface CheckRemoteSuccess {
   default_branch: string
   recent_push: string | null
   private: boolean
+  /* 远端真实分支列表（至少包含默认分支），添加外部项目时下拉用 */
+  branches: string[]
 }
 
 export interface CheckRemoteFailure {
@@ -322,4 +328,16 @@ export function checkRemoteRepo(data: CheckRemoteInput): Promise<CheckRemoteResu
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   })
+}
+
+/* GET /api/projects/:id/branches 的响应。本地项目 current_branch 是
+   当前签出分支（detached HEAD 为 null），外部项目固定为 null。
+   读取失败时后端回 400 + field: branch，调用方用 ApiError.message 展示并允许重试 */
+export interface ProjectBranchesResult {
+  branches: string[]
+  current_branch: string | null
+}
+
+export function getProjectBranches(projectId: number): Promise<ProjectBranchesResult> {
+  return request<ProjectBranchesResult>(`${BASE_URL}/${projectId}/branches`)
 }

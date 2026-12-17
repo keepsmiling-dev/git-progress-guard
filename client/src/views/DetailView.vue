@@ -64,6 +64,12 @@
         <template v-if="projectLoading">正在加载项目...</template>
         <template v-else-if="projectError">{{ projectError }}</template>
         <template v-else-if="project === null">项目不存在。</template>
+        <template v-else-if="project.external_platform !== null"
+          >外部仓库 {{ project.external_platform }} {{ project.repo_owner }}/{{
+            project.repo_name
+          }}
+          · 观察分支 {{ project.branch }} · 最近审查 {{ lastReviewText }}</template
+        >
         <template v-else
           >本地仓库 {{ project.repo_path }} · 观察分支 {{ project.branch }} · 最近审查
           {{ lastReviewText }}</template

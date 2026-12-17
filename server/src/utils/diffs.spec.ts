@@ -8,8 +8,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mockState = vi.hoisted(() => ({
   snapshots: [] as Array<Record<string, unknown>>,
   completedTasks: [] as Array<{ id: number; title: string; completed_at: string }>,
+  statusChanges: [] as Array<{
+    task_id: number
+    title: string | null
+    old_status: string | null
+    new_status: string | null
+  }>,
   addedCount: 0,
-  calls: [] as Array<{ query: 'snapshots' | 'completed' | 'count'; args: unknown[] }>,
+  calls: [] as Array<{
+    query: 'snapshots' | 'completed' | 'count' | 'statusChanges'
+    args: unknown[]
+  }>,
 }))
 
 vi.mock('../db', () => {
@@ -28,6 +37,15 @@ vi.mock('../db', () => {
         get: (...args: unknown[]) => {
           mockState.calls.push({ query: 'count', args })
           return { count: mockState.addedCount }
+        },
+      }
+    }
+
+    if (sql.includes('FROM audit_logs')) {
+      return {
+        all: (...args: unknown[]) => {
+          mockState.calls.push({ query: 'statusChanges', args })
+          return mockState.statusChanges
         },
       }
     }
@@ -62,6 +80,7 @@ function makeSnapshot(overrides: Record<string, unknown> = {}): Record<string, u
 beforeEach(() => {
   mockState.snapshots = []
   mockState.completedTasks = []
+  mockState.statusChanges = []
   mockState.addedCount = 0
   mockState.calls = []
 })
@@ -79,6 +98,7 @@ describe('computeSnapshotDiff', () => {
       changed_files_removed: [],
       branch_changed: false,
       tasks_completed: [],
+      task_status_changes: [],
       tasks_added_count: 0,
     })
     /* 没有快照就不该再查任务区间 */
@@ -147,7 +167,34 @@ describe('computeSnapshotDiff', () => {
       { query: 'snapshots', args: [1] },
       { query: 'completed', args: [1, '2026-11-03 02:00:00', '2026-11-04 02:00:00'] },
       { query: 'count', args: [1, '2026-11-03 02:00:00', '2026-11-04 02:00:00'] },
+      { query: 'statusChanges', args: [1, '2026-11-03 02:00:00', '2026-11-04 02:00:00'] },
     ])
+  })
+
+  it('返回全部任务状态变化，done 与已完成列表去重，删除任务标题回退 #id', () => {
+    mockState.snapshots = [
+      makeSnapshot({ id: 2, created_at: '2026-11-04 02:00:00' }),
+      makeSnapshot({ id: 1, created_at: '2026-11-03 02:00:00' }),
+    ]
+    mockState.completedTasks = [
+      { id: 16, title: 'Prompt 设计', completed_at: '2026-11-03 10:00:00' },
+    ]
+    mockState.statusChanges = [
+      { task_id: 16, title: 'Prompt 设计', old_status: 'in_progress', new_status: 'done' },
+      { task_id: 17, title: '接入模型', old_status: 'in_progress', new_status: 'blocked' },
+      { task_id: 18, title: null, old_status: 'not_started', new_status: 'in_progress' },
+    ]
+
+    const result = computeSnapshotDiff(1)
+
+    expect(result.status).toBe('diff')
+    if (result.status !== 'diff') return
+    expect(result.task_status_changes).toEqual([
+      { task_id: 17, title: '接入模型', old_status: 'in_progress', new_status: 'blocked' },
+      { task_id: 18, title: '#18', old_status: 'not_started', new_status: 'in_progress' },
+    ])
+    /* tasks_completed 语义不变，16 号任务仍由 completed 列表代表 */
+    expect(result.tasks_completed).toEqual(mockState.completedTasks)
   })
 
   it('老库行的 recent_commits / changed_files 为 NULL 时按空数组处理', () => {

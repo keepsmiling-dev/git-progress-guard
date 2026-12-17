@@ -194,7 +194,9 @@
               <div class="field-label">导出审查记录</div>
               <div class="field-hint">包含快照、结论与用户反馈</div>
             </div>
-            <button type="button" class="btn btn--ghost">导出</button>
+            <button type="button" class="btn btn--ghost" @click="emit('exportReviews')">
+              导出
+            </button>
           </div>
         </div>
       </section>
@@ -214,6 +216,11 @@ import { COMMON_TIMEZONES, formatTimezone, isValidTimezone, type FrequencyKey } 
 defineProps<{
   /* 定时审查的只读配置：自定义 cron 由页面加载后传下来 */
   customCron: string
+}>()
+
+/* 导出动作交给父级：起止日期弹窗和下载逻辑属于设置页外壳 */
+const emit = defineEmits<{
+  exportReviews: []
 }>()
 
 /* 项目时区可编辑：父级持有真相，保存时并入现有 PUT */

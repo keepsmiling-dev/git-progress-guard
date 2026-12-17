@@ -424,15 +424,21 @@ pack 组装器仍然直接查库，不调用这两个 HTTP 接口——服务端
 枚举值是固定字面量，模型必须原样输出，服务端不做中英映射——`reviews.ai_status`
 在 `docs/02-架构与设计/数据模型.md` 里存的就是这五个中文值加上「评估不可用」。
 
-`evidence[].subtext` 不在模型契约里：校验通过后由 `server/src/agent/subtext.ts`
-按 `source_id` 查库 / 查 pack 拼装，和 evidence 一起落进 `reviews.evidence`。
-- `task:` / `milestone:`：有 `completed_at` 时只用它（`completion_source = 'ui'`
-  写「完成人确认完成，时间」，`system` 写「系统自动标记完成，时间」）；没有才用
-  `updated_at`（有负责人时前缀「负责人X，」）。时间相对本次评估的 `generated_at`
-  说成「今天 / 昨天」，超过昨天写「M月D日 HH:mm」。
-- `commit:`：取 pack 里的 `author` 和 `committed_at`，写成「作者，时间」。
-- `snapshot:`：按 `review_window` 两端写「M月D日与M月D日的计划版本比较」。
-- 查不到的记录（已删除的任务、correction、未知前缀）为 `null`，前端整行不渲染。
+`evidence[].time_meta` 不在模型契约里：校验通过后由 `server/src/agent/subtext.ts`
+按 `source_id` 生成结构化 UTC 时间元数据，和 evidence 一起落进 `reviews.evidence`。
+事件类型为 `task_completed` / `task_updated` / `milestone` / `snapshot_window` / `commit`；
+证据 JSON 不保存「今天 15:11」这类写死的本地时间字符串，`content` 生成时去掉具体
+时刻，只保留不含时间的事实文案。
+- `task:` / `milestone:`：有 `completed_at` 时记录完成事件（`completed_by` /
+  `completion_source`），否则记录更新事件（任务带 `assignee`）；元数据都是原始 UTC。
+- `commit:` / `snapshot:` 以及老报告：由 `server/src/utils/evidenceTime.ts` 按
+  `source_id` 回溯 `audit_logs`、快照原始提交行和 `review_window` 补齐 `time_meta`。
+- 报告页和导出件按**当前项目时区**（报告页取 `projectStore` 当前项目）把
+  `time_meta` 渲染成「今天 15:11 / 昨天 17:48 / M月D日 HH:mm」；相对日期以报告
+  生成时刻为基准。历史 AI 叙述 `content` 不改写，不一致时在证据卡片顶部说明。
+
+`evidence[].subtext` 只保留给 2026-12-16 之前的老报告做降级兜底，新报告不再写入；
+只有查不到 `time_meta` 时才使用旧 `subtext`。
 
 ### 3.2 Zod Schema
 

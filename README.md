@@ -60,6 +60,8 @@ cd client && npm install && cd ..
 # 2. 配置环境变量
 cp .env.example .env
 # 至少填 LLM_API_KEY（AI 评估）和 ENCRYPTION_KEY（外部平台 Token）
+# 注意：ENCRYPTION_KEY 一旦更换，已保存的平台 Token 密文将无法解密，
+# 需要到「设置 → 平台集成」重新保存 Token；备份数据库时务必同时保留 .env
 
 # 3. 启动后端（终端 1）
 npx tsx server/src/index.ts
@@ -106,11 +108,11 @@ Windows 下也可以双击根目录的 `start.bat`：自动检查 Node、按需�
 | 项 | 现状 |
 | --- | --- |
 | 使用形态 | 本地单人运行，无登录与权限；默认监听全部网卡，**不要直接暴露到公网** |
-| AI 数据范围 | `share_plan` / `share_git_meta` 已真正裁剪（含外部 PR）；代码内容、远端状态、Ollama 暂未接入，界面已禁用；两个都关时跳过 AI 评估 |
+| AI 数据范围 | 本期不采集代码内容与远端状态，FR-10 仅覆盖计划与 Git 元数据：`share_plan` / `share_git_meta` 已真正裁剪（含外部 PR）；`share_code_content` / `share_remote_status` / Ollama 未接入，界面禁用并保存归一化；两个都关时跳过 AI 评估 |
 | 历史保留 | 项目级 `retention_days`：0 永久保留，新建项目默认 90 天；老项目升级后为 0，需在设置页主动开启。每日及启动时清理超期快照，最新快照与最新成功快照始终保留（2026-12-08 决策） |
 | 修改记录 | 只保留最后更新时间和完成来源，没有逐次修改审计（2026-12-07 决策） |
 | Ollama | 仅预留枚举，未实现；界面禁用，保存时归一化为 API Key |
-| 外部平台 | 只拉 PR 元数据；不采集 CI 状态、代码与提交，外部项目不执行 git |
+| 外部平台 | 只拉 PR 元数据；不采集 CI 状态、代码与提交，外部项目不执行 git。`ENCRYPTION_KEY` 变更后已有 Token 密文不可解密，会标记「凭据已失效，请重新保存」，需到设置页重新授权 |
 | 交付形态 | 开发态两进程；交付态由后端单进程托管 `client/dist`，前端与 API 同源，无 PWA |
 | 测试 | 后端行覆盖率约 36%；真实调用模型的 AI 评测默认 skip，需手动开启 |
 

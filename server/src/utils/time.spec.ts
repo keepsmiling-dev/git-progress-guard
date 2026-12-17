@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { dateIn, daysUntil, localNowIn, parseUtcText, toLocalIn, todayIn, utcNowText } from './time'
+import {
+  dateIn,
+  daysUntil,
+  localDateStartUtc,
+  localNowIn,
+  parseUtcText,
+  toLocalIn,
+  todayIn,
+  utcNowText,
+} from './time'
 
 /* 时间口径是铁律 9：库里存 UTC、界面和 Evidence Pack 按项目时区。
    这里不测「机器本地时区」——测试机在哪都该得到同一组结果。
@@ -107,5 +116,26 @@ describe('daysUntil', () => {
 
   it('到期日格式不对返回 null，调用方跳过这条', () => {
     expect(daysUntil('2026-11-03', '下周五')).toBeNull()
+  })
+})
+
+describe('localDateStartUtc', () => {
+  it('按项目时区把自然日零点换算成 UTC 文本', () => {
+    expect(localDateStartUtc('Asia/Shanghai', '2026-12-01')).toBe('2026-11-30 16:00:00')
+    expect(localDateStartUtc('America/New_York', '2026-12-01')).toBe('2026-12-01 05:00:00')
+    expect(localDateStartUtc('UTC', '2026-12-01')).toBe('2026-12-01 00:00:00')
+  })
+
+  it('夏令时切换日按当天实际偏移换算', () => {
+    /* 2026-03-08 纽约在 07:00Z 切到 EDT(-4)，当天零点仍是 EST(-5) */
+    expect(localDateStartUtc('America/New_York', '2026-03-08')).toBe('2026-03-08 05:00:00')
+    /* 2026-11-01 之后回到 EST(-5) */
+    expect(localDateStartUtc('America/New_York', '2026-11-01')).toBe('2026-11-01 04:00:00')
+  })
+
+  it('非法日期或格式返回 null，时区非法兜底 UTC', () => {
+    expect(localDateStartUtc('Asia/Shanghai', '2026-02-31')).toBeNull()
+    expect(localDateStartUtc('Asia/Shanghai', '2026/12/01')).toBeNull()
+    expect(localDateStartUtc('Not/AZone', '2026-12-01')).toBe('2026-12-01 00:00:00')
   })
 })

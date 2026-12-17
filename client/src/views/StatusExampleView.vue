@@ -6,8 +6,11 @@
   <div class="status-example">
     <!-- ---------- 标题区 ---------- -->
     <header class="page-header">
-      <h1 class="page-title">状态示例</h1>
-      <p class="page-subtitle">首次使用、证据不足与服务异常的界面行为。</p>
+      <h1 class="page-title">
+        状态示例
+        <span class="demo-badge">演示页面</span>
+      </h1>
+      <p class="page-subtitle">演示页面：首次使用、证据不足与服务异常的界面行为。</p>
     </header>
 
     <!-- ---------- 左右两栏 ---------- -->
@@ -110,8 +113,13 @@
             <div class="alert alert--neutral">AI 请求超时。Git 快照已保存，规则提醒仍可查看。</div>
 
             <div class="actions">
-              <button type="button" class="btn btn--ghost" @click="handleRetryEvaluate">
-                重试评估
+              <button
+                type="button"
+                class="btn btn--ghost"
+                :disabled="evaluateRetrying"
+                @click="handleRetryEvaluate"
+              >
+                {{ evaluateRetrying ? '重试中…' : '重试评估' }}
               </button>
             </div>
           </div>
@@ -168,6 +176,7 @@ import { showLoadingToast, showToast } from 'vant'
 /* Toast 的样式按需引入；外观覆盖在文件末尾那段非 scoped 的 style 里 */
 import 'vant/es/toast/style/index'
 import { runReview } from '@/api/snapshots'
+import { reevaluateProject } from '@/api/reviews'
 import { useProjectStore } from '@/stores/project'
 
 const route = useRoute()
@@ -225,11 +234,28 @@ async function handleRetryCollect(): Promise<void> {
   showToast({ message, className: 'status-toast' })
 }
 
-/* ---------- AI 评估不可用：模拟重试 ---------- */
-/* 后端没有「只重评不采集」的正式接口（debug-evaluate 是调试入口），
-   这一页只演示交互，弹提示即可 */
-function handleRetryEvaluate(): void {
-  showToast({ message: '已发起重试', className: 'status-toast' })
+/* ---------- AI 评估不可用：接正式重评接口（P0-07） ---------- */
+/* 不采新快照，只在最新快照上追加一条 review；失败原因按接口返回展示 */
+const evaluateRetrying = ref(false)
+
+async function handleRetryEvaluate(): Promise<void> {
+  if (evaluateRetrying.value) return
+  evaluateRetrying.value = true
+
+  let message = ''
+  try {
+    const result = await reevaluateProject(projectId.value)
+    message =
+      result.ai_status === '评估不可用'
+        ? `重试完成，评估仍不可用：${result.error_message ?? '原因未记录'}`
+        : `重试成功：${result.ai_status}`
+  } catch (err) {
+    message = err instanceof Error ? err.message : String(err)
+  } finally {
+    evaluateRetrying.value = false
+  }
+
+  showToast({ message, className: 'status-toast' })
 }
 
 /* ---------- 用户纠错 ---------- */
@@ -288,6 +314,19 @@ async function handleSubmitFeedback(): Promise<void> {
   /* 全局 .page-title 的颜色写死成 #1f2329，这里改成引用变量 */
   .page-title {
     color: $color-text-primary;
+  }
+
+  .demo-badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 18px;
+    color: $color-warning;
+    background: rgba($color-warning, 0.1);
+    border-radius: 4px;
+    vertical-align: middle;
   }
 
   .page-subtitle {

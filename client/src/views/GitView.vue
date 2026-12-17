@@ -3,7 +3,7 @@
        统计方块 / 工作区文件 / 最近提交取最近一条快照（GET limit=1），
        审查历史取快照列表（GET limit=10），触发与评估两列按 snapshot_id
        关联 reviews 列表里该快照最新的一份报告，「立即审查」触发 POST review。
-       近 14 天提交活动没有对应接口，仍然是 script 里的假数据 -->
+       近 14 天提交活动来自 GET /api/projects/:id/trends（真实仓库聚合） -->
 
   <div class="git">
     <!-- ---------- 标题区 ---------- -->
@@ -24,7 +24,13 @@
             :disabled="reviewing"
             @click="handleReview"
           >
-            立即审查
+            <VanLoading
+              v-if="reviewing"
+              class="btn-loading"
+              size="14"
+              color="currentColor"
+            />
+            {{ reviewing ? '审查中...' : '立即审查' }}
           </button>
         </div>
       </div>
@@ -270,12 +276,20 @@
               {{ commitsExpanded ? '收起 ▴' : `展开全部 ${commitRows.length} 条 ▾` }}
             </button>
 
-            <!-- 近 14 天提交活动。后端没有按天统计提交的接口
-                 （快照只留最近 20 条提交，覆盖不了 14 天窗口），这一块保留假数据。
-                 柱状图本体是 MiniBarChart（PR 活跃度趋势也用它），
-                 这里只留和提交列表之间的间距 -->
+            <!-- 近 14 天提交活动。数据来自 GET /api/projects/:id/trends：
+                 后端按项目时区切日、现跑 git log 聚合，不读快照。
+                 加载中 / 失败 / 全 0 都在图表位置换文案，不画假柱子 -->
             <div class="activity">
-              <MiniBarChart :values="activityValues" :from-label="activityFrom" />
+              <p v-if="commitTrendLoading" class="activity-state">加载中...</p>
+              <p v-else-if="commitTrendError" class="activity-state activity-state--error">
+                {{ commitTrendError }}
+              </p>
+              <template v-else-if="commitTrend">
+                <MiniBarChart :values="commitTrend.counts" :from-label="commitTrendFrom" />
+                <p v-if="!commitTrendHasActivity" class="activity-state activity-state--empty">
+                  近 14 天没有提交
+                </p>
+              </template>
             </div>
           </div>
         </section>
@@ -339,9 +353,17 @@
               </div>
 
               <p v-if="prTrendLoading" class="pr-activity-state">加载中...</p>
-              <p v-else-if="prTrendError" class="pr-activity-state pr-activity-state--error">
-                {{ prTrendError }}
-              </p>
+              <div v-else-if="prTrendError" class="pr-activity-state pr-activity-state--error">
+                <span>{{ prTrendError }}</span>
+                <button
+                  v-if="prTrendCredentialInvalid"
+                  type="button"
+                  class="pr-activity-link"
+                  @click="goPlatformSettings"
+                >
+                  去设置页
+                </button>
+              </div>
               <p v-else-if="!prTrendHasActivity" class="pr-activity-state">近期无 PR 活动</p>
               <MiniBarChart v-else :values="prTrendCounts" :from-label="prTrendFromLabel" />
             </div>
@@ -406,6 +428,18 @@
     <!-- 和设置页用的是同一个组件（components/schedule/ScheduleConfigModal）：
          组件自己按 projectId 加载 / 保存，保存成功后关闭并回调，
          这一页只负责把返回值写进副标题的计划文案 -->
+    <!-- ---------- 审查结果弹窗 ---------- -->
+    <!-- 只展示核心结论；关闭或跳转报告前先刷新本页快照 / 审查历史 / PR 数据 -->
+    <ReviewResultModal
+      v-model:show="reviewResultVisible"
+      :project-id="projectId"
+      :timezone="projectTimezone"
+      :snapshot="reviewResultSnapshot"
+      :failure-label="failureLabel"
+      :before-leave="refreshAfterReviewResult"
+    />
+
+    <!-- ---------- 审查计划弹窗 ---------- -->
     <ScheduleConfigModal
       v-model:show="planOpen"
       :project-id="projectId"
@@ -417,9 +451,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { Icon as VanIcon } from 'vant'
+import { Icon as VanIcon, Loading as VanLoading } from 'vant'
 import { showLoadingToast, showToast } from '@/utils/toast'
 import 'vant/es/icon/style/index'
+import 'vant/es/loading/style/index'
 /* Loading Toast 的样式按需引入。外观覆盖在文件末尾那段非 scoped 的 style 里
    （Toast 是 teleport 到 body 上的，scoped 选择器够不着它） */
 import 'vant/es/toast/style/index'
@@ -427,8 +462,10 @@ import { ApiError } from '@/api/error'
 import { getProjectPrTrends, type Project, type PrTrendsResult } from '@/api/projects'
 import { getProjectReviews, type ReviewListItem } from '@/api/reviews'
 import { getDiff, getSnapshots, runReview, type DiffResult, type Snapshot } from '@/api/snapshots'
+import { getCommitTrend, type CommitTrend } from '@/api/trends'
 import MiniBarChart from '@/components/common/MiniBarChart.vue'
 import NoteTip from '@/components/common/NoteTip.vue'
+import ReviewResultModal from '@/components/review/ReviewResultModal.vue'
 import ScheduleConfigModal from '@/components/schedule/ScheduleConfigModal.vue'
 import StatsCard, { type StatsItem } from '@/components/StatsCard.vue'
 import { useProjectStore } from '@/stores/project'
@@ -565,6 +602,10 @@ const error = ref('')
    是两件事：这个标记挡住键盘（Enter 连发）和样式上的按钮态，
    Toast 的 forbidClick 挡住鼠标和触摸 */
 const reviewing = ref(false)
+/* 审查结束后的结果弹窗：保存本次 runReview 返回的快照交给公共组件，
+   组件负责取最新评估 / 重新评估 / 关闭前刷新页面 */
+const reviewResultVisible = ref(false)
+const reviewResultSnapshot = ref<Snapshot | null>(null)
 /* 刚才那次「立即审查」请求本身失败的原因（404 / 500 / 断网）。和 error 分开：
    一个是「这一页的数据没加载到」，一个是「这次动作没成」，
    发生之后页面该变成什么样并不一样（加载失败时整块换成错误文字，
@@ -709,6 +750,16 @@ function goReports(): void {
 }
 
 /* ---------- 手动审查 ---------- */
+/* 结果弹窗关闭 / 跳转报告前刷新这一页：最新快照、审查历史、报告列表、
+   差异和趋势。commit trend 会由 load() 切 loading 时触发；外部项目的
+   PR 趋势单独刷新，不阻塞关闭 */
+async function refreshAfterReviewResult(): Promise<void> {
+  await Promise.all([load(), loadDiff()])
+  if (isExternal.value) {
+    void loadPrTrends(projectId.value)
+  }
+}
+
 async function handleReview(): Promise<void> {
   if (reviewing.value) return
   reviewing.value = true
@@ -738,13 +789,11 @@ async function handleReview(): Promise<void> {
   try {
     /* 采集失败也是 201 加一条新快照，Promise 照样 resolve，只有看 status
        才知道成没成（见 api/snapshots.ts 的说明）。
-       这里不再额外记一句失败原因：下面的重新加载会把最新那条快照读回来，
-       副标题按 status === 'failed' 整段换成失败结论 + 原因全文 */
-    await runReview(projectId.value)
-    /* 成败都要重取：失败的那条也要出现在审查历史里。
-       差异也一起刷新，否则刚审完的这条不会出现在「本次变化」里，
-       卡片还停在上一对快照的对比结果上 */
-    await Promise.all([load(), loadDiff()])
+       成功 / 失败都交给同一个结果弹窗展示核心结论；
+       页面数据在弹窗关闭或跳转报告前刷新，不在这次请求里重复拉取 */
+    const snapshot = await runReview(projectId.value)
+    reviewResultSnapshot.value = snapshot
+    reviewResultVisible.value = true
   } catch (err) {
     /* 409：定时任务正在跑同一个项目（后端 routes/reviews.ts 拦下的）。
        按状态码判而不是看 message：后端改一个字，文案比对就静默失效了 */
@@ -768,7 +817,7 @@ async function handleReview(): Promise<void> {
      提示一起收掉，界面上什么都看不到 */
   if (conflict) {
     showToast({
-      message: '定时审查正在后台进行，请稍候刷新查看',
+      message: '定时审查正在进行中，请稍后再试',
       className: 'review-toast',
     })
   }
@@ -842,6 +891,7 @@ function diffFields(result: DiffResult | null) {
     filesAdded: result.changed_files_added?.length ?? 0,
     filesRemoved: result.changed_files_removed?.length ?? 0,
     completed: result.tasks_completed?.length ?? 0,
+    statusChanges: result.task_status_changes?.length ?? 0,
     added: result.tasks_added ?? 0,
     branchChanged: result.branch_changed === true,
     oldBranch: result.old_branch ?? '未知',
@@ -868,15 +918,16 @@ const gitSummaryText = computed(() => {
   return parts.join('，')
 })
 
-/* 计划那一行：任务完成、新增任务。空字符串的规则同上 */
+/* 计划那一行：任务完成、状态变化、新增任务。空字符串的规则同上 */
 const taskSummaryText = computed(() => {
   const diffValue = diffFields(diff.value)
   if (diffValue === null) return ''
 
   const parts: string[] = []
   if (diffValue.completed > 0) parts.push(`${diffValue.completed} 个任务已完成`)
+  if (diffValue.statusChanges > 0) parts.push(`状态变化 ${diffValue.statusChanges} 项`)
   if (diffValue.added > 0) parts.push(`${diffValue.added} 个新增任务`)
-  return parts.join('，')
+  return parts.join(' · ')
 })
 
 /* ---------- 时间显示 ---------- */
@@ -1256,29 +1307,67 @@ function toggleCommits(): void {
   commitsExpanded.value = !commitsExpanded.value
 }
 
-/* ---------- 近 14 天提交活动（仍是假数据） ---------- */
-/* 14 个数对应最近 14 天（含今天）每天的大致提交量，交给 MiniBarChart
-   归一化成柱高和深浅。
+/* ---------- 近 14 天提交活动（本地仓库） ---------- */
+/* 数据来自 GET /api/projects/:id/trends?days=14：后端按项目时区切日、
+   现跑 git log 聚合。这张图画的是**提交活动**，不是进度：铁律 1 说
+   Git 活动不等于业务进度，所以它不参与任何计算 */
+const commitTrend = ref<CommitTrend | null>(null)
+const commitTrendLoading = ref(false)
+const commitTrendError = ref('')
 
-   这一块接不了后端：快照里的 recent_commits 现在带日期了，但只有最近
-   20 条，覆盖不了 14 天窗口（忙的仓库一天就能超过 20 条），也没有按天
-   分组的接口。要接的话得由后端按窗口直接跑 git log 聚合
-   （routes/heatmap.ts 已经在做这件事，只是没有按项目暴露成单行数据）。
+const commitTrendHasActivity = computed(
+  () =>
+    commitTrend.value !== null &&
+    commitTrend.value.counts.length > 0 &&
+    commitTrend.value.counts.some((count) => count > 0),
+)
 
-   这张图画的是**提交活动**，不是进度：铁律 1 说 Git 活动不等于业务进度，
-   所以它不参与任何计算，卡片下面那句说明也是写这件事 */
-const activityValues: number[] = [3, 4, 6, 2, 5, 9, 4, 3, 6, 2, 4, 8, 5, 7]
+/* 横轴左端日期，直接取后端返回的 dates[0]，重排成 M月D日；
+   不前端自己推日期，跨时区会错一格 */
+const commitTrendFrom = computed(() => {
+  const first = commitTrend.value?.dates[0]
+  if (first === undefined) return ''
+  const [, month = '', day = ''] = first.split('-')
+  return `${Number(month)}月${Number(day)}日`
+})
 
-/* 「M月D日」。daysAgo 是往前推的天数，0 即今天。
-   横轴两端用它算：右端固定「今天」，左端是 14 根柱子里的第一根，
-   也就是 13 天前（含今天正好 14 天） */
-function dayLabel(daysAgo: number): string {
-  const date = new Date()
-  date.setDate(date.getDate() - daysAgo)
-  return `${date.getMonth() + 1}月${date.getDate()}日`
+async function loadCommitTrend(id: number): Promise<void> {
+  commitTrendLoading.value = true
+  commitTrendError.value = ''
+  try {
+    const result = await getCommitTrend(id, 14)
+    /* 请求期间项目可能已切换，旧项目的响应不能落到新项目卡片上 */
+    if (projectId.value !== id) return
+    commitTrend.value = result
+  } catch {
+    if (projectId.value !== id) return
+    commitTrend.value = null
+    commitTrendError.value = '获取提交趋势失败'
+  } finally {
+    if (projectId.value === id) commitTrendLoading.value = false
+  }
 }
 
-const activityFrom = dayLabel(13)
+/* 本地项目才拉提交趋势；外部项目没有本地提交，清掉展示状态。
+   isExternal 依赖项目列表和快照，任何一路后到翻转都会重新判断 */
+watch(
+  () => [projectId.value, isExternal.value, loading.value, projectStore.loaded] as const,
+  ([id, external, isLoading, projectsLoaded]) => {
+    if (external) {
+      commitTrend.value = null
+      commitTrendError.value = ''
+      commitTrendLoading.value = false
+      return
+    }
+    /* 等页面数据和项目列表都回来再判断接入方式：深链接首次进入时
+       loading 还是 true、store.projects 还是空的，isExternal 会暂时为
+       false，这时发请求会把外部项目的 /trends 打出去（后端只能回 400） */
+    if (isLoading || !projectsLoaded) return
+    if (!Number.isInteger(id) || id <= 0) return
+    void loadCommitTrend(id)
+  },
+  { immediate: true },
+)
 
 /* ---------- PR 活跃度趋势（外部项目） ---------- */
 /* 数据来自 GET /api/projects/:id/pr-trends（server/src/routes/projects.ts）。
@@ -1287,6 +1376,9 @@ const activityFrom = dayLabel(13)
 const prTrend = ref<PrTrendsResult | null>(null)
 const prTrendLoading = ref(false)
 const prTrendError = ref('')
+/* true 表示错误是后端凭据解密失败（CREDENTIAL_DECRYPT_FAILED），
+   需要显示「去设置页」的重新授权入口 */
+const prTrendCredentialInvalid = ref(false)
 
 /* 图表有没有东西可画：14 天全 0 和「接口返回空数组」都算没活动。
    MiniBarChart 本身能处理空数组（画一条空基线），
@@ -1317,6 +1409,7 @@ const prTrendFromLabel = computed(() => {
 async function loadPrTrends(id: number): Promise<void> {
   prTrendLoading.value = true
   prTrendError.value = ''
+  prTrendCredentialInvalid.value = false
 
   try {
     const result = await getProjectPrTrends(id)
@@ -1324,13 +1417,30 @@ async function loadPrTrends(id: number): Promise<void> {
        A 的响应不能落到 B 的卡片上 */
     if (projectId.value !== id) return
     prTrend.value = result
-  } catch {
+  } catch (err) {
     if (projectId.value !== id) return
     prTrend.value = null
-    prTrendError.value = '拉取 PR 数据失败'
+    if (err instanceof ApiError && err.code === 'CREDENTIAL_DECRYPT_FAILED') {
+      prTrendError.value = '平台授权已失效，请到设置页重新保存 Token。'
+      prTrendCredentialInvalid.value = true
+      return
+    }
+    /* 其余错误（平台限流、网络等）展示后端给的原因；没有 message 时
+       才退回通用文案 */
+    prTrendError.value =
+      err instanceof Error && err.message ? err.message : '拉取 PR 数据失败'
   } finally {
     if (projectId.value === id) prTrendLoading.value = false
   }
+}
+
+/* 去设置页的「平台集成」Tab 重新保存 Token */
+function goPlatformSettings(): void {
+  void router.push({
+    name: 'settings',
+    params: { id: projectId.value },
+    query: { tab: 'platform' },
+  })
 }
 
 /* 只在确认是外部项目后拉：本地项目这条接口会回 400，白跑一次请求。
@@ -1449,6 +1559,7 @@ watch(
   justify-content: center;
   /* 不许被 flex 压缩：文字长的按钮才不会被挤变形 */
   flex: 0 0 auto;
+  gap: 5px;
   height: 32px;
   padding: 0 16px;
   font-size: 13px;
@@ -1457,6 +1568,11 @@ watch(
   font-family: inherit;
   border-radius: 6px;
   cursor: pointer;
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
 
   // 白底、灰边、深色字
   &--ghost {
@@ -1943,6 +2059,18 @@ watch(
   }
 }
 
+/* 凭据失效时的「去设置页」按钮：和错误文案同一段，蓝字下划线 */
+.pr-activity-link {
+  margin-left: 6px;
+  padding: 0;
+  font: inherit;
+  color: $color-primary;
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* 平台 + 仓库的外链。整串（标识块、文字、↗）都是点击区，
    颜色由平台修饰类给，悬停只加下划线、不换色 */
 .source-link {
@@ -2182,6 +2310,24 @@ watch(
 .activity {
   flex: 0 0 auto;
   margin-top: 12px;
+}
+
+/* 提交趋势的加载 / 失败 / 空态：和 PR 趋势同一套排版 */
+.activity-state {
+  margin: 0;
+  padding: 16px 0;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  color: $color-text-secondary;
+
+  &--error {
+    color: $color-danger;
+  }
+
+  &--empty {
+    padding: 6px 0 0;
+  }
 }
 
 /* ---------- 说明区 ---------- */

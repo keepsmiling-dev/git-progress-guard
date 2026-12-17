@@ -60,28 +60,52 @@
         </template>
       </div>
 
-      <!-- 观察分支。本地项目只读：切换分支会让前后两次快照的 diff
+      <!-- 观察分支。本地项目只读禁用：切换分支会让前后两次快照的 diff
            建立在两套不同的代码树上，而且本地采集不能 checkout（铁律 5）。
-           外部平台走 API 拉 PR，不受本地工作区影响，允许改 -->
+           外部平台走 API 拉 PR，不受本地工作区影响，允许从远端真实分支里选 -->
       <div class="field">
         <label class="field-label" for="edit-project-branch"
           >观察分支<span class="field-required">*</span></label
         >
-        <!-- 用 readonly 而不是 disabled：disabled 的输入框收不到点击事件，
-             就没法在点击时把原因写进 field-error。readonly 仍然阻止输入 -->
-        <input
-          id="edit-project-branch"
-          v-model="form.branch"
-          class="field-control"
-          :class="{ 'field-control--readonly': !isExternal }"
-          type="text"
-          placeholder="main"
-          :readonly="!isExternal"
-          :aria-readonly="!isExternal"
-          @click="handleBranchClick"
-        />
-        <!-- 点击只读输入框时在这里给出原因；后端 / 校验错误优先 -->
-        <p class="field-error" role="alert">{{ errors.branch || branchNotice }}</p>
+        <template v-if="isExternal">
+          <select
+            id="edit-project-branch"
+            v-model="form.branch"
+            class="field-control"
+            :disabled="
+              saving || branchesLoading || branchesError !== '' || branchOptions.length === 0
+            "
+          >
+            <option v-if="selectableBranches.length === 0" value="">
+              {{ branchPlaceholder }}
+            </option>
+            <option v-for="name in selectableBranches" :key="name" :value="name">
+              {{ name }}
+            </option>
+          </select>
+          <p v-if="branchesLoading" class="field-hint">正在读取远端分支...</p>
+          <p v-else-if="branchesError" class="field-hint field-hint--error">
+            <button type="button" class="field-link-button" @click="loadBranches">
+              {{ branchesError }}，点击重试
+            </button>
+          </p>
+          <p class="field-error" role="alert">{{ errors.branch }}</p>
+        </template>
+        <template v-else>
+          <input
+            id="edit-project-branch"
+            :value="form.branch"
+            class="field-control field-control--readonly"
+            type="text"
+            disabled
+            readonly
+            aria-readonly="true"
+          />
+          <p class="field-hint">
+            本地项目为保证历史快照可比性，不支持直接修改观察分支，如需切换请新建项目
+          </p>
+          <p class="field-error" role="alert">{{ errors.branch }}</p>
+        </template>
       </div>
 
       <!-- 项目时区：常用值可下拉，允许手填其他 IANA 时区名 -->
@@ -146,7 +170,12 @@
 import { computed, ref, watch } from 'vue'
 import { showConfirmDialog } from 'vant'
 import 'vant/es/dialog/style/index'
-import { updateProject, checkProjectRepo, type Project } from '@/api/projects'
+import {
+  updateProject,
+  checkProjectRepo,
+  getProjectBranches,
+  type Project,
+} from '@/api/projects'
 import { ApiError } from '@/api/error'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { COMMON_TIMEZONES, formatTimezone, isValidTimezone, DEFAULT_TIMEZONE } from '@/utils/cron'
@@ -225,16 +254,69 @@ const saving = ref(false)
 const checking = ref(false)
 /* 修改本地仓库路径的二次确认在途。挡住重复点击，避免叠出两个确认框 */
 const confirming = ref(false)
-/* 本地项目点击只读分支框后显示在 field-error 里的说明。
-   不常驻：用户没点之前这里不占内容 */
-const branchNotice = ref('')
 
-function handleBranchClick(): void {
-  if (!isExternal.value) {
-    branchNotice.value =
-      '为了保证历史快照的可对比性，本地项目不支持直接修改观察分支。如需切换，请新建一个项目。'
-  }
+/* 外部项目的远端真实分支列表（GET /api/projects/:id/branches）。
+   本地项目不需要这份列表：观察分支只读展示当前配置值 */
+const branchOptions = ref<string[]>([])
+const branchesLoading = ref(false)
+const branchesError = ref('')
+let branchLoadSeq = 0
+let branchLoadInFlight: Promise<void> | null = null
+
+function resetBranchState(): void {
+  branchLoadSeq += 1
+  branchLoadInFlight = null
+  branchOptions.value = []
+  branchesLoading.value = false
+  branchesError.value = ''
 }
+
+function loadBranches(): Promise<void> {
+  if (!isExternal.value) return Promise.resolve()
+  if (branchLoadInFlight) return branchLoadInFlight
+
+  const seq = ++branchLoadSeq
+  branchesLoading.value = true
+  branchesError.value = ''
+
+  const run = (async () => {
+    try {
+      const result = await getProjectBranches(props.project.id)
+      if (seq !== branchLoadSeq) return
+      branchOptions.value = result.branches
+      branchesError.value = ''
+    } catch (err) {
+      if (seq !== branchLoadSeq) return
+      branchOptions.value = []
+      branchesError.value =
+        err instanceof Error && err.message ? err.message : '读取远端分支失败'
+    } finally {
+      if (seq === branchLoadSeq) {
+        branchesLoading.value = false
+        branchLoadInFlight = null
+      }
+    }
+  })()
+
+  branchLoadInFlight = run
+  return run
+}
+
+/* 下拉选项：远端真实列表；当前保存的分支即使已不在远端列表里也保留一项，
+   否则 select 找不到匹配项会显示空白，用户也看不出现在观察的是哪条 */
+const selectableBranches = computed(() => {
+  const list = [...branchOptions.value]
+  if (form.value.branch && !list.includes(form.value.branch)) {
+    list.unshift(form.value.branch)
+  }
+  return list
+})
+
+const branchPlaceholder = computed(() => {
+  if (branchesLoading.value) return '正在读取远端分支...'
+  if (branchesError.value) return '远端分支读取失败'
+  return '请选择观察分支'
+})
 
 /* 把表单恢复成当前项目的数据，并清掉上一次留下的校验 / 后端错误。
    组件在关闭时不会卸载（v-model 只控制 BaseDialog 的显隐），
@@ -243,7 +325,8 @@ function resetForm(): void {
   form.value = createFormState(props.project)
   errors.value = { name: '', repoPath: '', branch: '', timezone: '' }
   generalError.value = ''
-  branchNotice.value = ''
+  resetBranchState()
+  if (isExternal.value) void loadBranches()
 }
 
 /* 每次打开都从项目行重新取值：取消过的编辑不应留到下一次 */
@@ -289,7 +372,6 @@ function validate(): boolean {
 }
 
 function close(): void {
-  branchNotice.value = ''
   visible.value = false
 }
 
@@ -329,6 +411,23 @@ async function handleSave(): Promise<void> {
      确认框放在连接检查之前：用户点了取消就不该再发任何请求 */
   if (repoPathChanged && !(await confirmRepoPathChange())) {
     return
+  }
+
+  /* 外部项目改分支时，保存前先确认所选分支在远端真实存在。
+     列表还没读 / 上次读取失败时先重试读取；读取失败或列表里没有该分支
+     就停在弹窗里显示红字，不发 PUT（后端也会再校验一次） */
+  if (isExternal.value && branchChanged) {
+    if (branchesLoading.value || branchesError.value || branchOptions.value.length === 0) {
+      await loadBranches()
+    }
+    if (branchesError.value) {
+      errors.value.branch = `校验远端分支失败：${branchesError.value}`
+      return
+    }
+    if (!branchOptions.value.includes(branch)) {
+      errors.value.branch = '该分支在远端不存在，请检查'
+      return
+    }
   }
 
   /* 路径或分支变了才做连接检查：没变时原配置已经用过，重复检查只会
@@ -483,6 +582,21 @@ async function handleSave(): Promise<void> {
 
   &--error {
     color: $color-danger;
+  }
+}
+
+.field-link-button {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid $color-primary;
+    outline-offset: 2px;
   }
 }
 

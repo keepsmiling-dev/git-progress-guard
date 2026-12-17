@@ -29,8 +29,9 @@ vi.mock('@/api/user', () => ({
 // MainLayout 时它内部的 RouterView 处于 depth 0，会再渲染一次 MainLayout，
 // 菜单项翻倍。这里只关心侧栏，给桩即可隔离。
 //
-// 桩必须把 9 个菜单路由名都注册上：MainLayout 用 router.resolve 按名字取
+// 桩必须把 8 个菜单路由名都注册上：MainLayout 用 router.resolve 按名字取
 // meta.title 当菜单文字（见那边的注释），名字查不到会直接抛错，不是渲染空标题
+// 状态示例页已从侧栏移除（保留路由，仅作为演示页面按地址访问）
 const stub = { template: '<div />' }
 
 const MENU_ROUTES = [
@@ -42,7 +43,6 @@ const MENU_ROUTES = [
   { path: '/projects/:id/reminder', name: 'reminder' },
   { path: '/projects/:id/settings', name: 'settings' },
   { path: '/add-project', name: 'add-project' },
-  { path: '/projects/:id/status', name: 'status-example' },
   /* 不在侧栏菜单里，但路由同步的逻辑要单独验证：
      /report/:id 的 id 是快照主键，不能被当成项目 id */
   { path: '/report/:id', name: 'report-detail' },
@@ -61,13 +61,13 @@ describe('MainLayout sidebar', () => {
     const wrapper = mount(MainLayout, { global: { plugins: [router, pinia] } })
 
     const items = wrapper.findAll('.menu .menu-item')
-    expect(items).toHaveLength(9)
+    expect(items).toHaveLength(8)
 
     // Vant 的 Icon 不校验 name，写错只会渲染空白、构建也不报错，
     // 所以这里断言图标元素和具体图标类名都真实渲染出来了
-    expect(wrapper.findAll('.menu .menu-item .van-icon')).toHaveLength(9)
+    expect(wrapper.findAll('.menu .menu-item .van-icon')).toHaveLength(8)
     expect(wrapper.find('.van-icon-apps-o').exists()).toBe(true)
-    expect(wrapper.find('.van-icon-info-o').exists()).toBe(true)
+    expect(wrapper.find('.van-icon-setting-o').exists()).toBe(true)
   })
 
   it('地址里的项目 id 同步到 store，菜单链接跟着带 id', async () => {

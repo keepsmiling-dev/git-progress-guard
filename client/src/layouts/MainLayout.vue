@@ -70,7 +70,7 @@
         <div class="topbar-right">
           <span class="topbar-meta">{{ today }}</span>
           <span class="topbar-meta">{{ timezone }}</span>
-          <div class="avatar">哨</div>
+          <div class="avatar">{{ avatarText }}</div>
         </div>
       </header>
 
@@ -110,6 +110,8 @@ import 'vant/es/tabbar-item/style/index'
 import { useProjectStore } from '@/stores/project'
 import { useUserStore } from '@/stores/user'
 import ProfileEditModal from '@/components/user/ProfileEditModal.vue'
+import { DEFAULT_TIMEZONE, isValidTimezone } from '@/utils/cron'
+import { zoneDateTime } from '@/utils/datetime'
 
 /* 菜单项：路由名 + 图标。显示的文字不写在这里，统一从路由的 meta.title 取
    （router/index.ts）——侧栏和面包屑说的是同一件事，两边各存一份中文，
@@ -132,7 +134,6 @@ const MENU_DEFS: MenuItem[] = [
   { name: 'reminder', icon: 'bell', projectScoped: true },
   { name: 'settings', icon: 'setting-o', projectScoped: true },
   { name: 'add-project', icon: 'plus' },
-  { name: 'status-example', icon: 'info-o', projectScoped: true },
 ]
 
 /* 底部导航的 4 项。label 比侧栏短（「总览」而非 meta.title 的「项目总览」）：
@@ -173,6 +174,16 @@ const {
 const userStore = useUserStore()
 const { name: userName } = storeToRefs(userStore)
 const showEditPopup = ref(false)
+
+/* 顶栏头像占位：取用户姓名去掉首尾空白后的第一个字符（中文字取第一个字，
+   英文字母转大写）；名称为空或缺失时兜底「用」。跟随 user store，
+   编辑姓名保存后自动刷新 */
+const avatarText = computed(() => {
+  const trimmed = userName.value?.trim() ?? ''
+  if (trimmed === '') return '用'
+  const first = trimmed.charAt(0)
+  return /^[a-z]$/i.test(first) ? first.toUpperCase() : first
+})
 
 onMounted(() => {
   void projectStore.fetchProjects()
@@ -246,9 +257,20 @@ function isMenuActive(name: string): boolean {
    /projects/:id 这种带参数的路由，path 和菜单里写的对不上 */
 const currentTitle = computed(() => route.meta.title ?? '')
 
-// 占位数据，M1 未接后端，时区写死
-const timezone = 'Asia/Shanghai'
-const today = new Date().toLocaleDateString('zh-CN')
+/* 顶栏日期和时区跟着当前项目走，和页面内容保持同一口径（铁律 9）。
+   设置页保存时区后会同步 store，这里自动更新，不留在旧项目对象上 */
+const timezone = computed(() => {
+  const raw =
+    projectStore.projects.find((item) => item.id === currentProjectId.value)?.timezone?.trim() ??
+    ''
+  return raw !== '' && isValidTimezone(raw) ? raw : DEFAULT_TIMEZONE
+})
+const today = computed(() => {
+  const parts = zoneDateTime(new Date(), timezone.value)
+  const month = String(parts.month).padStart(2, '0')
+  const day = String(parts.day).padStart(2, '0')
+  return `${parts.year}/${month}/${day}`
+})
 </script>
 
 <style scoped lang="scss">

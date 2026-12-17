@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { runGit } from './collector'
+import { listLocalBranches, runGit } from './collector'
 
 /* 本地仓库连接检查：回答「这个路径 + 这个分支能不能用」。
    原先写在 routes/check.ts 里；修改项目路径（PUT /api/projects/:id）
@@ -14,6 +14,12 @@ export interface CheckResult {
   isGitRepo: boolean
   branchExists: boolean
   errors: string[]
+  /* 仓库里真实存在的本地分支（refs/heads/），供添加项目页下拉选择。
+     路径不可访问 / 不是仓库 / 读取失败时是空数组——调用方不能把它当成
+     「仓库没有分支」，页面会同时拿到 pathAccessible / isGitRepo 区分原因 */
+  branches: string[]
+  /* 当前 HEAD 指向的分支；detached HEAD 或空仓库拿不到时为 null */
+  currentBranch: string | null
 }
 
 /* 标记「这个分支名前面不能有 -」：git 自己就不允许分支名以 - 开头
@@ -31,6 +37,8 @@ export async function checkRepo(repoPath: string, branch: string): Promise<Check
     isGitRepo: false,
     branchExists: false,
     errors: [],
+    branches: [],
+    currentBranch: null,
   }
 
   /* existsSync：路径存在就算通过，不管它是目录还是文件。
@@ -63,6 +71,14 @@ export async function checkRepo(repoPath: string, branch: string): Promise<Check
        "not a git repository"，同一件事在 errors 里出现两遍，
        用户会以为有两个问题 */
     return result
+  }
+
+  /* 列出真实本地分支（只读 for-each-ref / symbolic-ref，不 checkout）。
+     即使下面要查的分支不存在，这里也照常返回列表，页面才能让用户改选 */
+  const branchList = await listLocalBranches(repoPath)
+  if (branchList.ok) {
+    result.branches = branchList.branches
+    result.currentBranch = branchList.currentBranch
   }
 
   /* 分支名不合法时不能交给 git：它会被当成命令行选项 */

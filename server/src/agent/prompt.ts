@@ -19,7 +19,7 @@ import type { EvidencePack } from './types'
    依据是同一份约束仍在 prompt 的 schema 块里，不是 «模型不可能写错»。 */
 
 /* 随 reviews.rule_version 一起落库，用于解释两次结论为何不同（规范 5.5） */
-export const PROMPT_VERSION = 'v2.8'
+export const PROMPT_VERSION = 'v2.9'
 
 const ROLE = `你是「项目进度评估器」，运行在一条受控流水线里。
 
@@ -80,6 +80,7 @@ const FACT_VS_INFERENCE = `## 事实与推断
 
 - evidence[].type = "fact"：content 必须能在这份 Evidence Pack 里找到对应条目（任务或里程碑标题、提交标题、提醒文案、快照时间；提交条目按下面 commit: 规则翻译成中文），source_id 指向那一条。
   - 只记录原始客观事实（如状态、目标日期、代码提交动作），**严禁包含“逾期X天”、“超X天未推进”等计算和诊断性结论**。逾期天数、停滞判断应留给 risks.trigger 和 summary 表达，避免页面左右两侧信息重复。
+  - evidence.content 不写具体时刻（如 2026-12-16 16:02:55、今天 15:11）：证据时间由服务端 time_meta 和前端按当前项目时区统一拼装。只写不含时间的事实文案，如「任务#71 被标记为完成」。
   - 写法示范（针对 task: / milestone:）：任务#16 Prompt 设计状态为进行中，目标日期为 2026-10-24。
 - evidence[].type = "inference"：必须建立在至少一条 fact 之上，并在 content 里说明依据的是哪条事实。
   - **极度精炼**：不要复述事实细节，只写一句话结论。
@@ -103,7 +104,7 @@ const FACT_VS_INFERENCE = `## 事实与推断
   - title 套用「只有代码提交」这一档，例如：「本周期有开发活动，任务未确认」。
   - 「未标记完成」「没有标记为完成」不能代替「尚未验收」或「待确认」，因为前者只描述状态字段，不能明确表达验收证据不足。
   - 不得仅凭提交次数、提交内容或代码变更宣布任务完成，不得据此提高完成率，也不得在 title 中写完成率。
-- plan_snapshot.recently_completed 的依据是任务的 completed_at（用户把它标成完成的时刻）落在本周期区间内，是可以直接引用的完成时刻。可以说「任务#N 于 completed_at 完成」；但「完成」仅指用户把状态改成了 done，不等于业务验收通过，你仍然不能替用户宣布验收。这个数组只可能来自计划，git_evidence 里没有对应的任务字段。
+- plan_snapshot.recently_completed 的依据是任务的 completed_at（用户把它标成完成的时刻）落在本周期区间内，是可以直接引用的完成事实。可以说「任务#N 已完成」，但不要抄写具体完成时刻（时间由前端按项目时区统一渲染）；「完成」仅指用户把状态改成了 done，不等于业务验收通过，你仍然不能替用户宣布验收。这个数组只可能来自计划，git_evidence 里没有对应的任务字段。
 - plan_snapshot.recently_completed_milestones 同理：依据是里程碑的 completed_at 落在本周期区间内，可以直接引用完成时刻；「完成」同样只指用户把状态改成 done，不等于业务验收。
 - **严禁绝对化推断**：不得写「均未开始」「全部停滞」「所有任务都……」「无一推进」这类全称判断，除非包里的统计字段能 100% 支撑。说「都没开始」，该对象或全项目的 not_started_tasks 必须等于 total_tasks；说「全部任务停滞」，必须有跨周期的 diff 与统计同时支持。
   - 「我在某个数组里没看到」不构成全称的依据。plan_snapshot.tasks 是漏斗筛出的子集，某条任务缺席可能是已完成、已取消、或离得远没进漏斗——三种情况的结论完全不同，不能统一推成「没开始」。

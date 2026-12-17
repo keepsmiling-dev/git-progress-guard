@@ -1,6 +1,7 @@
 import { fetchJson, type ApiResult } from '../http'
 import type {
   BranchCheckResult,
+  BranchListResult,
   ConnectionResult,
   ExternalPR,
   IExternalProvider,
@@ -11,6 +12,7 @@ import {
   ensurePRInvariants,
   isRecord,
   isRepoPathSegment,
+  parseBranchNames,
   parsePullRequestTrendItems,
   pullRequestStatus,
   toIsoOrNull,
@@ -152,6 +154,34 @@ export class GiteeProvider implements IExternalProvider {
     return { ok: false, error: result.error, status: result.status }
   }
 
+  /* GET /repos/{owner}/{repo}/branches?per_page=100：远端分支列表。
+     仓库两段分别编码（见 checkRepo），只取第一页（最多 100 个） */
+  async listBranches(owner: string, repo: string): Promise<BranchListResult> {
+    const cleanOwner = owner.trim()
+    const cleanRepo = repo.trim()
+
+    if (!isRepoPathSegment(cleanOwner) || !isRepoPathSegment(cleanRepo)) {
+      return { ok: false, error: '仓库参数不合法', status: 400 }
+    }
+
+    const result = await this.get(
+      `/repos/${encodeURIComponent(cleanOwner)}/${encodeURIComponent(cleanRepo)}` +
+        `/branches?per_page=100`,
+    )
+    if (!result.ok) {
+      if (result.status === 401 || result.status === 404) {
+        return { ok: false, error: '仓库不存在或 Token 无效', status: result.status }
+      }
+      return { ok: false, error: result.error, status: result.status }
+    }
+
+    const branches = parseBranchNames(result.data)
+    if (branches === null) {
+      return { ok: false, error: '响应格式不正确：分支列表不合法', status: result.status }
+    }
+    return { ok: true, branches }
+  }
+
   /* 拉最近 limit 个 PR：GET /repos/{owner}/{repo}/pulls，
      state=all 把已合并 / 已关闭也算进来，按 updated_at 倒序。
 
@@ -177,9 +207,10 @@ export class GiteeProvider implements IExternalProvider {
         `/pulls?state=all&sort=updated&direction=desc&per_page=${perPage}`,
     )
     if (!result.ok) {
-      if (result.status === 401 || result.status === 404) {
-        throw new Error('仓库不存在或 Token 无效')
-      }
+      /* 401 和 404 分开报：Token 失效时提示用户去重新授权，
+         仓库不存在 / 无权限则是仓库坐标或权限问题 */
+      if (result.status === 401) throw new Error('Gitee Token 无效或已过期，请重新保存授权')
+      if (result.status === 404) throw new Error('仓库不存在或当前 Token 无权访问')
       throw new Error(`拉取 Pull Requests 失败：${result.error}`)
     }
 
@@ -267,9 +298,8 @@ export class GiteeProvider implements IExternalProvider {
         `&page=${safePage}&per_page=${safePerPage}`,
     )
     if (!result.ok) {
-      if (result.status === 401 || result.status === 404) {
-        throw new Error('仓库不存在或 Token 无效')
-      }
+      if (result.status === 401) throw new Error('Gitee Token 无效或已过期，请重新保存授权')
+      if (result.status === 404) throw new Error('仓库不存在或当前 Token 无权访问')
       throw new Error(`拉取 Pull Requests 失败：${result.error}`)
     }
 

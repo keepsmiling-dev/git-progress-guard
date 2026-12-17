@@ -1,3 +1,4 @@
+import { formatEvidenceSubtext, type EvidenceTimeMeta } from './evidenceTimeFormat'
 import { toLocalIn } from './time'
 
 /* 单次审查报告 → Markdown（FR-11）。
@@ -22,6 +23,7 @@ export interface MarkdownReviewEvidence {
   source_id?: string
   content: string
   subtext?: string | null
+  time_meta?: EvidenceTimeMeta | null
 }
 
 export interface MarkdownReviewRisk {
@@ -46,6 +48,9 @@ export interface MarkdownReviewActionItem {
 export interface MarkdownReview {
   id: number
   created_at: string
+  /* 项目时区（IANA）：导出件里的证据时间和生成时间统一按它换算；
+     老标记或未提供时按 UTC 输出 */
+  project_timezone?: string | null
   ai_status: string | null
   title: string | null
   summary: string | null
@@ -148,7 +153,11 @@ function renderRisks(risks: MarkdownReviewRisk[] | null): string {
     .join('\n')
 }
 
-function renderEvidence(evidence: MarkdownReviewEvidence[] | null): string {
+function renderEvidence(
+  evidence: MarkdownReviewEvidence[] | null,
+  timezone: string | null | undefined,
+  referenceUtc: string,
+): string {
   const list = evidence ?? []
   if (list.length === 0) return '本次评估没有提供可追溯的证据'
 
@@ -156,7 +165,8 @@ function renderEvidence(evidence: MarkdownReviewEvidence[] | null): string {
     .map((item) => {
       const kind = item.type === 'fact' ? '事实' : '推断'
       const content = singleLine(item.content) || '（无内容）'
-      const subtext = singleLine(item.subtext ?? null) || '无附加信息'
+      const subtext =
+        singleLine(formatEvidenceSubtext(item, timezone, referenceUtc)) || '无附加信息'
 
       return `- **[${kind}]** ${content} (${subtext})`
     })
@@ -221,7 +231,7 @@ export function formatReviewToMarkdown(
     '',
     '## 📝 证据链',
     '',
-    renderEvidence(review.evidence),
+    renderEvidence(review.evidence, timezone, review.created_at),
     '',
     '## ✅ 待办操作',
     '',
@@ -231,4 +241,25 @@ export function formatReviewToMarkdown(
     '*由 GitProgressGuard 自动生成*',
     '',
   ].join('\n')
+}
+
+/** 周期报告导出（FR-11）：按调用方给定顺序拼接多份报告。
+    没有报告时也返回一段 Markdown 说明，调用方按 200 文件返回即可，
+    不把「这段时间没审查」当成错误。 */
+export function formatReviewsToMarkdown(
+  reviews: MarkdownReview[],
+  projectName: string,
+  timezone?: string | null,
+  range?: { from: string; to: string },
+): string {
+  if (reviews.length === 0) {
+    const lines = ['# 审查报告导出', '', `**项目**：${singleLine(projectName) || '未命名项目'}`]
+    if (range !== undefined) {
+      lines.push(`**时间段**：${range.from} 至 ${range.to}`)
+    }
+    lines.push('', '该时间段没有审查报告。', '')
+    return lines.join('\n')
+  }
+
+  return reviews.map((review) => formatReviewToMarkdown(review, projectName, timezone)).join('\n---\n\n')
 }

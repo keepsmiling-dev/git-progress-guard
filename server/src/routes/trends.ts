@@ -40,6 +40,15 @@ router.get('/:projectId/trends', async (req, res) => {
   const project = requireProject(res, parseId(req.params.projectId))
   if (!project) return
 
+  /* 外部平台项目的 repo_path 是 owner/repo，不是本地仓库路径。
+     拿去跑 git log 必然失败（cannot change to ...），回 500 只会把
+     「这个项目不支持」伪装成服务故障——和 /pr-trends 对本地项目回 400
+     对称，这里直接回 400 */
+  if (project.external_platform !== null) {
+    badRequest(res, '只有本地仓库项目支持提交趋势统计', 'external_platform')
+    return
+  }
+
   const days = parseDays(req.query.days)
   if (days === null) {
     badRequest(res, 'days 只能是 7、14 或 30', 'days')

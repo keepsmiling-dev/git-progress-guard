@@ -58,6 +58,31 @@ const countAddedTasks = db.prepare(`
     AND created_at <= ?
 `)
 
+/* 两次快照之间的任务状态变化（FR-04）。审计表只增不改，
+   记录发生在每次状态真的变化的 UPDATE 里；这里按项目 + 任务 +
+   status 字段查询。任务后来被删掉时标题回退为 #id，历史差异仍可读 */
+const selectTaskStatusChanges = db.prepare(`
+  SELECT a.entity_id AS task_id,
+         t.title AS title,
+         a.old_value AS old_status,
+         a.new_value AS new_status
+  FROM audit_logs a
+  LEFT JOIN tasks t ON t.id = a.entity_id AND t.project_id = a.project_id
+  WHERE a.project_id = ?
+    AND a.entity_type = 'task'
+    AND a.field_changed = 'status'
+    AND a.created_at > ?
+    AND a.created_at <= ?
+  ORDER BY a.created_at ASC, a.id ASC
+`)
+
+interface TaskStatusChangeRow {
+  task_id: number
+  title: string | null
+  old_status: string | null
+  new_status: string | null
+}
+
 /* 解析 json 成 js 数组 */
 function parseJsonArray(raw: string | null): string[] {
   if (raw === null) return []
@@ -89,6 +114,13 @@ export interface DiffTask {
   completed_at: string
 }
 
+export interface DiffTaskStatusChange {
+  task_id: number
+  title: string
+  old_status: string
+  new_status: string
+}
+
 /* 两种快照的公共部分。status 是判别式，两种消费者靠它决定怎么渲染：
    no_records 什么都不显示，baseline 只显示「首次审查，暂无趋势」，
    diff 才展示新增提交和任务变化 */
@@ -98,6 +130,9 @@ interface DiffBase {
   changed_files_removed: string[]
   branch_changed: boolean
   tasks_completed: DiffTask[]
+  /* 区间内全部任务状态变化；同一任务的 done 与 tasks_completed 去重，
+     不重复统计 */
+  task_status_changes: DiffTaskStatusChange[]
   tasks_added_count: number
 }
 
@@ -113,6 +148,7 @@ function emptyBase(): DiffBase {
     changed_files_removed: [],
     branch_changed: false,
     tasks_completed: [],
+    task_status_changes: [],
     tasks_added_count: 0,
   }
 }
@@ -158,6 +194,25 @@ export function computeSnapshotDiff(projectId: number): SnapshotDiff {
     count: number
   }
 
+  /* 任务状态变化：包括进行中 → 受阻、未开始 → 进行中、取消等。
+     已列入 tasks_completed 的 done 动作不再重复出现在状态变化里；
+     状态变化记录本身按时间正序，同批多条也保持发生顺序 */
+  const completedIds = new Set(completedTasks.map((task) => task.id))
+  const statusChanges = (
+    selectTaskStatusChanges.all(
+      projectId,
+      previous.created_at,
+      current.created_at,
+    ) as TaskStatusChangeRow[]
+  )
+    .map((row) => ({
+      task_id: row.task_id,
+      title: row.title ?? `#${row.task_id}`,
+      old_status: row.old_status ?? '',
+      new_status: row.new_status ?? '',
+    }))
+    .filter((row) => !(row.new_status === 'done' && completedIds.has(row.task_id)))
+
   return {
     status: 'diff',
     current,
@@ -170,6 +225,7 @@ export function computeSnapshotDiff(projectId: number): SnapshotDiff {
     changed_files_removed: addedIn(previousFiles, currentFiles, (item) => item),
     branch_changed: current.branch !== previous.branch,
     tasks_completed: completedTasks,
+    task_status_changes: statusChanges,
     tasks_added_count: addedTasks.count,
   }
 }

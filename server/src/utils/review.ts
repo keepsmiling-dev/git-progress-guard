@@ -3,7 +3,7 @@ import { db } from '../db'
 import { getProvider } from '../external/providers/factory'
 import { isPlatform, type ExternalSnapshotData } from '../external/types'
 import { collectSnapshot, type ChangedFileStat } from '../git/collector'
-import { decryptToken } from './crypto'
+import { loadPlatformCredential } from './credentials'
 import { toSnapshotResponse, type SnapshotResponse, type SnapshotRow } from './response'
 import { syncReminders } from './reminders'
 import { getLatestSnapshot } from './snapshots'
@@ -39,15 +39,8 @@ const selectProjectForReview = db.prepare(
     'FROM projects WHERE id = ?',
 )
 
-/* 外部平台的授权是账号级的（platform_credentials），和 check-remote 同一份。
-   只在这里 SELECT 密文列，且只交给 decryptToken——密文不出后端（铁律 8） */
-const selectCredentialToken = db.prepare(
-  'SELECT access_token_encrypted FROM platform_credentials WHERE platform = ?',
-)
-
-interface CredentialTokenRow {
-  access_token_encrypted: string
-}
+/* 外部平台的授权是账号级的（platform_credentials），统一走
+   utils/credentials.ts 读取和解密（铁律 8：密文不出后端） */
 
 /* 一次审查拉多少个 PR。10 个足够覆盖「最近在做什么」，
    又不会让快照 JSON 和 Evidence Pack 无限膨胀 */
@@ -85,19 +78,15 @@ async function collectExternalSnapshot(project: ReviewProjectRow): Promise<Exter
     return failedExternal('外部仓库绑定信息不完整，请重新添加项目')
   }
 
-  const credential = selectCredentialToken.get(platform) as CredentialTokenRow | undefined
-  if (!credential) {
-    return failedExternal(`尚未配置 ${platform} 授权，请先在设置页添加`)
+  const credential = loadPlatformCredential(platform)
+  if (!credential.ok) {
+    return failedExternal(
+      credential.reason === 'missing'
+        ? `尚未配置 ${platform} 授权，请先在设置页添加`
+        : credential.error,
+    )
   }
-
-  let accessToken: string
-  try {
-    accessToken = decryptToken(credential.access_token_encrypted)
-  } catch (err) {
-    /* 原因只写日志：错误信息里可能带密文片段（同 routes/projects.ts） */
-    console.error('[Review] 解密外部平台凭据失败:', err instanceof Error ? err.message : err)
-    return failedExternal('读取授权凭据失败，请重新保存授权')
-  }
+  const accessToken = credential.token
 
   try {
     const provider = getProvider(platform, accessToken)

@@ -107,6 +107,23 @@ if (hasClientDist) {
   })
 }
 
+/* 统一错误处理中间件：Express 5 会把路由里未捕获的异常（含 async 抛出）
+   送到这里。打印完整 stack 到后端控制台，方便定位 500；响应体不回堆栈，
+   避免把内部路径 / 细节暴露给前端 */
+app.use(
+  (err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    console.error(
+      `[Express] ${req.method} ${req.path} unhandled error:`,
+      err instanceof Error ? (err.stack ?? err.message) : err,
+    )
+    if (res.headersSent) {
+      next(err)
+      return
+    }
+    res.status(500).json({ error: '服务器内部错误' })
+  },
+)
+
 /* 用系统默认浏览器打开页面。detached + stdio ignore 让浏览器成为独立进程，
    关掉服务窗口不会连带关掉页面；打不开也不影响服务本身 */
 function openBrowser(url: string) {

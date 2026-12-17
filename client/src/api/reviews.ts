@@ -6,7 +6,7 @@
    字段以那个 handler 实际返回的为准，两边改一处要一起改 */
 
 import { API_ORIGIN } from './config'
-import { request } from './error'
+import { request, toError } from './error'
 
 const BASE_URL = `${API_ORIGIN}/api/projects`
 
@@ -16,6 +16,55 @@ const BASE_URL = `${API_ORIGIN}/api/projects`
    可空字段多是有原因的：失败的那次也会落一条 reviews
    （ai_status = '评估不可用'、结论字段全 NULL、error_message 记原因），
    所以 title / summary / evidence 这些都必须按「可能没有」处理 */
+export type EvidenceEventType =
+  | 'task_completed'
+  | 'task_updated'
+  | 'milestone'
+  | 'snapshot_window'
+  | 'commit'
+
+export interface EvidenceTaskCompletedTimeMeta {
+  event_type: 'task_completed'
+  /* UTC 文本 'YYYY-MM-DD HH:mm:ss' */
+  at_utc: string
+  completed_by: string | null
+  completion_source: string | null
+}
+
+export interface EvidenceTaskUpdatedTimeMeta {
+  event_type: 'task_updated'
+  at_utc: string
+  assignee: string | null
+}
+
+export interface EvidenceMilestoneTimeMeta {
+  event_type: 'milestone'
+  at_utc: string
+  completed: boolean
+  completed_by: string | null
+  completion_source: string | null
+}
+
+export interface EvidenceCommitTimeMeta {
+  event_type: 'commit'
+  at_utc: string | null
+  author: string | null
+}
+
+export interface EvidenceSnapshotWindowTimeMeta {
+  event_type: 'snapshot_window'
+  at_utc: string | null
+  start_utc: string | null
+  end_utc: string | null
+}
+
+export type EvidenceTimeMeta =
+  | EvidenceTaskCompletedTimeMeta
+  | EvidenceTaskUpdatedTimeMeta
+  | EvidenceMilestoneTimeMeta
+  | EvidenceCommitTimeMeta
+  | EvidenceSnapshotWindowTimeMeta
+
 export interface ReviewEvidence {
   /* fact / inference。写成 string 而不是联合类型，理由同 Task.status：
      前端不替后端保证值域，出现第三种时原样显示，不静默兜成假的 */
@@ -27,6 +76,9 @@ export interface ReviewEvidence {
      由后端按库里的审计列拼装，模型不产出。
      2026-11-04 之前的报告没有这一项，按可选处理 */
   subtext?: string | null
+  /* 结构化 UTC 时间元数据：前端按报告所属项目的当前时区动态渲染副文本，
+     老报告由接口层回溯原始记录补齐；缺失时退回 subtext */
+  time_meta?: EvidenceTimeMeta | null
 }
 
 export interface ReviewRisk {
@@ -173,10 +225,8 @@ export interface Review {
   risks: ReviewRisk[] | null
   summary_advice: string | null
   /* 具体行动项；老报告由后端从 next_actions 列回退到 action_items，
-     正常响应里不会出现 next_actions——下面那个可选字段只是为了
-     接口版本对不上时前端还能降级，不要主动依赖 */
+     响应体不返回 next_actions（见 routes/reviews.ts） */
   action_items: ReviewActionItem[] | null
-  next_actions?: ReviewActionItem[] | null
   confidence: ReviewConfidence | null
   model_id: string | null
   rule_version: string | null
@@ -268,4 +318,23 @@ export interface ReviewListItem {
 export function getProjectReviews(projectId: number, limit?: number): Promise<ReviewListItem[]> {
   const query = limit === undefined ? '' : `?limit=${limit}`
   return request<ReviewListItem[]>(`${BASE_URL}/${projectId}/reviews${query}`)
+}
+
+/* ---------- 周期报告导出（FR-11） ---------- */
+
+/* GET /api/projects/:projectId/reviews/export?from=&to= 回 text/markdown。
+   不用 request()：那个会 res.json()，Markdown 会解析失败。
+   日期按项目时区自然日解释，起止两端都包含；没有报告时后端仍回 200 +
+   一段说明，这里原样返回文本。非 2xx 时抛出后端给的错误原因 */
+export async function exportProjectReviews(
+  projectId: number,
+  from: string,
+  to: string,
+): Promise<string> {
+  const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+  const res = await fetch(`${BASE_URL}/${projectId}/reviews/export?${query}`)
+  if (!res.ok) {
+    throw await toError(res)
+  }
+  return res.text()
 }

@@ -109,6 +109,13 @@ export type RepoCheckResult = ({ ok: true } & RepoInfo) | { ok: false; error: st
 export type BranchCheckResult =
   { ok: true; exists: boolean } | { ok: false; error: string; status: number }
 
+/* 远端分支列表（编辑外部项目的观察分支、添加外部项目时展示真实可选分支）。
+   ok = false 表示没读到（网络、超时、授权、响应格式），调用方要报错并允许重试，
+   不能退回到一份写死的候选列表。 */
+export type BranchListResult =
+  | { ok: true; branches: string[] }
+  | { ok: false; error: string; status: number }
+
 export interface IExternalProvider {
   // 返回详细结果而不是简单的 boolean
   testConnection(): Promise<ConnectionResult>
@@ -117,6 +124,9 @@ export interface IExternalProvider {
   /* 检查远端分支是否存在。修改外部项目的观察分支前必须调用，
      避免保存一个远端不存在的分支，让后续审查直接失败。 */
   branchExists(owner: string, repo: string, branch: string): Promise<BranchCheckResult>
+  /* 列出远端仓库的分支名（只读）。读取失败返回 ok: false，
+     调用方（GET /api/projects/:id/branches、check-remote）回明确业务错误。 */
+  listBranches(owner: string, repo: string): Promise<BranchListResult>
   /* 拉最近 limit 个 PR（按更新时间倒序）。owner / repo 是仓库坐标，
      适配器不接受「自己记住仓库」的构造方式：同一个 Token 下的项目可以有
      任意多个仓库，把仓库绑进实例会让「一次审查一个仓库」这件事说不清。

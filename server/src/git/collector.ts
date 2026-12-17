@@ -632,6 +632,44 @@ function parseBranches(raw: string, current: string | null): GitBranchSummary[] 
   return branches
 }
 
+/* 只读列出本地分支（refs/heads/，按最近提交时间倒序）和当前分支。
+   复用于 POST /api/projects/check 与 GET /api/projects/:id/branches：
+   两处都必须回答仓库里的真实分支，不能给一份硬编码候选列表。
+   读取失败报 ok: false，调用方不能把空数组当成「仓库没有分支」 */
+export interface LocalBranchListResult {
+  ok: boolean
+  branches: string[]
+  currentBranch: string | null
+  error: string | null
+}
+
+export async function listLocalBranches(repoPath: string): Promise<LocalBranchListResult> {
+  const target = typeof repoPath === 'string' ? repoPath.trim() : ''
+  if (!target) {
+    return { ok: false, branches: [], currentBranch: null, error: '仓库路径为空' }
+  }
+
+  const [branchesOut, currentOut] = await Promise.all([
+    runGit(DASHBOARD_COMMANDS.branches, target),
+    runGit(DASHBOARD_COMMANDS.current, target),
+  ])
+
+  if (!branchesOut.ok) {
+    return {
+      ok: false,
+      branches: [],
+      currentBranch: null,
+      error: branchesOut.error ?? '读取分支列表失败',
+    }
+  }
+
+  /* detached HEAD 时 symbolic-ref 失败，current 为 null，这是如实的「没有当前分支」 */
+  const current = currentOut.ok ? currentOut.stdout.trim() || null : null
+  const branches = parseBranches(branchesOut.stdout, current).map((branch) => branch.name)
+
+  return { ok: true, branches, currentBranch: current, error: null }
+}
+
 /* 一条提交：`短 hash|作者|提交时刻|标题`。前三段位置固定，标题是剩下的全部——
    标题里出现 '|' 只会在第四段之后多几段，不会把 hash 和作者挤歪 */
 function parseActivities(raw: string): GitActivitySummary[] {

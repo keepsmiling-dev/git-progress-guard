@@ -1,5 +1,7 @@
 import { db } from '../db'
+import { enrichEvidenceTimeMeta } from '../utils/evidenceTime'
 import type { ReviewTrigger } from '../utils/review'
+import { utcNowText } from '../utils/time'
 import { callLLM, LLMTimeoutError, MODEL_ID } from './adapter'
 import { enrichActionItems } from './enrich'
 import { buildEvidencePack } from './pack'
@@ -242,9 +244,20 @@ export async function evaluateProject(
        两次组装之间任务可能被改，重新组会让白名单比模型看到的宽（规范 4.2） */
     const result = validateEvaluation(parsed, pack)
     if (result.ok) {
-      /* 校验通过后再补负责人、剩余时间和证据副文本：这两步只补数据、
-         不改结论，放在校验之后就不用为它们再跑一遍白名单 */
-      const evaluation = attachEvidenceSubtext(enrichActionItems(result.value, pack), pack)
+      /* 校验通过后再补负责人、剩余时间和证据时间元数据：这几步只补数据、
+         不改结论，放在校验之后就不用为它们再跑一遍白名单。
+         新报告把 time_meta 一起落库（原始 UTC + 事件类型），不再写入
+         格式化好的本地时间字符串 */
+      const enriched = attachEvidenceSubtext(enrichActionItems(result.value, pack), pack)
+      const evidence =
+        enrichEvidenceTimeMeta(enriched.evidence, {
+          projectId: pack.project_info.project_id,
+          reviewCreatedAt: utcNowText(),
+          reviewSnapshotId: options.snapshotId,
+          triggerType: options.triggerType,
+          parentReviewId: options.parentReviewId ?? null,
+        }) ?? []
+      const evaluation: EnrichedEvaluation = { ...enriched, evidence }
       const reviewId = recordSuccess(pack, options, evaluation)
       console.log(`[Agent] 项目 ${projectId} 评估完成：${evaluation.status}（review ${reviewId}）`)
       return { ok: true, evaluation, raw, reviewId }

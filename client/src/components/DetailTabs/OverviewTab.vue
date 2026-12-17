@@ -177,7 +177,8 @@
                  第一行是「指的是哪条记录」——按 source_id 查本地任务 / 里程碑拼，
                  不用模型写的 content：那是「这段证据说明了什么」，不是记录名。
                  提交没有本地名字可查，直接显示短 hash（等宽字体）。
-                 第二行是这条记录本身的元信息，由后端按审计列拼好（subtext） -->
+                 第二行是这条记录本身的元信息（完成人 / 提交作者 + 时间），
+                 由 time_meta 按当前项目时区动态渲染；老报告才退回 subtext -->
             <div v-if="evidenceLines.length > 0" class="evidence">
               <div v-for="line in evidenceLines" :key="line.key" class="evidence-item">
                 <div class="evidence-title">
@@ -320,6 +321,7 @@ import type { Milestone } from '@/api/milestones'
 import type { Task } from '@/api/tasks'
 import type { Snapshot } from '@/api/snapshots'
 import type { Review, ReviewRisk } from '@/api/reviews'
+import { renderEvidenceTime } from '@/utils/evidenceTime'
 /* 样式按需引入（同 MainLayout 的 tabbar）：popup 的入口会连带引入 overlay */
 import 'vant/es/popup/style/index'
 
@@ -516,11 +518,11 @@ function evidenceLabel(sourceId: string): string {
 
 /* 全量证据 → 行。卡片上只渲染前两条（evidenceLines 再切一刀），
    抽屉里用全量。规则：
-   - task:ID：标题查本地任务列表拼「任务 #24 已完成」；副文本直接用后端
-     拼好的 subtext（完成人 / 完成时间），没有就不渲染第二行
-   - commit:hash：标题是短 hash；卡片副文本是「提交内容，时间」，时间从 subtext
-     里取，取不到就只显示内容
-   - 里程碑 / 快照 / 纠错：标题退回模型原文 content，副文本照用 subtext
+   - task:ID：标题查本地任务列表拼「任务 #24 已完成」；副文本由 time_meta
+     按当前项目时区动态渲染（完成人 / 完成时间），没有就不渲染第二行
+   - commit:hash：标题是短 hash；卡片副文本是「提交内容，时间」，时间从
+     renderEvidenceTime 结果里取，取不到就只显示内容
+   - 里程碑 / 快照 / 纠错：标题退回模型原文 content，副文本同样走动态时间
      这两类不是设计稿里的高频形态，不值得为它们再设计一套标题 */
 const allEvidenceLines = computed<EvidenceLine[]>(() => {
   const items = props.review?.evidence ?? []
@@ -529,7 +531,9 @@ const allEvidenceLines = computed<EvidenceLine[]>(() => {
     const sep = item.source_id.indexOf(':')
     const prefix = sep === -1 ? '' : item.source_id.slice(0, sep)
     const value = sep === -1 ? item.source_id : item.source_id.slice(sep + 1)
-    const meta = typeof item.subtext === 'string' && item.subtext !== '' ? item.subtext : null
+    /* 证据时间按当前项目时区从 time_meta 动态渲染；老报告才降级用 subtext */
+    const rawMeta = renderEvidenceTime(item, props.timezone, props.review?.created_at ?? '')
+    const meta = rawMeta !== null && rawMeta !== '' ? rawMeta : null
     const key = `${item.source_id}:${index}`
     const label = evidenceLabel(item.source_id)
 

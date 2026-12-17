@@ -15,6 +15,8 @@ vi.mock('@/api/projects', () => ({
     isGitRepo: true,
     branchExists: true,
     errors: [],
+    branches: ['main'],
+    currentBranch: 'main',
   }),
   createProject: vi
     .fn<(data: CreateProjectInput) => Promise<Partial<Project>>>()

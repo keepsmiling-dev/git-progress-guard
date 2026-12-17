@@ -111,6 +111,7 @@
               type="text"
               placeholder="例如 C:/Users/xxx/repo"
               :disabled="locked"
+              @blur="handleRepoPathBlur"
             />
             <!-- 浏览器沙箱拿不到本地绝对路径，交给后端调系统原生对话框
                  （POST /api/system/browse-folder，见 handleBrowse）。
@@ -179,21 +180,40 @@
           </div>
         </div>
 
-        <!-- 观察分支：共用。M1 的假数据：Git 采集还没做，读不到仓库里的
-             真实分支，先摆几个常见的。正式的分支列表要从仓库读（git branch），
-             不是硬编码 -->
+        <!-- 观察分支：共用。选项只能来自仓库真实分支（本地 check / 外部
+             check-remote 返回的 branches），不再放任何硬编码候选，也不允许手写。
+             读取失败时列表保持为空，只给重试入口 -->
         <div class="field">
-          <label class="field-label" for="branch">观察分支</label>
+          <label class="field-label" for="branch"
+            >观察分支<span class="field-required">*</span></label
+          >
           <!-- 用原生 select 而不是自己搭下拉：键盘、读屏、移动端的
                选择器都是浏览器白送的，自己搭要一件件补回来。
-               样式直接复用 .field-control，和上面两个 input 完全同款。
-               v-model 接上之后就不需要 :selected 了：选中项由
-               form.branch 决定，那个值的初始值就是 DEFAULT_BRANCH -->
-          <select id="branch" v-model="form.branch" class="field-control" :disabled="locked">
+               样式直接复用 .field-control，和上面两个 input 完全同款 -->
+          <select
+            id="branch"
+            v-model="form.branch"
+            class="field-control"
+            :disabled="locked || branchSelectDisabled"
+          >
+            <option v-if="branchOptions.length === 0" value="">{{ branchPlaceholder }}</option>
             <option v-for="branchName in branchOptions" :key="branchName" :value="branchName">
               {{ branchName }}
             </option>
           </select>
+          <p v-if="sourceType === 'local' && localBranchesLoading" class="field-hint">
+            正在读取仓库分支...
+          </p>
+          <p v-else-if="sourceType === 'local' && localBranchesError" class="field-hint">
+            <button
+              type="button"
+              class="field-link field-link--muted"
+              @click="loadLocalBranches"
+            >
+              {{ localBranchesError }}，点击重试
+            </button>
+          </p>
+          <p v-else class="field-error" role="alert">{{ errors.branch }}</p>
         </div>
 
         <!-- 项目时区：共用。用 input + datalist 而不是纯 select：
@@ -402,7 +422,11 @@ async function loadAuthorizedPlatforms(): Promise<void> {
   platformsLoading.value = true
   platformsError.value = ''
   try {
-    authorizedPlatforms.value = (await getCredentials()).map(toPlatformOption)
+    /* 只列出凭据仍可解密的平台：密文失效的平台选不了，
+       应该先去设置页重新保存 Token */
+    authorizedPlatforms.value = (await getCredentials())
+      .filter((credential) => credential.is_valid !== false)
+      .map(toPlatformOption)
 
     /* 列表变了之后，选中的平台可能已经不在了（用户回设置页删掉了）。
        留着这个值会让「下一步」以为平台已选，实际拿的是一个失效平台 */
@@ -486,6 +510,8 @@ async function handleBrowse(): Promise<void> {
          下一次点「下一步」时才整体重算 */
       errors.value.repoPath = ''
       submitError.value = ''
+      /* 选完目录直接校验并加载真实分支列表，用户不用再点一下输入框失焦 */
+      void loadLocalBranches()
     }
   } catch (err) {
     /* 403 / 409 / 501 / 500 的 message 都是后端写给用户看的中文，
@@ -606,8 +632,8 @@ async function handleCheckRepo(): Promise<void> {
 
     if (result.ok) {
       remoteResult.value = result
-      /* 分支用远端真实的默认分支，不再猜 main。
-         用户之后仍然可以手动改成 develop / release，不会被这里覆盖 */
+      /* 分支用远端真实的默认分支；可选列表也只用后端带回的真实分支。
+         旧后端没带 branches 时至少保留已确认的默认分支，不摆假候选 */
       form.value.branch = result.default_branch
 
       /* 项目名兜底：用户把名字清空过的话，上面那个 watch 会因为
@@ -623,9 +649,9 @@ async function handleCheckRepo(): Promise<void> {
          绝不在失败时摆出「存在」或任何绿色结论 */
       remoteError.value = result.error
       checkError.value = result.error
-      /* 观察分支退回默认值：上一次成功检测可能把它改成了那个仓库的默认分支，
+      /* 观察分支清空：上一次成功检测可能把它改成了那个仓库的默认分支，
          留着会让用户以为这次检测也读到了分支 */
-      form.value.branch = DEFAULT_BRANCH
+      form.value.branch = ''
     }
   } catch (err) {
     if (seq !== checkSeq) return
@@ -636,7 +662,7 @@ async function handleCheckRepo(): Promise<void> {
     remoteError.value = message
     checkError.value = message
     /* 和 ok: false 同样处理：这次没探到任何分支信息，别留着上次的 */
-    form.value.branch = DEFAULT_BRANCH
+    form.value.branch = ''
   } finally {
     /* 只有最后一次发起的检测才有资格关掉「检测中」 */
     if (seq === checkSeq) isChecking.value = false
@@ -652,6 +678,9 @@ watch(
     if (sourceType.value !== 'external') return
     if (isChecking.value || remoteResult.value || remoteError.value) {
       resetExternalCheck()
+      /* 检测结论过期后远端分支列表也没了，清掉选中的分支避免提交一个
+         没有真实来源的值 */
+      if (!locked.value) form.value.branch = ''
     }
   },
   { flush: 'sync' },
@@ -685,30 +714,178 @@ function switchSourceType(next: SourceType): void {
   form.value.repoPath = ''
   form.value.repoOwner = ''
   form.value.repoName = ''
-  form.value.branch = DEFAULT_BRANCH
+  form.value.branch = ''
   form.value.description = ''
   errors.value = {
     name: '',
     repoPath: '',
     repoOwner: '',
     repoName: '',
+    branch: '',
     timezone: '',
     platform: '',
   }
   submitError.value = ''
   connectSuccess.value = false
+  resetLocalBranches()
   resetExternalCheck()
   resetCheck()
 }
 
 /* ---------- 观察分支 ---------- */
-/* 本地模式仍是固定候选（还没读仓库）；外部模式把远端返回的默认分支
-   排到最前面。不放进列表的话，select 的 v-model 会得到一个没有对应
-   option 的值，界面上直接显示空白——用户看不出默认分支到底是什么 */
+/* 本地分支来自 POST /api/projects/check 返回的真实 refs/heads/，
+   外部分支来自 check-remote 返回的 branches。读取失败时列表为空 + 重试，
+   绝不回退到硬编码候选 */
+const localBranches = ref<string[]>([])
+const localBranchesLoading = ref(false)
+const localBranchesError = ref('')
+/* 成功加载的是哪条路径；路径一变就作废 */
+let loadedBranchPath = ''
+let branchLoadSeq = 0
+let branchLoadPromise: Promise<boolean> | null = null
+let branchLoadPromisePath = ''
+/* 上次分支列表加载时顺带做过的连接检查结果（路径 + 分支都相同才复用），
+   避免点「下一步」时对同一条路径和分支重复请求一次 POST /check */
+let lastLocalCheck: { path: string; branch: string; result: CheckRepoResult } | null = null
+
+function resetLocalBranches(): void {
+  branchLoadSeq += 1
+  branchLoadPromise = null
+  branchLoadPromisePath = ''
+  localBranches.value = []
+  localBranchesError.value = ''
+  localBranchesLoading.value = false
+  loadedBranchPath = ''
+  lastLocalCheck = null
+}
+
+function pickDefaultBranch(branches: string[], currentBranch: string | null): string {
+  if (currentBranch && branches.includes(currentBranch)) return currentBranch
+  if (branches.includes(DEFAULT_BRANCH)) return DEFAULT_BRANCH
+  return branches[0] ?? ''
+}
+
+async function loadLocalBranches(): Promise<boolean> {
+  if (sourceType.value !== 'local' || locked.value) return false
+  const path = form.value.repoPath.trim()
+  if (!path) {
+    resetLocalBranches()
+    localBranchesError.value = '请先填写本地仓库路径'
+    return false
+  }
+  if (branchLoadPromise && branchLoadPromisePath === path) {
+    return branchLoadPromise
+  }
+
+  const seq = ++branchLoadSeq
+  branchLoadPromisePath = path
+  localBranchesLoading.value = true
+  localBranchesError.value = ''
+
+  const promise = (async (): Promise<boolean> => {
+    try {
+      const checkBranch = form.value.branch || DEFAULT_BRANCH
+      const result = await checkProjectRepo({
+        repoPath: path,
+        branch: checkBranch,
+      })
+      if (seq !== branchLoadSeq) return false
+      lastLocalCheck = { path, branch: checkBranch, result }
+
+      if (!result.pathAccessible) {
+        localBranches.value = []
+        localBranchesError.value = '路径不存在或无法访问'
+        loadedBranchPath = ''
+        return false
+      }
+      if (!result.isGitRepo) {
+        localBranches.value = []
+        localBranchesError.value = '该路径不是有效的 Git 仓库'
+        loadedBranchPath = ''
+        return false
+      }
+
+      const branches = (Array.isArray(result.branches) ? result.branches : []).filter(
+        (name): name is string => typeof name === 'string' && name.trim() !== '',
+      )
+      if (branches.length === 0) {
+        localBranches.value = []
+        localBranchesError.value = '仓库中没有可用的本地分支'
+        loadedBranchPath = ''
+        return false
+      }
+
+      localBranches.value = branches
+      loadedBranchPath = path
+      localBranchesError.value = ''
+      errors.value.branch = ''
+      /* 已选分支在仓库里真实存在就保留；否则默认当前分支或 main */
+      if (!branches.includes(form.value.branch)) {
+        form.value.branch = pickDefaultBranch(branches, result.currentBranch)
+      }
+      return true
+    } catch (err) {
+      if (seq !== branchLoadSeq) return false
+      localBranches.value = []
+      localBranchesError.value =
+        err instanceof Error && err.message ? err.message : '读取分支列表失败'
+      loadedBranchPath = ''
+      return false
+    } finally {
+      if (seq === branchLoadSeq) {
+        localBranchesLoading.value = false
+        branchLoadPromise = null
+        branchLoadPromisePath = ''
+      }
+    }
+  })()
+
+  branchLoadPromise = promise
+  return promise
+}
+
+function handleRepoPathBlur(): void {
+  if (sourceType.value !== 'local' || locked.value) return
+  if (form.value.repoPath.trim()) void loadLocalBranches()
+}
+
+/* 可选分支。锁定时（从第 2 步退回来）当前值也要放进选项，否则 select
+   找不到匹配项会显示成空白 */
 const branchOptions = computed(() => {
-  const base = [DEFAULT_BRANCH, 'master', 'develop', 'release']
-  const detected = remoteResult.value?.default_branch
-  return detected && !base.includes(detected) ? [detected, ...base] : base
+  let list: string[]
+  if (sourceType.value === 'local') {
+    list = localBranches.value
+  } else if (remoteResult.value) {
+    const remote = Array.isArray(remoteResult.value.branches) ? remoteResult.value.branches : []
+    list = remote.length > 0 ? [...remote] : []
+    if (!list.includes(remoteResult.value.default_branch)) {
+      list.unshift(remoteResult.value.default_branch)
+    }
+  } else {
+    list = []
+  }
+  if (locked.value && form.value.branch && !list.includes(form.value.branch)) {
+    return [form.value.branch, ...list]
+  }
+  return list
+})
+
+const branchSelectDisabled = computed(() => {
+  if (branchOptions.value.length === 0) return true
+  if (sourceType.value === 'local') return localBranchesLoading.value
+  return isChecking.value || !repoChecked.value
+})
+
+const branchPlaceholder = computed(() => {
+  if (sourceType.value === 'local') {
+    if (localBranchesLoading.value) return '正在读取仓库分支...'
+    if (localBranchesError.value) return '分支读取失败'
+    if (!form.value.repoPath.trim()) return '请先填写并校验仓库路径'
+    return '请选择分支'
+  }
+  if (isChecking.value) return '正在检测仓库...'
+  if (!repoChecked.value) return '请先检测仓库'
+  return '请选择分支'
 })
 
 /* ---------- 表单校验 ---------- */
@@ -720,6 +897,7 @@ interface FormErrors {
   repoPath: string
   repoOwner: string
   repoName: string
+  branch: string
   timezone: string
   platform: string
 }
@@ -729,9 +907,31 @@ const errors = ref<FormErrors>({
   repoPath: '',
   repoOwner: '',
   repoName: '',
+  branch: '',
   timezone: '',
   platform: '',
 })
+
+/* 本地仓库路径一变，旧的分支列表和选中分支全部作废。flush: 'sync'
+   让 handleBrowse 赋值后能立刻接着 loadLocalBranches，不被异步 watch 回滚 */
+watch(
+  () => form.value.repoPath,
+  () => {
+    if (sourceType.value !== 'local' || locked.value) return
+    resetLocalBranches()
+    form.value.branch = ''
+    errors.value.branch = ''
+  },
+  { flush: 'sync', immediate: true },
+)
+
+/* 用户重新选择分支时清掉上一次的分支红字 */
+watch(
+  () => form.value.branch,
+  () => {
+    if (errors.value.branch) errors.value.branch = ''
+  },
+)
 
 /* 时区提示：合法时显示 UTC 偏移，非法时留空（错误文案由 errors.timezone 接管） */
 const timezoneHint = computed(() =>
@@ -759,6 +959,21 @@ function validate(): FormErrors {
   const repoPathMissing = !form.value.repoPath.trim()
   const isExternal = sourceType.value === 'external'
 
+  /* 分支只能选真实列表里存在的值：本地列表读取失败/为空都要拦住，
+     外部必须检测通过且所选分支在远端列表内 */
+  let branchError = ''
+  if (isExternal) {
+    if (repoChecked.value && !branchOptions.value.includes(form.value.branch)) {
+      branchError = '请选择远端仓库中存在的分支'
+    }
+  } else if (!repoPathMissing) {
+    if (localBranchesLoading.value) branchError = '正在读取仓库分支'
+    else if (localBranchesError.value) branchError = '分支列表读取失败，请点击重试'
+    else if (!branchOptions.value.includes(form.value.branch)) {
+      branchError = '请选择仓库中存在的分支'
+    }
+  }
+
   return {
     /* 带 trim：只有空格的名字不算填了。不 trim 的话 '   ' 能过校验，
        存进去就是个没有名字的项目 */
@@ -766,6 +981,7 @@ function validate(): FormErrors {
     repoPath: isExternal || !repoPathMissing ? '' : '本地仓库路径必填',
     repoOwner: isExternal && !form.value.repoOwner.trim() ? '仓库所有者必填' : '',
     repoName: isExternal && !form.value.repoName.trim() ? '仓库名必填' : '',
+    branch: branchError,
     /* 空值也走这一条：提交前必须有一个合法时区 */
     timezone: isValidTimezone(form.value.timezone) ? '' : '项目时区不是合法的 IANA 时区名',
     /* 列表本身为空时下拉是禁用的，用户没法选；这里仍然给一句话，
@@ -921,6 +1137,10 @@ function applySubmitError(err: unknown): string {
     submitError.value = '该仓库已经添加过，请勿重复添加'
     return submitError.value
   }
+  if (err instanceof ApiError && err.field === 'branch') {
+    errors.value.branch = err.message
+    return err.message
+  }
 
   /* 其余（服务没起、网关错误、500、platform 未授权）改哪个框都没用，
      留在卡片底部的 submitError 里 */
@@ -1005,6 +1225,16 @@ async function handleNext(): Promise<void> {
   if (props.projectId !== null) {
     emit('created', props.projectId)
     return
+  }
+
+  /* 本地模式：点「下一步」时先确保当前路径的分支列表已读取（用户可能
+     没让输入框失焦，或上次读取失败正在重试）。读取失败就停下来，
+     不拿空列表或硬编码分支去创建项目 */
+  if (sourceType.value === 'local') {
+    const path = form.value.repoPath.trim()
+    if (path && (loadedBranchPath !== path || localBranchesError.value)) {
+      await loadLocalBranches()
+    }
   }
 
   /* 每次点击整体重算一次：用户把名字补上、路径还空着时，
@@ -1366,15 +1596,35 @@ function resetCheck(): void {
    err.field 分派的（把错误钉到输入框下面），而这里的失败要显示在右边
    这张卡片里。两条路混在一起，前端会拿着检查失败的字段名去标输入框 */
 async function runCheck(): Promise<boolean> {
+  const repoPath = form.value.repoPath.trim()
+  const branch = form.value.branch
+
+  /* 分支列表加载时刚对同一路径 + 同一分支做过检查：直接复用结果，
+     不再发第二次请求。分支被用户改过或路径变了就走下面的真实请求 */
+  const cached = lastLocalCheck
+  if (cached && cached.path === repoPath && cached.branch === branch) {
+    resetCheck()
+    applyCheckResult(cached.result)
+    if (cached.result.pathAccessible && cached.result.isGitRepo && !cached.result.branchExists) {
+      errors.value.branch = '所选分支在仓库中不存在'
+    }
+    return checkError.value === ''
+  }
+
   /* 先把上一轮的红点清掉：新结果还没回来，卡片不该留着上一次的结论 */
   resetCheck()
 
   try {
     const result = await checkProjectRepo({
-      repoPath: form.value.repoPath.trim(),
-      branch: form.value.branch,
+      repoPath,
+      branch,
     })
     applyCheckResult(result)
+    /* 分支不存在时既在右侧卡片标红，也把红字钉到分支下拉下面。
+       提交前校验通过才允许建项目（铁律：不能保存不存在的观察分支） */
+    if (result.pathAccessible && result.isGitRepo && !result.branchExists) {
+      errors.value.branch = '所选分支在仓库中不存在'
+    }
     return checkError.value === ''
   } catch (err) {
     /* 不是 Error 的兜底（比如 fetch 内部抛了个普通对象）：

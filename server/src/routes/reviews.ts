@@ -5,10 +5,13 @@ import type { Evaluation } from '../agent/schema'
 import type { StoredEvidenceItem } from '../agent/subtext'
 import type { DataScope } from '../agent/types'
 import { isProjectReviewing } from '../jobs/scheduler'
-import { formatReviewToMarkdown, type MarkdownReview } from '../utils/exporter'
+import { formatReviewsToMarkdown, formatReviewToMarkdown, type MarkdownReview } from '../utils/exporter'
+import { loadPlatformCredential, sendCredentialDecryptFailed } from '../utils/credentials'
+import { enrichEvidenceTimeMeta } from '../utils/evidenceTime'
 import { badRequest, parseId, requireProject } from '../utils/http'
 import { runReview } from '../utils/review'
 import { getLatestSnapshot } from '../utils/snapshots'
+import { localDateStartUtc } from '../utils/time'
 
 const router = Router()
 
@@ -36,6 +39,18 @@ router.post('/:projectId/review', async (req, res) => {
      变成 500——那看着像服务端出了故障，而实际只是 projectId 传错了 */
   const project = requireProject(res, projectId)
   if (!project) return
+
+  /* 外部项目的凭据解不开时直接回 422 + CREDENTIAL_DECRYPT_FAILED，
+     不落一条「读取凭据失败」的失败快照：这是需要用户重新授权的配置问题，
+     和平台临时报错不是一回事。定时审查没有 HTTP 响应，仍会在
+     collectExternalSnapshot 里把它记成失败快照的原因 */
+  if (project.external_platform !== null) {
+    const credential = loadPlatformCredential(project.external_platform)
+    if (!credential.ok && credential.reason === 'decrypt_failed') {
+      sendCredentialDecryptFailed(res)
+      return
+    }
+  }
 
   try {
     const snapshot = await runReview(project.id, 'manual')
@@ -234,12 +249,23 @@ function toReviewResponse(
      两者都先拆出来，让 ...rest 里没有它们 */
   const { next_actions: _legacyActions, plan_snapshot: rawPlanSnapshot, ...rest } = row
 
+  const evidence = enrichEvidenceTimeMeta(
+    parseJsonColumn<StoredEvidenceItem[]>(row.evidence),
+    {
+      projectId: row.project_id,
+      reviewCreatedAt: row.created_at,
+      reviewSnapshotId: row.snapshot_id,
+      triggerType: row.trigger_type,
+      parentReviewId: row.parent_review_id,
+    },
+  )
+
   return {
     ...rest,
     project_name: project.name,
     project_timezone: project.timezone,
     plan_snapshot: parseJsonColumn<unknown>(rawPlanSnapshot),
-    evidence: parseJsonColumn<StoredEvidenceItem[]>(row.evidence),
+    evidence,
     risks: parseJsonColumn<Evaluation['risks']>(row.risks),
     summary_advice: row.summary_advice,
     action_items: parseActionItems(row),
@@ -451,6 +477,91 @@ const selectReviewList = db.prepare(`
   LIMIT ?
 `)
 
+/* 周期导出：项目内、项目时区日期范围对应 UTC 区间内的全部报告，按时间正序。
+   导出件的排版和单份导出共用 exporter.ts，不在这里写第二套格式 */
+const selectReviewsForRangeExport = db.prepare(`
+  SELECT r.id, r.project_id, r.snapshot_id, r.trigger_type, r.parent_review_id,
+         r.ai_status, r.title, r.summary, r.summary_advice,
+         r.next_actions, r.evidence, r.risks, r.action_items,
+         r.confidence, r.error_message, r.created_at,
+         p.name AS project_name, p.timezone AS project_timezone
+  FROM reviews r
+  JOIN projects p ON p.id = r.project_id
+  WHERE r.project_id = ?
+    AND r.created_at >= ?
+    AND r.created_at < ?
+  ORDER BY r.created_at ASC, r.id ASC
+`)
+
+/* 日期 +1 天，仅用于把「结束日期（含）」变成左闭右开区间的上界。
+   入参已经过 YYYY-MM-DD 与真实日期校验，这里不再重复 */
+function nextDateText(date: string): string {
+  const [year = 0, month = 1, day = 1] = date.split('-').map(Number)
+  const next = new Date(Date.UTC(year, month - 1, day))
+  next.setUTCDate(next.getUTCDate() + 1)
+  return next.toISOString().slice(0, 10)
+}
+
+function parseDateQuery(value: unknown): string | null {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null
+}
+
+/* GET /api/projects/:projectId/reviews/export?from=YYYY-MM-DD&to=YYYY-MM-DD
+
+   周期报告导出（FR-11）。from / to 按项目时区的自然日解释（铁律 9），
+   起止两端都包含；返回 text/markdown 文件流，前端用 fetch 拿文本再触发下载。
+   时间段内没有报告时仍回 200 + 一段 Markdown 说明，不把空结果当错误。 */
+router.get('/:projectId/reviews/export', (req, res) => {
+  const project = requireProject(res, parseId(req.params.projectId))
+  if (!project) return
+
+  const from = parseDateQuery(req.query.from)
+  const to = parseDateQuery(req.query.to)
+  if (from === null || to === null) {
+    badRequest(res, 'from 和 to 必须是 YYYY-MM-DD 格式的日期', from === null ? 'from' : 'to')
+    return
+  }
+  if (from > to) {
+    badRequest(res, '开始日期不能晚于结束日期', 'from')
+    return
+  }
+
+  const fromUtc = localDateStartUtc(project.timezone, from)
+  const toExclusiveUtc = localDateStartUtc(project.timezone, nextDateText(to))
+  if (fromUtc === null) {
+    badRequest(res, '开始日期不是合法日期', 'from')
+    return
+  }
+  if (toExclusiveUtc === null) {
+    badRequest(res, '结束日期不是合法日期', 'to')
+    return
+  }
+
+  try {
+    const rows = selectReviewsForRangeExport.all(
+      project.id,
+      fromUtc,
+      toExclusiveUtc,
+    ) as ExportReviewRow[]
+    const markdown = formatReviewsToMarkdown(
+      rows.map(toMarkdownReview),
+      project.name,
+      project.timezone,
+      { from, to },
+    )
+
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8')
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="reviews-${project.id}-${from}-${to}.md"`,
+    )
+    res.send(markdown)
+  } catch (err) {
+    console.error('GET /api/projects/:projectId/reviews/export failed:', err)
+    res.status(500).json({ error: '导出审查报告失败' })
+  }
+})
+
 /* GET /api/projects/:projectId/reviews
 
    审查历史列表。和快照列表不是同一张表：一次审查落一条快照，但一份快照上
@@ -540,6 +651,10 @@ snapshotReportsRouter.get('/:snapshotId/review', (req, res) => {
    和报告页显示的时间对不上 */
 interface ExportReviewRow {
   id: number
+  project_id: number
+  snapshot_id: number
+  trigger_type: string
+  parent_review_id: number | null
   ai_status: string | null
   title: string | null
   summary: string | null
@@ -556,7 +671,8 @@ interface ExportReviewRow {
 }
 
 const selectReviewForExport = db.prepare(`
-  SELECT r.id, r.ai_status, r.title, r.summary, r.summary_advice,
+  SELECT r.id, r.project_id, r.snapshot_id, r.trigger_type, r.parent_review_id,
+         r.ai_status, r.title, r.summary, r.summary_advice,
          r.next_actions, r.evidence, r.risks, r.action_items,
          r.confidence, r.error_message, r.created_at,
          p.name AS project_name, p.timezone AS project_timezone
@@ -567,17 +683,30 @@ const selectReviewForExport = db.prepare(`
 
 /* 库里的 JSON 列还原成结构，行形状收窄成导出器真正读的字段。
    和报告接口共用 parseActionItems 的 next_actions 回退，
-   页面有的行动项导出件里一定有 */
+   页面有的行动项导出件里一定有。证据时间同样补结构化 UTC 元数据，
+   导出件里的证据副文本就会按项目时区动态排版，不再沿用落库时写死的文本 */
 function toMarkdownReview(row: ExportReviewRow): MarkdownReview {
+  const evidence = enrichEvidenceTimeMeta(
+    parseJsonColumn<StoredEvidenceItem[]>(row.evidence),
+    {
+      projectId: row.project_id,
+      reviewCreatedAt: row.created_at,
+      reviewSnapshotId: row.snapshot_id,
+      triggerType: row.trigger_type,
+      parentReviewId: row.parent_review_id,
+    },
+  )
+
   return {
     id: row.id,
     created_at: row.created_at,
+    project_timezone: row.project_timezone,
     ai_status: row.ai_status,
     title: row.title,
     summary: row.summary,
     summary_advice: row.summary_advice,
     error_message: row.error_message,
-    evidence: parseJsonColumn<StoredEvidenceItem[]>(row.evidence),
+    evidence,
     risks: parseJsonColumn<Evaluation['risks']>(row.risks),
     action_items: parseActionItems(row),
     confidence: parseJsonColumn<Evaluation['confidence']>(row.confidence),

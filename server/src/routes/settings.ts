@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { db } from '../db'
 import { getProvider } from '../external/providers/factory'
+import { isCredentialDecryptable } from '../utils/credentials'
 import { encryptToken } from '../utils/crypto'
 import { badRequest, parseId, toRequiredText } from '../utils/http'
 
@@ -22,8 +23,8 @@ function isPlatform(value: string): value is PlatformId {
   return (PLATFORMS as readonly string[]).includes(value)
 }
 
-/* 响应体的行。只有展示需要的四列，密文列永远不 SELECT 出来——
-   少写一次 SELECT *，就少一次把密文漏进响应的机会 */
+/* 响应体的行。密文只用于后端判断能否用当前 ENCRYPTION_KEY 解密，
+   映射响应时剥掉，永远不出接口 */
 interface CredentialRow {
   id: number
   platform: string
@@ -32,8 +33,12 @@ interface CredentialRow {
   updated_at: string
 }
 
+interface CredentialDbRow extends CredentialRow {
+  access_token_encrypted: string
+}
+
 const selectCredentials = db.prepare(`
-  SELECT id, platform, account_name, created_at, updated_at
+  SELECT id, platform, account_name, created_at, updated_at, access_token_encrypted
   FROM platform_credentials
   ORDER BY id
 `)
@@ -55,8 +60,17 @@ const deleteCredentialById = db.prepare('DELETE FROM platform_credentials WHERE 
 const router = Router()
 
 // GET /api/settings/credentials
+/* 每行多回一个 is_valid：密文当前能不能用 ENCRYPTION_KEY 解开。
+   解不开（换过密钥 / 密文损坏）只标 false，不抛异常——
+   设置页据此显示「凭据已失效，请重新保存」，其余行照常展示 */
 router.get('/credentials', (_req, res) => {
-  res.json(selectCredentials.all() as CredentialRow[])
+  const rows = selectCredentials.all() as CredentialDbRow[]
+  res.json(
+    rows.map(({ access_token_encrypted, ...row }) => ({
+      ...row,
+      is_valid: isCredentialDecryptable(access_token_encrypted),
+    })),
+  )
 })
 
 /* POST /api/settings/credentials —— 保存 = 真实验证 + 落库，一步做完。

@@ -52,6 +52,7 @@ router.get('/:projectId/diffs', (req, res) => {
         id: task.id,
         title: task.title,
       })),
+      task_status_changes: diff.task_status_changes,
       tasks_added: diff.tasks_added_count,
     })
   } catch (err) {

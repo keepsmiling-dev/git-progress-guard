@@ -99,6 +99,22 @@ export function userLogin(value: unknown, field = 'login'): string {
   return typeof name === 'string' ? name : ''
 }
 
+/* 把分支列表响应解析成分支名数组（三个平台的字段名都是 name）。
+   响应不是数组或某一项缺少非空 name 时返回 null，由适配器转成 ok: false，
+   不静默跳过坏数据——少一个分支会让下拉里找不到真实存在的选项 */
+export function parseBranchNames(data: unknown): string[] | null {
+  if (!Array.isArray(data)) return null
+
+  const names: string[] = []
+  for (const item of data) {
+    if (!isRecord(item)) return null
+    const name = item.name
+    if (typeof name !== 'string' || name.trim() === '') return null
+    names.push(name)
+  }
+  return names
+}
+
 /* 把一页 PR / MR 列表解析成趋势统计要的四个字段。
 
    三个平台的字段名这次恰好一致（id / title / created_at / updated_at），

@@ -190,6 +190,14 @@
           </header>
 
           <div class="card-body">
+            <!-- 项目时区变过之后，老报告正文里的时间仍是生成时的时区文本；
+                 不改写历史 AI 叙述，只把证据时间按当前项目时区换算并说明 -->
+            <p v-if="historyTimeAdjusted" class="evidence-time-note">
+              部分历史证据的正文时间按生成时项目时区记录（不自动改写）；证据时间已按当前项目时区（{{
+                evidenceTimezone
+              }}）换算。
+            </p>
+
             <template v-if="evidenceRows.length > 0 || inferenceRows.length > 0">
               <!-- 每行三部分：来源标签 / 指向的记录 / 友好化的引用。
                    事实行永远展示：这张卡片首先回答「AI 到底读了哪些原始数据」。
@@ -221,9 +229,10 @@
                       <span class="evidence-text">{{ row.content }}</span>
                     </span>
 
-                    <!-- 老报告没有 subtext，整行不出现，不留一条空白 -->
-                    <span v-if="row.subtext !== null" class="evidence-subtext">
-                      {{ row.subtext }}
+                    <!-- 时间按当前项目时区从 time_meta 动态渲染；老报告无元数据时
+                         才降级使用落库 subtext，整行为空则不渲染 -->
+                    <span v-if="row.timeText !== null" class="evidence-subtext">
+                      {{ row.timeText }}
                     </span>
                   </span>
 
@@ -244,8 +253,8 @@
                     <span class="evidence-content">
                       <span class="evidence-text">{{ row.content }}</span>
                     </span>
-                    <span v-if="row.subtext !== null" class="evidence-subtext">
-                      {{ row.subtext }}
+                    <span v-if="row.timeText !== null" class="evidence-subtext">
+                      {{ row.timeText }}
                     </span>
                   </span>
 
@@ -438,6 +447,7 @@ import { getTasks, type Task } from '@/api/tasks'
 import { getMilestones, type Milestone } from '@/api/milestones'
 import { useProjectStore } from '@/stores/project'
 import { formatDateTimeIn, parseUtc } from '@/utils/datetime'
+import { renderEvidenceTime, resolveEvidenceTimezone } from '@/utils/evidenceTime'
 
 /* ---------- 当前项目 ---------- */
 /* 报告页地址里只有快照 id（/report/:id），不带项目 id。当前项目有两个来源：
@@ -933,16 +943,13 @@ interface ActionRow {
 }
 
 /* 行动项直接遍历整个数组，不做「只取第一条」的截断。
-   v3.0 之前的老数据把建议存在 next_actions 列里，后端已经做了回退，
-   但字段名换过一轮，前端再兜一层：action_items 不是数组时翻旧字段 */
+   v3.0 之前的老数据把建议存在 next_actions 列里，后端 parseActionItems
+   已经回退到 action_items，响应体不再返回 next_actions，前端只读当前字段 */
 const actionRows = computed<ActionRow[]>(() => {
   const current = review.value
   if (current === null) return []
 
-  const legacy: unknown = current.next_actions
-  const list: unknown[] = Array.isArray(current.action_items)
-    ? current.action_items
-    : asArray(legacy)
+  const list = asArray(current.action_items)
 
   return list.flatMap((raw): ActionRow[] => {
     if (!isRecord(raw)) return []
@@ -997,6 +1004,16 @@ const TRIGGER_TEXT: Record<string, string> = {
   feedback: '反馈重评',
 }
 
+/* 报告页统一使用**当前项目时区**：从 projectStore 里当前项目记录取，
+   不用接口返回的 review.project_timezone（那是加载那一刻的快照）。
+   设置页保存时区后会同步 store，顶栏、页头、证据时间一起响应式更新 */
+const evidenceTimezone = computed(() => {
+  const project =
+    projectStore.projects.find((item) => item.id === projectId.value) ??
+    projectStore.currentProject
+  return resolveEvidenceTimezone(project?.timezone)
+})
+
 /* 副标题是这份报告的三段身份：哪个项目、审查怎么触发的、什么时候生成的。
    主标题的编号是 review.id（报告），不是地址里的快照 id；快照编号不再
    出现在副标题上——要看它是哪次采集，证据卡片的「原始快照」是入口。
@@ -1010,9 +1027,9 @@ const subtitle = computed(() => {
   if (current === null) return '还没有 AI 评估'
 
   const trigger = TRIGGER_TEXT[current.trigger_type] ?? current.trigger_type
-  /* 生成时间按报告所属项目的时区展示（铁律 9）。project_timezone 跟报告
-     一起回来；老库里的项目可能为 null，这时 formatUtc 退回浏览器本地时区 */
-  return `${current.project_name} · ${trigger} · ${formatUtc(current.created_at, current.project_timezone ?? undefined)}`
+  /* 生成时间按报告所属项目的当前时区展示（铁律 9）；时区缺失时
+     resolveEvidenceTimezone 退回默认项目时区，不退回浏览器本地时区 */
+  return `${current.project_name} · ${trigger} · ${formatUtc(current.created_at, evidenceTimezone.value)}`
 })
 
 /* reviews.created_at 是 UTC（SQLite 的 datetime('now') 输出带空格、不带时区），
@@ -1140,8 +1157,12 @@ interface EvidenceRow {
   /* 要不要渲染 content：有真实对象名时为 false
      （名字已经说清了指向哪条记录，正文是重复的辅助说明） */
   showContent: boolean
-  /* 后端拼的灰色副文本。老报告没有这一列，为 null */
-  subtext: string | null
+  /* 动态渲染后的证据时间文本。优先来自 time_meta + 当前项目时区；
+     老报告没有 time_meta 时才降级使用落库 subtext */
+  timeText: string | null
+  /* 动态换算后的副文本和落库旧文本是否不同：不同说明历史证据是按生成时
+     时区写死的，需要在卡片顶部说明 */
+  timeAdjusted: boolean
   refText: string
 }
 
@@ -1290,20 +1311,37 @@ function joinTexts(texts: string[]): string {
    v1.x 落库的老报告没走过 mergeDuplicateEvidence，可能带两条重复条目，
    合并在一行里读，比出现两张一模一样的卡片好。
 
-   subtext 跟着 source_id 走，同一分组里的条目取第一条非空值即可——
-   它是这条原始记录的元信息，与模型写了哪几条 content 无关 */
+   时间文本跟着 source_id 走，同一分组里的条目取第一条非空值即可——
+   它来自原始记录的 time_meta，与模型写了哪几条 content 无关。
+
+   渲染统一调用 renderEvidenceTime(item, 当前项目时区, 报告生成时刻)：
+   有结构化 UTC 元数据时按当前项目时区动态拼装，没有时才降级用老报告
+   落库的 subtext。动态结果和旧文本不同（常见于项目时区改过）时标记
+   timeAdjusted，卡片顶部会说明历史正文时间没有被改写 */
 function groupEvidence(items: ReviewEvidence[], commitNo: Map<string, number>): EvidenceRow[] {
-  const bySource = new Map<string, { contents: string[]; subtext: string | null }>()
+  const timezone = evidenceTimezone.value
+  const reference = review.value?.created_at ?? ''
+  const bySource = new Map<
+    string,
+    { contents: string[]; timeText: string | null; timeAdjusted: boolean }
+  >()
   for (const item of items) {
     const entry = bySource.get(item.source_id) ?? {
       contents: [],
-      subtext: null,
+      timeText: null,
+      timeAdjusted: false,
     }
     entry.contents.push(item.content)
 
-    const subtext = typeof item.subtext === 'string' ? item.subtext : null
-    if (entry.subtext === null && subtext !== null && subtext !== '') {
-      entry.subtext = subtext
+    const dynamic = renderEvidenceTime(item, timezone, reference)
+    const storedRaw = typeof item.subtext === 'string' ? item.subtext : null
+    const stored = storedRaw !== null && storedRaw !== '' ? storedRaw : null
+
+    if (entry.timeText === null && dynamic !== null && dynamic !== '') {
+      entry.timeText = dynamic
+    }
+    if (dynamic !== null && stored !== null && dynamic !== stored) {
+      entry.timeAdjusted = true
     }
     bySource.set(item.source_id, entry)
   }
@@ -1322,7 +1360,8 @@ function groupEvidence(items: ReviewEvidence[], commitNo: Map<string, number>): 
       content: joinTexts(entry.contents),
       /* 没有名字可显示时必须留正文，否则这一行只剩标签和引用 */
       showContent: described === null,
-      subtext: entry.subtext,
+      timeText: entry.timeText,
+      timeAdjusted: entry.timeAdjusted,
       refText: formatEvidenceRef(sourceId, commitNo),
     }
   })
@@ -1355,6 +1394,11 @@ const inferenceRows = computed<EvidenceRow[]>(() => {
   const inferences = (review.value?.evidence ?? []).filter((item) => item.type === 'inference')
   return groupEvidence(inferences, new Map()).map((row) => ({ ...row, label: '[推断]' }))
 })
+
+/* 只有动态换算结果和旧副文本不一致时才提示，避免新报告徒增噪音 */
+const historyTimeAdjusted = computed(() =>
+  [...evidenceRows.value, ...inferenceRows.value].some((row) => row.timeAdjusted),
+)
 
 /* 没有证据的三种情形分开说：加载中、请求失败、模型没给证据 */
 const evidenceEmptyText = computed(() => {
@@ -1806,6 +1850,15 @@ const sourceRows = computed<SourceRow[]>(() => {
 /* ---------- 证据 ---------- */
 .evidence-card .card-body {
   padding: 4px 16px;
+}
+
+/* 历史报告证据时间换算说明：不抢正文，但要让人知道正文里的旧时区文本
+   和下面按当前项目时区换算的副文本为什么不同 */
+.evidence-time-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: $color-text-secondary;
 }
 
 /* 证据多了卡片不能无限长（左栏下面还有说明条），固定 280px 内部滚动。

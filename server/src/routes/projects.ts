@@ -1,14 +1,15 @@
 import { Router } from 'express'
 import cron from 'node-cron'
-import { evaluateProject } from '../agent/evaluate'
-import { buildEvidencePack } from '../agent/pack'
 import { db } from '../db'
 import type { Platform } from '../external/types'
 import { getProvider } from '../external/providers/factory'
-import { getGitDashboardData } from '../git/collector'
+import { getGitDashboardData, listLocalBranches } from '../git/collector'
 import { checkRepo, type CheckResult } from '../git/repoCheck'
 import { initScheduler, isProjectReviewing, removeScheduledProject } from '../jobs/scheduler'
-import { decryptToken } from '../utils/crypto'
+import {
+  loadPlatformCredential,
+  sendCredentialDecryptFailed,
+} from '../utils/credentials'
 import { toSnapshotResponse } from '../utils/response'
 import { getLatestSnapshot } from '../utils/snapshots'
 import { dateIn, todayIn } from '../utils/time'
@@ -45,7 +46,8 @@ export interface Project {
      老库升级时补列默认 0，不会静默删历史；见 db.ts 的迁移注释 */
   retention_days: number
   /* AI 数据范围配置（FR-10，2026-11-19 加）。设置页和报告页的数据设置
-     弹窗读写这五列；目前只保存配置，buildEvidencePack 还没读取 */
+     弹窗读写这五列；buildEvidencePack 按 share_plan / share_git_meta 裁剪，
+     代码内容 / 远端状态本期未接入、界面禁用 */
   ai_api_mode: string
   share_plan: number
   share_git_meta: number
@@ -84,15 +86,11 @@ const insertProject = db.prepare(`
   VALUES (@name, @repoPath, @branch, @timezone, @description,
           @platform, @repoOwner, @repoName, @retentionDays)
 `)
-/* 账号级授权（FR-13）。只在这一处 SELECT 密文列，且只交给 decryptToken ——
-   密文不出后端、不进日志、不进响应（铁律 8） */
+/* 账号级授权是否存在（建项目前置检查只需知道有没有这一行）。
+   实际解密统一走 utils/credentials.ts，密文不出后端（铁律 8） */
 const selectCredentialToken = db.prepare(
   'SELECT access_token_encrypted FROM platform_credentials WHERE platform = ?',
 )
-
-interface CredentialTokenRow {
-  access_token_encrypted: string
-}
 
 const EXTERNAL_PLATFORMS: readonly Platform[] = ['github', 'gitlab', 'gitee']
 
@@ -258,35 +256,118 @@ router.post('/check-remote', async (req, res) => {
   /* 没有授权就不用发请求了：没 Token 的请求对私有仓库必是 404，
      对公开仓库又能通，用户会以为「检测通过」就万事俱备，
      到审查时才在认证上栽跟头。这里直接把前置条件说清楚。 */
-  const credential = selectCredentialToken.get(platform) as CredentialTokenRow | undefined
-  if (!credential) {
-    badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+  const credential = loadPlatformCredential(platform)
+  if (!credential.ok) {
+    if (credential.reason === 'missing') {
+      badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+      return
+    }
+    sendCredentialDecryptFailed(res)
     return
   }
-
-  let accessToken: string
-  try {
-    accessToken = decryptToken(credential.access_token_encrypted)
-  } catch (err) {
-    /* 最常见的是换过 ENCRYPTION_KEY。只把原因写日志，不回给前端——
-       错误信息里可能带密文片段；明文 Token 更不会出现在这里 */
-    console.error(
-      'POST /api/projects/check-remote failed to decrypt credential:',
-      err instanceof Error ? err.message : err,
-    )
-    res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
-    return
-  }
+  const accessToken = credential.token
 
   try {
     const provider = getProvider(platform, accessToken)
-    res.json(await provider.checkRepo(owner, repo))
+    const repoCheck = await provider.checkRepo(owner, repo)
+    if (!repoCheck.ok) {
+      res.json(repoCheck)
+      return
+    }
+
+    /* 同时带回远端真实分支列表，添加项目页的下拉只能选这里列出的分支。
+       列表读取失败时退回「至少包含已确认的默认分支」——默认分支来自
+       checkRepo 的成功响应，是真实信息，不是写死的候选 */
+    const branchList = await provider.listBranches(owner, repo)
+    const branches = branchList.ok ? [...branchList.branches] : []
+    if (!branches.includes(repoCheck.default_branch)) {
+      branches.unshift(repoCheck.default_branch)
+    }
+    res.json({ ...repoCheck, branches })
   } catch (err) {
     console.error(
       'POST /api/projects/check-remote failed:',
       err instanceof Error ? err.message : err,
     )
     res.status(500).json({ error: '检测远端仓库失败' })
+  }
+})
+
+/* GET /api/projects/:id/branches
+   编辑项目弹窗的观察分支下拉数据源：
+   - 本地项目：只读列出仓库真实本地分支（refs/heads/）；
+   - 外部项目：用账号级 Token 调 Provider 拉远端分支。
+   读取失败回 400 + 明确文案（不是 500），前端据此显示重试入口，
+   绝不拿硬编码候选列表顶替。 */
+router.get('/:id/branches', async (req, res) => {
+  const id = parseId(req.params.id)
+  const project = id === null ? undefined : (selectById.get(id) as Project | undefined)
+  if (!project) {
+    res.status(404).json({ error: '项目不存在' })
+    return
+  }
+
+  if (project.external_platform === null) {
+    try {
+      const result = await listLocalBranches(project.repo_path)
+      if (!result.ok) {
+        badRequest(res, `读取本地仓库分支失败：${result.error ?? '未知错误'}`, 'branch')
+        return
+      }
+      res.json({ branches: result.branches, current_branch: result.currentBranch })
+    } catch (err) {
+      console.error(
+        'GET /api/projects/:id/branches local failed:',
+        err instanceof Error ? err.message : err,
+      )
+      badRequest(res, '读取本地仓库分支失败，请稍后重试', 'branch')
+    }
+    return
+  }
+
+  const platform = project.external_platform
+  if (!isExternalPlatform(platform)) {
+    badRequest(res, `不支持的外部平台：${platform}`, 'platform')
+    return
+  }
+  const owner = project.repo_owner?.trim() ?? ''
+  const repo = project.repo_name?.trim() ?? ''
+  if (!owner || !repo) {
+    badRequest(res, '外部仓库绑定信息不完整，请重新添加项目', 'repo_path')
+    return
+  }
+
+  const credential = loadPlatformCredential(platform)
+  if (!credential.ok) {
+    if (credential.reason === 'missing') {
+      badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+      return
+    }
+    sendCredentialDecryptFailed(res)
+    return
+  }
+
+  try {
+    const provider = getProvider(platform, credential.token)
+    const result = await provider.listBranches(owner, repo)
+    if (!result.ok) {
+      /* 0 = 超时 / 网络，401 / 403 = 授权，其余保留协议原因 */
+      const message =
+        result.status === 0
+          ? '读取远端分支失败，请检查网络'
+          : result.status === 401 || result.status === 403
+            ? '读取远端分支失败，请检查平台授权'
+            : `读取远端分支失败：${result.error}`
+      badRequest(res, message, 'branch')
+      return
+    }
+    res.json({ branches: result.branches, current_branch: null })
+  } catch (err) {
+    console.error(
+      'GET /api/projects/:id/branches remote failed:',
+      err instanceof Error ? err.message : err,
+    )
+    badRequest(res, '读取远端分支失败，请稍后重试', 'branch')
   }
 })
 
@@ -363,24 +444,16 @@ router.get('/:id/pr-trends', async (req, res) => {
     return
   }
 
-  const credential = selectCredentialToken.get(platform) as CredentialTokenRow | undefined
-  if (!credential) {
-    badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+  const credential = loadPlatformCredential(platform)
+  if (!credential.ok) {
+    if (credential.reason === 'missing') {
+      badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+      return
+    }
+    sendCredentialDecryptFailed(res)
     return
   }
-
-  let accessToken: string
-  try {
-    accessToken = decryptToken(credential.access_token_encrypted)
-  } catch (err) {
-    /* 原因只写日志：错误信息里可能带密文片段（同 check-remote） */
-    console.error(
-      'GET /api/projects/:id/pr-trends failed to decrypt credential:',
-      err instanceof Error ? err.message : err,
-    )
-    res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
-    return
-  }
+  const accessToken = credential.token
 
   try {
     const provider = getProvider(platform, accessToken)
@@ -608,7 +681,7 @@ router.put('/:id', async (req, res) => {
        AI 会据此误判进度；而且本地采集只读，不能 checkout 到新分支
        （铁律 5）。外部平台走 API 拉 PR，与本地工作区无关，允许修改 */
     if (existing.external_platform === null && branch !== existing.branch) {
-      badRequest(res, '本地项目不支持修改观察分支，请新建项目。', 'branch')
+      badRequest(res, '本地项目不支持修改观察分支，请新建项目', 'branch')
       return
     }
 
@@ -630,24 +703,16 @@ router.put('/:id', async (req, res) => {
         return
       }
 
-      const credential = selectCredentialToken.get(platform) as CredentialTokenRow | undefined
-      if (!credential) {
-        badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+      const credential = loadPlatformCredential(platform)
+      if (!credential.ok) {
+        if (credential.reason === 'missing') {
+          badRequest(res, `尚未配置 ${platform} 授权，请先在设置页添加`, 'platform')
+          return
+        }
+        sendCredentialDecryptFailed(res)
         return
       }
-
-      let accessToken: string
-      try {
-        accessToken = decryptToken(credential.access_token_encrypted)
-      } catch (err) {
-        /* 原因只写日志：错误信息里可能带密文片段（同 check-remote） */
-        console.error(
-          'PUT /api/projects/:id failed to decrypt credential:',
-          err instanceof Error ? err.message : err,
-        )
-        res.status(500).json({ error: '读取授权凭据失败，请重新保存授权' })
-        return
-      }
+      const accessToken = credential.token
 
       try {
         const provider = getProvider(platform, accessToken)
@@ -987,57 +1052,6 @@ router.get('/:projectId/git-dashboard', async (req, res) => {
   } catch (err) {
     console.error('GET /api/projects/:projectId/git-dashboard failed:', err)
     res.status(500).json({ error: '读取仓库信息失败' })
-  }
-})
-
-/* 临时调试入口：把组装好的 Evidence Pack 原样吐出来，接模型之前用来
-   肉眼核对字段和 source_id。M3 接上 adapter 之后删掉——它会绕过
-   security/ 的脱敏和 validate.ts 的校验，留在正式接口里等于开了一扇
-   绕路的门，别人可以直接拿到未脱敏的输入 */
-// GET /api/projects/:id/debug-pack
-router.get('/:id/debug-pack', async (req, res) => {
-  const project = requireProject(res, parseId(req.params.id))
-  if (!project) return
-
-  try {
-    res.json(await buildEvidencePack(project.id))
-  } catch (err) {
-    console.error('GET /api/projects/:id/debug-pack failed:', err)
-    res.status(500).json({ error: '生成 Evidence Pack 失败' })
-  }
-})
-
-/* 临时调试入口：串一次 pack → prompt → 模型 → 校验 → 落 reviews。
-   返回的 ok / raw 是给调试看的：校验失败时原文照样回给调用方，
-   省得再去翻后端控制台。和正式审查走同一个 evaluateProject，
-   区别只是它复用最近一条快照、由请求方主动触发。
-   接上 security/ 的脱敏，并确认前端不再依赖它之后删掉，理由同 debug-pack */
-// GET /api/projects/:id/debug-evaluate
-router.get('/:id/debug-evaluate', async (req, res) => {
-  const project = requireProject(res, parseId(req.params.id))
-  if (!project) return
-
-  /* reviews.snapshot_id 是 NOT NULL，没有快照就写不进去。
-     这里挂最近一条快照，不重新采集：调试关心的是「模型对当前数据说了什么」，
-     再采一次不会让结论更有意义，反而每次调试都多一条快照历史 */
-  const snapshot = getLatestSnapshot(project.id)
-  if (!snapshot) {
-    res.status(400).json({ error: '这个项目还没有快照，先做一次手动审查' })
-    return
-  }
-
-  try {
-    res.json(
-      await evaluateProject(project.id, {
-        snapshotId: snapshot.id,
-        triggerType: 'manual',
-      }),
-    )
-  } catch (err) {
-    console.error('GET /api/projects/:id/debug-evaluate failed:', err)
-    res.status(500).json({
-      error: err instanceof Error ? err.message : 'AI 评估失败',
-    })
   }
 })
 

@@ -145,6 +145,14 @@ export interface DiffResult {
      要按 `task:<id>` 引用，光有标题重名时分不清是哪条。
      界面要用计数时取 length，不再单发一个和列表对不上号的数 */
   tasks_completed?: Array<{ id: number; title: string }>
+  /* 两次成功快照之间全部任务状态变化（含进行中 → 受阻、取消等），
+     已与 tasks_completed 的 done 去重；删除的任务标题退回 #id */
+  task_status_changes?: Array<{
+    task_id: number
+    title: string
+    old_status: string
+    new_status: string
+  }>
   /* 两次成功快照之间新建的任务数 */
   tasks_added?: number
 }

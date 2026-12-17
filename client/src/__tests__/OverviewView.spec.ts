@@ -13,6 +13,7 @@ import { getProjects, getProjectsOverview } from '@/api/projects'
 import type { OverviewItem, RecentReview } from '@/api/projects'
 import { getReminders } from '@/api/reminders'
 import { getSnapshots, runReview } from '@/api/snapshots'
+import { getReviewBySnapshot, reevaluateProject } from '@/api/reviews'
 import { getTasks } from '@/api/tasks'
 import OverviewView from '@/views/OverviewView.vue'
 
@@ -52,6 +53,13 @@ vi.mock('@/api/tasks', () => ({
   getTasks: vi.fn<typeof getTasks>().mockResolvedValue([]),
 }))
 
+/* 手动审查结果弹窗会按快照取最新评估；这里统一给空结果，
+   需要具体结论的用例自己覆盖 */
+vi.mock('@/api/reviews', () => ({
+  getReviewBySnapshot: vi.fn<typeof getReviewBySnapshot>().mockResolvedValue(null),
+  reevaluateProject: vi.fn<typeof reevaluateProject>(),
+}))
+
 /* Vant 的两个 Toast 换掉。vi.hoisted：vi.mock 的工厂会被提到文件顶部执行，
    那时普通的 const 还没初始化，直接引用会撞上暂时性死区。
    timeline 记调用顺序——「先关 Loading 再弹提示」顺序反了会把提示一起收掉 */
@@ -77,6 +85,7 @@ vi.mock('@/utils/toast', () => ({
 const mockGetProjects = vi.mocked(getProjectsOverview)
 const mockGetHeatmap = vi.mocked(getHeatmap)
 const mockRunReview = vi.mocked(runReview)
+const mockGetReviewBySnapshot = vi.mocked(getReviewBySnapshot)
 
 /* 路由匹配到就要渲染，给个什么都不画的空组件占位。
    用 render 而不是 template 字符串：测试里跑的是不含模板编译器的
@@ -237,6 +246,8 @@ beforeEach(() => {
   mockGetHeatmap.mockReset()
   mockGetHeatmap.mockResolvedValue(makeHeatmap())
   mockRunReview.mockReset()
+  mockGetReviewBySnapshot.mockReset()
+  mockGetReviewBySnapshot.mockResolvedValue(null)
 })
 
 describe('标题区按钮', () => {

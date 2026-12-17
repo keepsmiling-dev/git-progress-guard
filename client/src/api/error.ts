@@ -25,29 +25,35 @@ export class ApiError extends Error {
      不靠 message 文案判断：后端改一个字，判断就静默失效了（同 field 的理由） */
   status?: number
 
-  /* field / status 都可选：解析失败、网关错误这类响应只有 message */
-  constructor(message: string, field?: string, status?: number) {
+  /* 业务错误码。后端 422 等业务错误会带 code（如 CREDENTIAL_DECRYPT_FAILED），
+     调用方按 code 判断，不依赖中文文案（改一个字判断就静默失效了） */
+  code?: string
+
+  /* field / status / code 都可选：解析失败、网关错误这类响应只有 message */
+  constructor(message: string, field?: string, status?: number, code?: string) {
     super(message)
     /* 名字固定写死，不用 this.constructor.name：
        打包压缩后类名会变，日志里就认不出来了 */
     this.name = 'ApiError'
     this.field = field
     this.status = status
+    this.code = code
   }
 }
 
 /* 后端出错返回 { error: "..." }，但网关错误等情况可能返回 HTML，
    所以解析失败时退回状态码——不能让「解析响应体」的异常
    盖掉真正的错误原因 */
-async function toError(res: Response): Promise<Error> {
+export async function toError(res: Response): Promise<Error> {
   try {
-    const body = (await res.json()) as { error?: unknown; field?: unknown }
+    const body = (await res.json()) as { error?: unknown; field?: unknown; code?: unknown }
     if (typeof body?.error === 'string' && body.error) {
-      /* field 只认非空字符串，其余（缺失、null、数字）一律当没有。
-         它是个自由字符串，这里不做白名单——认不出的 field
+      /* field / code 只认非空字符串，其余（缺失、null、数字）一律当没有。
+         field 是个自由字符串，这里不做白名单——认不出的 field
          由调用方落到「通用错误」分支，消息不会丢 */
       const field = typeof body.field === 'string' && body.field ? body.field : undefined
-      return new ApiError(body.error, field, res.status)
+      const code = typeof body.code === 'string' && body.code ? body.code : undefined
+      return new ApiError(body.error, field, res.status, code)
     }
   } catch {
     // 响应体不是 JSON，按状态码处理
